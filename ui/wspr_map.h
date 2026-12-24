@@ -77,6 +77,7 @@ bool wm_az_project(double lat, double lon, int w, int h, int *x, int *y);   /* f
  * select a spot */
 void wm_tap(int x, int y, int w, int h);
 void wm_world(void);
+void wm_set_centre(int i);                    /* the world view's middle: 0 Pacific, 1 Europe, 2 Americas, 3 Oceania */
 bool wm_zoomed(void);
 /* zoomed: move the view with a drag of (dx, dy) px in a map of w x h (the map follows the finger) */
 void wm_drag(int dx, int dy, int w, int h);

@@ -71,7 +71,8 @@ on air. `docs/ROADMAP.md` has the full status.
   WSJT-X's wide graph does, with the receive filter shaded (its noise floor, measured inside
   the filter, sits near the bottom, so a narrow CW filter stays on scale). Two more views, chosen on
   the info line (or a long press on the scope):
-  - **MAP:** a world map centred on the Pacific, the countries in seven colours with
+  - **MAP:** a world map (centred on the Pacific; MENU > Decoders > Map centre moves the middle to
+    Europe, the Americas or Oceania), the countries in seven colours with
     their borders, your locator as a square, and each station heard with a locator in
     the last hour as a dot with its great-circle path to you. Tap to zoom to the
     2-character Maidenhead field there (20 × 10°) with the stations' call signs; drag to

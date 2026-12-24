@@ -195,6 +195,12 @@ int main(void)
         o.tc_kx = -4300; o.tc_ox = 495; o.tc_ky = 9000; o.tc_oy = 12; settings_sanitize(&o);
         CHECK(o.tc_kx == -4300 && o.tc_ox == 495 && o.tc_ky == 4096 && o.tc_oy == 0, "touch: a mirrored axis kept, a scale of 2.2 refused");
     }
+    {   /* the map centre: 0..3, anything else back to the Pacific */
+        settings_t o; settings_defaults(&o);
+        CHECK(o.map_centre == 0, "map centre defaults to the Pacific");
+        o.map_centre = 3; settings_sanitize(&o); CHECK(o.map_centre == 3, "map centre 3 kept");
+        o.map_centre = 9; settings_sanitize(&o); CHECK(o.map_centre == 0, "map centre 9 -> 0");
+    }
     printf(fails ? "settings: FAILED\n" : "settings: OK\n");
     return fails;
 }

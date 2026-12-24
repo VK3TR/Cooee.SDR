@@ -248,9 +248,16 @@ typedef struct { int w, h; float lon0, lon_span, lat_top, lat_span; bool world; 
 #define ZOOM_LON 20.0f                          /* the zoomed view: one field's size */
 #define ZOOM_LAT 10.0f
 
+static float s_lon0;                            /* the world view's west edge: its middle is 180 degrees east of it */
+void wm_set_centre(int i)
+{
+    static const float MID[4] = { 180.0f, 15.0f, -80.0f, 150.0f };     /* Pacific, Europe, Americas, Oceania */
+    s_lon0 = MID[i < 0 || i > 3 ? 0 : i] - 180.0f;
+}
+
 static view_t view(int w, int h)
 {
-    view_t v = { w, h - WM_STRIP_H, 0, 360, WM_LAT_TOP, WM_LAT_TOP - WM_LAT_BOT, !s_zoom };
+    view_t v = { w, h - WM_STRIP_H, s_lon0, 360, WM_LAT_TOP, WM_LAT_TOP - WM_LAT_BOT, !s_zoom };
     if (s_zoom) { v.lon0 = s_zlon0; v.lon_span = ZOOM_LON; v.lat_top = s_zlat_top; v.lat_span = ZOOM_LAT; }
     return v;
 }
@@ -298,10 +305,7 @@ static void fill_x(const view_t *v, int y, float xa, float xb, uint8_t c)
 static void fill_span(const view_t *v, int y, float a, float b, uint8_t c)
 {
     const float k = (float)v->w / v->lon_span;
-    if (!v->world) { for (int t = -1; t <= 1; ++t) fill_x(v, y, (a - v->lon0 + 360.0f * t) * k, (b - v->lon0 + 360.0f * t) * k, c); return; }
-    if (b <= 0) fill_x(v, y, (a + 360) * k, (b + 360) * k, c);       /* west: right half */
-    else if (a >= 0) fill_x(v, y, a * k, b * k, c);                   /* east: left half */
-    else { fill_x(v, y, (a + 360) * k, (float)v->w, c); fill_x(v, y, 0, b * k, c); }
+    for (int t = -1; t <= 1; ++t) fill_x(v, y, (a - v->lon0 + 360.0f * t) * k, (b - v->lon0 + 360.0f * t) * k, c);   /* also one turn either way */
 }
 
 /* the countries, each in its colour, for the strip's rows and the one below; then a
@@ -746,8 +750,9 @@ void wm_tap(int x, int y, int w, int h)
     view_t v = view(w, h);
     if (s_zoom) { s_zoom = false; return; }
     if (x < 0 || x >= v.w || y < 0 || y >= v.h) return;
-    float lon = (float)x * 360.0f / v.w, lat = v.lat_top - ((float)y + 0.5f) * v.lat_span / v.h;
-    if (lon >= 180.0f) lon -= 360.0f;
+    float lon = v.lon0 + (float)x * 360.0f / v.w, lat = v.lat_top - ((float)y + 0.5f) * v.lat_span / v.h;
+    while (lon >= 180.0f) lon -= 360.0f;
+    while (lon < -180.0f) lon += 360.0f;
     int fi = (int)floorf((lon + 180.0f) / 20.0f), fj = (int)floorf((lat + 90.0f) / 10.0f);
     fi = fi < 0 ? 0 : fi > 17 ? 17 : fi;
     fj = fj < 0 ? 0 : fj > 17 ? 17 : fj;

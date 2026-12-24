@@ -180,6 +180,7 @@ static const char *const BAUDN[] = { "45.45", "50", "75", "Auto" };
 static const char *const SHIFTN[] = { "85", "170", "425", "450", "850", "Auto" };
 static const char *const REVN[]  = { "Off", "On", "Auto" };  /* also LNA/MIX1 GR */
 static const char *const ISMBW[] = { "+-10 kHz", "+-20 kHz", "+-40 kHz" };
+static const char *const MAPCN[] = { "Pacific", "Europe", "Americas", "Oceania" };
 static const char *const DCN[]   = { "On", "Off" };
 static const char *const HAPN[]  = { "Off", "Audio", "Flash", "Both" };
 static const char *const ANFN[]  = { "Off", "Light", "Strong" };
@@ -235,6 +236,7 @@ static const row_t R_DECODERS[] = {
     ROW("RTTY reverse", T_ENUM, 1, rtty_rev, 0, 2, 1, REVN, NULL, 0),
     ROW("ISM channel", T_ENUM, 1, ism_bw, 0, 2, 1, ISMBW, NULL, 0),
     ACTN("My locator", ACT_GRID),
+    ROW("Map centre", T_ENUM, 1, map_centre, 0, 3, 1, MAPCN, NULL, 0),     /* the world spot map */
 };
 static const row_t R_SYSTEM[] = {
     ACTN("Set clock", ACT_CLOCK),
@@ -2166,6 +2168,8 @@ static void draw_az_panel(bool all)
 void ui_draw(void)
 {
     if (s_splash) return;
+    { static int last_mc = -1;                                                  /* MENU > Decoders > Map centre */
+      if (S->map_centre != last_mc) { last_mc = S->map_centre; wm_set_centre(S->map_centre); s_map_dirty = true; } }
     if (S->font != gfx_font_get()) { gfx_font_set(S->font); s_need_full = true; s_map_dirty = true; }   /* MENU > Display > Font */
     if (s_view == V_SSTV) { draw_sstv_full(); return; }
     if (s_view == V_TCAL) { draw_tcal(); return; }

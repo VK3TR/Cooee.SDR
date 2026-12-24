@@ -108,6 +108,7 @@ void settings_sanitize(settings_t *s)
     if (s->scope_flip > 1) s->scope_flip = 0;
     if (s->stn_mode > STN_ALL) s->stn_mode = STN_HEARD;
     if (s->stn_jump > 1) s->stn_jump = 0;
+    if (s->map_centre > 3) s->map_centre = 0;
     if (s->mode >= DM_COUNT) s->mode = DM_AM;
     if (s->step_tab == 0) {                           /* the 7-step table: 100k was 6 */
         if (s->step_i == 6) s->step_i = 8;

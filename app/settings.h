@@ -154,6 +154,9 @@ typedef struct {
     uint8_t  stn_mode;
     /* MENU > Spectrum > Station knob: 1 = each click of the tuning knob goes to the next station */
     uint8_t  stn_jump;
+    /* MENU > Decoders > Map centre: the world spot map's middle. 0 Pacific (180 E, as before; zero in
+     * older records is right), 1 Europe (15 E), 2 Americas (80 W), 3 Oceania (150 E). */
+    uint8_t  map_centre;
 } settings_t;
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };
 #define TC_K_MIN  2867             /* |k|: 0.7 .. 1.4 */

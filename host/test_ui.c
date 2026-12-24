@@ -986,6 +986,27 @@ int main(void)
         CHECK(AT(-15, -125, WMC_SEA), "Pacific (-15, -125) is sea");
         CHECK(AT(-27, 125, WMC_LAND) || AT(-23, 138, WMC_LAND), "Australia is land");
         CHECK(AT(27, 3, WMC_LAND), "Sahara (27, 3) is land");
+        {   /* MENU > Decoders > Map centre: the world view's middle */
+            static const double MID[4] = { 180.0, 15.0, -80.0, 150.0 };
+            static const double LAT[4] = { -10.0, 50.0, 40.0, -25.0 };
+            for (int c = 1; c < 4; ++c) {
+                int x, y;
+                S.map_centre = (uint8_t)c; ui_draw();
+                if (c == 1) ppm("wspr_map_europe"); else if (c == 2) ppm("wspr_map_americas"); else ppm("wspr_map_oceania");
+                wm_project(LAT[c], MID[c], MW, MH, &x, &y);
+                CHECK(abs(x - MW / 2) <= 2, "centre %d: the middle is at x %d of %d", c, x, MW);
+                CHECK(AT(27, 3, WMC_LAND), "centre %d: the Sahara is still land", c);
+                if (c == 2) {                    /* a tap on New York zooms to field FN, though the view starts at 260 W */
+                    int nx, ny; wm_project(40.7, -74.0, MW, MH, &nx, &ny);
+                    tapxy(nx + MX0, ny + MY);
+                    CHECK(wm_zoomed() && wm_field()[0] == 'F' && wm_field()[1] == 'N', "centre 2: a tap on New York zooms to FN (%s)", wm_field());
+                    wm_world(); ui_draw();
+                }
+            }
+            S.map_centre = 0; ui_draw();
+            int x, y; wm_project(-10.0, 180.0, MW, MH, &x, &y);
+            CHECK(abs(x - MW / 2) <= 2, "Pacific again by default (x %d)", x);
+        }
         {   /* countries in several colours with borders; no grid lines or labels */
             int used[WMC_N] = { 0 }, grid = 0;
             for (int y = MY; y < MY + MH - 14; ++y) for (int x = MX0; x < MX0 + MW; ++x)
