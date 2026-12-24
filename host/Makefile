@@ -29,8 +29,8 @@ test_mirror: test_mirror.c ../ui/mirror.c ../ui/ui.c $(WM_SRC) ../ui/qrcode.c ..
 test_cat: test_cat.c ../app/cat.c
 	$(CC) $(CFLAGS) -I../app $^ -o $@
 
-test_band_plan: test_band_plan.c ../app/band_plan.c ../app/band_plan.h
-	$(CC) $(CFLAGS) -I../app test_band_plan.c ../app/band_plan.c -lm -o $@
+test_band_plan: test_band_plan.c ../app/band_plan.c ../app/band_plan.h ../app/settings.c
+	$(CC) $(CFLAGS) -I../app test_band_plan.c ../app/band_plan.c ../app/settings.c -lm -o $@
 
 test_battery: test_battery.c ../app/battery.c ../app/battery.h
 	$(CC) $(CFLAGS) -I../app test_battery.c ../app/battery.c -o $@

@@ -10,6 +10,7 @@
 #include "ui.h"
 #include "mirror.h"
 #include "settings.h"
+#include "band_plan.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,12 +54,15 @@ static unsigned long s_frames_r, s_frames_s, s_rx_bytes;
 
 static uint8_t sbuf[1 << 16]; static uint32_t sn;     /* parser buffer */
 
+static unsigned s_plan_frames; static int s_plan_status; static uint32_t s_plan_len; static uint8_t s_plan[600];
+
 static void decode_frame(uint8_t type, const uint8_t *p, uint32_t n)
 {
     if (type == 'H') {
         CHECK(n >= 5 && p[0] == MIRROR_VERSION && (p[1] | p[2] << 8) == LCD_W && (p[3] | p[4] << 8) == LCD_H, "hello fields");
         s_hello = true; return;
     }
+    if (type == 'g') { s_plan_frames++; s_plan_status = p[0]; s_plan_len = n - 1; memcpy(s_plan, p + 1, n - 1); return; }
     if (!s_hello) return;
     int x = p[0] | p[1] << 8, y = p[2] | p[3] << 8, w = p[4] | p[5] << 8, h = p[6] | p[7] << 8;
     if (type == 'S') {
@@ -144,7 +148,7 @@ static void tap(int x, int y)
 }
 static void send(uint8_t type, const uint8_t *p, int n)
 {
-    uint8_t f[32] = { 0xC5, 0x5D, type, (uint8_t)n, 0 };
+    uint8_t f[640] = { 0xC5, 0x5D, type, (uint8_t)n, (uint8_t)(n >> 8) };
     memcpy(f + 5, p, (size_t)n);
     mirror_in(f, 5u + (uint32_t)n);
 }
@@ -230,7 +234,7 @@ int main(void)
 
     /* ---- input frames from the PC */
     {
-        uint8_t junk[] = { 'h', 'e', 'l', 'p', '\r', 0xC5, 0xC5, 0x5D, 'Z', 40, 0 };    /* noise, oversized frame */
+        uint8_t junk[] = { 'h', 'e', 'l', 'p', '\r', 0xC5, 0xC5, 0x5D, 'Z', 0x00, 0x04 };    /* noise, oversized frame */
         mirror_in(junk, sizeof junk);
         uint8_t t1[] = { 100, 0, 200, 0, 1 }, t2[] = { 110, 0, 205, 0, 1 }, t3[] = { 110, 0, 205, 0, 0 };
         send('T', t1, 5); send('T', t2, 5); send('T', t3, 5);
@@ -271,6 +275,35 @@ int main(void)
         s_hello = false; send('H', NULL, 0); loop_draw();
         CHECK(s_hello, "hello from the PC restarts the stream");
         compare("after PC hello");
+    }
+
+    {   /* the band plan: read, write, refuse a bad one, reset (frames G, Q, Z; the reply g) */
+        static uint8_t pb[MIRROR_PLAN_MAX], blob[MIRROR_PLAN_MAX];
+        int pn = 0, rq;
+        CHECK(mirror_plan_request(pb, &pn) == 0, "no plan request at first");
+        send('G', NULL, 0);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 1, "G is a read request (%d)", rq);
+        int bn = band_plan_export(blob);
+        unsigned f0 = s_plan_frames;
+        mirror_plan_reply(true, blob, bn); loop_draw();
+        CHECK(s_plan_frames == f0 + 1 && s_plan_status == 0 && (int)s_plan_len == bn && !memcmp(s_plan, blob, (size_t)bn), "the g frame carries the blob");
+        /* a write: FT8 first entry 7.074 -> 7.075 MHz */
+        { uint32_t f = 7075000u; blob[2] = (uint8_t)f; blob[3] = (uint8_t)(f >> 8); blob[4] = (uint8_t)(f >> 16); blob[5] = (uint8_t)(f >> 24); }
+        send('Q', blob, bn);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 2 && pn == bn && !memcmp(pb, blob, (size_t)bn), "Q hands the blob over (%d %d)", rq, pn);
+        CHECK(band_plan_import(pb, pn), "the edited blob imports");
+        uint32_t hz; uint8_t md = DM_USB;
+        band_plan_preset(DEC_FT8, 7083000u, &hz, &md); CHECK(hz == 7075000u, "FT8 on 40 m is now 7.075 (%lu)", (unsigned long)hz);
+        send('Q', blob, 40);                                               /* too short: handed over, import refuses */
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 2 && !band_plan_import(pb, pn), "a truncated blob is refused");
+        band_plan_preset(DEC_FT8, 7083000u, &hz, &md); CHECK(hz == 7075000u, "a refused blob leaves the lists alone");
+        send('Z', NULL, 0);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 3, "Z is a reset request");
+        band_plan_reset();
+        band_plan_preset(DEC_FT8, 7083000u, &hz, &md); CHECK(hz == 7074000u, "reset: FT8 back on 7.074");
+        send('G', NULL, 0); send('Z', NULL, 0);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 1, "one request at a time: the first stands");
+        CHECK(mirror_plan_request(pb, &pn) == 0, "and the second was dropped");
     }
 
     mirror_stats(&bytes, &resyncs, &wait_ms);

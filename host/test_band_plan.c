@@ -2,6 +2,11 @@
 #include "band_plan.h"
 #include "settings.h"
 #include <stdio.h>
+#include <string.h>
+
+static uint8_t s_fram[0x8000];
+static bool fr(uint16_t a, void *d, uint32_t n) { memcpy(d, s_fram + a, n); return true; }
+static bool fw(uint16_t a, const void *s, uint32_t n) { memcpy(s_fram + a, s, n); return true; }
 
 static int fails;
 static void chk(const char *what, int dec, uint32_t cur, uint8_t mode0, uint32_t want_hz, int want_mode)
@@ -93,6 +98,54 @@ int main(void)
     const band_t *b = band_of(14074000u);
     if (!b || b->lo_hz != 14000000u) { printf("  FAIL band_of 20 m\n"); fails++; }
     if (band_of(100000000u)) { printf("  FAIL band_of FM broadcast\n"); fails++; }
+    /* the editable lists: export / import round trip, validation, the FRAM record */
+    {
+        static uint8_t blob[BP_BLOB_MAX], bad[BP_BLOB_MAX];
+        int bn = band_plan_export(blob);
+        if (bn < 100 || bn > BP_BLOB_MAX) { printf("  FAIL blob size %d\n", bn); fails++; }
+        if (!band_plan_import(blob, bn)) { printf("  FAIL own blob refused\n"); fails++; }
+        int bn2 = band_plan_export(bad);
+        if (bn2 != bn || memcmp(bad, blob, (size_t)bn)) { printf("  FAIL round trip differs\n"); fails++; }
+        memcpy(bad, blob, (size_t)bn); bad[0] = 2;
+        if (band_plan_import(bad, bn)) { printf("  FAIL unknown format accepted\n"); fails++; }
+        if (band_plan_import(blob, bn - 1)) { printf("  FAIL short blob accepted\n"); fails++; }
+        memcpy(bad, blob, (size_t)bn); bad[1 + 0 * 61 + 5] = 99;                     /* FT8 first mode: not a mode */
+        if (band_plan_import(bad, bn)) { printf("  FAIL bad mode accepted\n"); fails++; }
+        memcpy(bad, blob, (size_t)bn); bad[1 + 1] = 0; bad[1 + 2] = 0; bad[1 + 3] = 0; bad[1 + 4] = 0;   /* 0 Hz */
+        if (band_plan_import(bad, bn)) { printf("  FAIL 0 Hz accepted\n"); fails++; }
+        /* edit: a second WSPR entry, FT8 emptied; a single service moved */
+        static uint8_t ed[BP_BLOB_MAX]; int w = 0;
+        ed[w++] = 1;
+        const uint8_t *r = blob + 1;
+        for (int g = 0; g < 13; ++g) {
+            int n = r[0];
+            if (g == 0) { ed[w++] = 0; r += 1 + 5 * n; continue; }                   /* FT8: none */
+            memcpy(ed + w, r, (size_t)(1 + 5 * n)); 
+            if (g == 6) { uint32_t f = 144825000u; ed[w + 1] = (uint8_t)f; ed[w + 2] = (uint8_t)(f >> 8); ed[w + 3] = (uint8_t)(f >> 16); ed[w + 4] = (uint8_t)(f >> 24); }   /* APRS */
+            w += 1 + 5 * n; r += 1 + 5 * n;
+        }
+        memcpy(ed + w, r, (size_t)(blob + bn - r)); w += (int)(blob + bn - r);
+        if (!band_plan_import(ed, w)) { printf("  FAIL edited blob refused\n"); fails++; }
+        uint32_t hz; uint8_t md = DM_USB;
+        band_plan_preset(DEC_APRS, 7074000u, &hz, &md);
+        if (hz != 144825000u) { printf("  FAIL APRS edit not used (%lu)\n", (unsigned long)hz); fails++; }
+        if (band_plan_preset(DEC_FT8, 7083000u, &hz, &md) || hz != 7083000u) { printf("  FAIL empty FT8 list should stay\n"); fails++; }
+        /* FRAM: blank -> save -> load back; a damaged record */
+        memset(s_fram, 0xff, sizeof s_fram);
+        if (band_plan_load(fr) != SET_BLANK) { printf("  FAIL blank FRAM\n"); fails++; }
+        if (!band_plan_save(fw)) { printf("  FAIL save\n"); fails++; }
+        band_plan_reset();
+        band_plan_preset(DEC_APRS, 7074000u, &hz, &md);
+        if (hz != 145175000u) { printf("  FAIL reset\n"); fails++; }
+        if (band_plan_load(fr) != SET_LOADED) { printf("  FAIL load\n"); fails++; }
+        band_plan_preset(DEC_APRS, 7074000u, &hz, &md);
+        if (hz != 144825000u) { printf("  FAIL load did not bring the edit back\n"); fails++; }
+        s_fram[BP_FRAM_ADDR + 20] ^= 0x55;
+        if (band_plan_load(fr) != SET_BAD_CRC) { printf("  FAIL damaged record\n"); fails++; }
+        memset(s_fram, 0xff, sizeof s_fram); s_fram[BP_FRAM_ADDR + 100] = 1;
+        if (band_plan_load(fr) != SET_FOREIGN) { printf("  FAIL foreign data\n"); fails++; }
+        band_plan_reset();
+    }
     printf(fails ? "band_plan: FAILED\n" : "band_plan: all passed\n");
     return fails != 0;
 }

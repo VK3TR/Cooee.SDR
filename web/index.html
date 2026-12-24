@@ -34,6 +34,21 @@
   #audiomsg { color: var(--dim); font-size: 12.5px; max-width: 720px; text-align: center; }
   #audiomsg.bad { color: var(--bad); }
   #indev { max-width: 260px; }
+  #planbox { width: 100%; max-width: 1320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  #planbox > summary { cursor: pointer; font-weight: 600; color: var(--dim); }
+  #planbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  #planmsg { color: var(--dim); font-size: 12.5px; }
+  #planmsg.ok { color: var(--ok); } #planmsg.bad { color: var(--bad); }
+  #plangrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  .pg { background: #0f131b; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .pg h3 { margin: 0 0 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .pg h3 small { color: var(--dim); font-weight: 400; flex: 1; }
+  .pg h3 button, .pr button { padding: 1px 7px; font-size: 12px; }
+  .pr { display: flex; gap: 4px; align-items: center; margin: 2px 0; }
+  .pr input { width: 110px; background: #080a0f; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font: 13px ui-monospace, Consolas, monospace; text-align: right; }
+  .pr input.bad { border-color: var(--bad); }
+  .pr select { padding: 2px 4px; font-size: 12.5px; }
+  .pr span { color: var(--dim); font-size: 12px; }
   #stats { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 12.5px; }
 </style>
 </head>
@@ -71,6 +86,23 @@
     <button id="mute" aria-pressed="false" disabled title="Switch the radio's own speaker off while this page is connected">Mute radio speaker</button>
   </div>
   <div id="audiomsg"></div>
+  <details id="planbox">
+    <summary>Band plan: the decoders’ standard frequencies (needs firmware with screen mirror version 3)</summary>
+    <div id="planbar">
+      <button id="planget" disabled>Load from radio</button>
+      <button id="planput" class="primary" disabled>Send to radio</button>
+      <button id="planreset" disabled title="Put the radio's built-in lists back">Reset radio to defaults</button>
+      <button id="plansave" disabled title="Save the lists on this computer as a file">Save file…</button>
+      <button id="planopen" disabled title="Read lists from a saved file (then Send to radio)">Open file…</button>
+      <input id="planfile" type="file" accept=".json,application/json" hidden>
+      <span id="planmsg">Connect, then press Load from radio.</span>
+    </div>
+    <div id="plangrid"></div>
+    <p class="help" style="text-align:left;max-width:none">Frequencies are dial frequencies in kHz (USB/LSB: the dial, not the carrier). Picking a decoder tunes
+      to the entry in the band you are in, else the nearest band, else 20 m. The single-channel services (APRS, AIS, MESH, HORUS, SONDE, POCSAG, ISM) have one frequency;
+      SONDE stays where it is anywhere inside 400–406 MHz. NAVTEX and WEFAX are USB lists that also fill the BAND memories on a factory reset.
+      <b>Send to radio</b> checks everything and keeps it in the radio’s FRAM; a rejected list leaves the radio unchanged.</p>
+  </details>
   <div id="stats"></div>
   <p class="help">Click or drag on the screen to touch it. Mouse wheel turns the tuning knob (over a digit of the frequency, it steps that digit); <kbd>Shift</kbd>+wheel the volume knob.
     Keys: <kbd>←</kbd> <kbd>→</kbd> tuning, <kbd>↓</kbd> <kbd>↑</kbd> volume, <kbd>Enter</kbd> tuning press, <kbd>Space</kbd> volume press
@@ -82,7 +114,7 @@
  * (id="proto") in Node, so keep it free of page code. */
 (function (root) {
   'use strict';
-  const SYNC0 = 0xC5, SYNC1 = 0x5D, VERSION = 2;
+  const SYNC0 = 0xC5, SYNC1 = 0x5D, VERSION = 3;
 
   /* RGB565 -> canvas RGBA (little-endian 0xAABBGGRR), built once */
   let LUT = null;
@@ -105,6 +137,7 @@
       this.dirty = true;
       this.frames = 0; this.bytes = 0; this.errors = 0;
       this.onhello = null;
+      this.onplan = null;                           /* version 3: the band plan ('g') */
     }
 
     push(bytes) {
@@ -123,7 +156,7 @@
           i = j; continue;
         }
         const type = b[i + 2], len = b[i + 3] | b[i + 4] << 8;
-        if (type !== 0x48 && type !== 0x52 && type !== 0x53) { i += 2; this.errors++; continue; }
+        if (type !== 0x48 && type !== 0x52 && type !== 0x53 && type !== 0x67) { i += 2; this.errors++; continue; }
         if (this.n - i < 5 + len) break;
         this.frame(type, b.subarray(i + 5, i + 5 + len));
         i += 5 + len;
@@ -140,6 +173,11 @@
         this.hello = { version: p[0], w, h, rev: String.fromCharCode.apply(null, p.subarray(5)) };
         this.dirty = true;
         if (this.onhello) this.onhello(this.hello);
+        return;
+      }
+      if (type === 0x67) {                          /* 'g': the band plan, status 0 = ok */
+        if (p.length < 1) { this.errors++; return; }
+        if (this.onplan) this.onplan({ ok: p[0] === 0, blob: p.slice(1) });
         return;
       }
       if (!this.hello || p.length < 8) return;      /* before the hello: not ours to draw yet */
@@ -185,13 +223,53 @@
   }
   const clamp8 = (v) => Math.max(-127, Math.min(127, v | 0)) & 255;
 
+  /* the band plan blob (app/band_plan.c): format 1; 13 lists of (Hz u32, mode u8), then NAVTEX and WEFAX lists of Hz */
+  const MODES = ['AM', 'LSB', 'USB', 'NFM', 'WFM', 'CW', 'SAM'];
+  const PLAN_GROUPS = [
+    { id: 'FT8', cap: 12 }, { id: 'FT4', cap: 12 }, { id: 'WSPR', cap: 12 }, { id: 'CW', cap: 12 }, { id: 'RTTY', cap: 12 }, { id: 'SSTV', cap: 12 },
+    { id: 'APRS', cap: 1 }, { id: 'AIS', cap: 1 }, { id: 'MESH', cap: 1 }, { id: 'HORUS', cap: 1 }, { id: 'SONDE', cap: 1 }, { id: 'POCSAG', cap: 1 }, { id: 'ISM', cap: 1 },
+    { id: 'NAVTEX', cap: 10, nomode: true }, { id: 'WEFAX', cap: 10, nomode: true },
+  ];
+  function planParse(b) {                           /* Uint8Array -> [{ id, cap, nomode, items: [{hz, mode}] }] or null */
+    let r = 0;
+    const u32 = () => { const v = (b[r] | b[r + 1] << 8 | b[r + 2] << 16 | b[r + 3] << 24) >>> 0; r += 4; return v; };
+    if (!b || b.length < 1 || b[r++] !== 1) return null;
+    const out = [];
+    for (const g of PLAN_GROUPS) {
+      if (r >= b.length) return null;
+      const n = b[r++], items = [];
+      if (n > g.cap || r + n * (g.nomode ? 4 : 5) > b.length) return null;
+      for (let i = 0; i < n; ++i) { const hz = u32(); items.push({ hz, mode: g.nomode ? 2 : b[r++] }); }
+      out.push({ id: g.id, cap: g.cap, nomode: !!g.nomode, items });
+    }
+    return r === b.length ? out : null;
+  }
+  function planBuild(groups) {                      /* the other way; throws on what the radio would refuse */
+    const o = [1];
+    groups.forEach((g, gi) => {
+      const meta = PLAN_GROUPS[gi], n = g.items.length;
+      if (n > meta.cap || (meta.cap === 1 && n !== 1) || (meta.nomode && n < 1)) throw new Error(`${meta.id}: ${meta.cap === 1 ? 'needs exactly one frequency' : n < 1 ? 'needs at least one frequency' : 'too many entries (max ' + meta.cap + ')'}`);
+      o.push(n);
+      for (const it of g.items) {
+        const hz = Math.round(it.hz);
+        if (!(hz >= 50000 && hz <= 2000000000)) throw new Error(`${meta.id}: ${hz / 1000} kHz is outside 50 kHz – 2 GHz`);
+        o.push(hz & 255, (hz >>> 8) & 255, (hz >>> 16) & 255, (hz >>> 24) & 255);
+        if (!meta.nomode) o.push(it.mode);
+      }
+    });
+    return new Uint8Array(o);
+  }
+
   const Proto = {
-    VERSION, Decoder,
+    VERSION, Decoder, MODES, PLAN_GROUPS, planParse, planBuild,
     hello: () => frame('H', []),
     touch: (x, y, down) => frame('T', [x & 255, x >> 8, y & 255, y >> 8, down ? 1 : 0]),
     knobs: (tune, vol) => frame('E', [clamp8(tune), clamp8(vol)]),
     button: (knob, long) => frame('B', [knob, long ? 1 : 0]),
     mute: (on) => frame('M', [on ? 1 : 0]),
+    planGet: () => frame('G', []),
+    planPut: (blob) => frame('Q', blob),
+    planReset: () => frame('Z', []),
     wheel: (x, y, detents) => frame('W', [x & 255, x >> 8, y & 255, y >> 8, clamp8(detents)]),
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Proto;
@@ -237,6 +315,85 @@ setInterval(() => {
   $('stats').textContent = `${kbs.toFixed(1)} kB/s from the radio` + (dec.errors ? ` · ${dec.errors} bad frames` : '');
 }, 1000);
 
+/* ---------------------------------------------------------------- band plan */
+let plan = null;                                   /* [{ id, cap, nomode, items: [{hz, mode}] }] as last loaded or edited */
+const planMsg = (t, cls) => { $('planmsg').textContent = t; $('planmsg').className = cls || ''; };
+const planBtns = (on) => { for (const id of ['planget', 'planput', 'planreset', 'plansave', 'planopen']) $(id).disabled = !on; };
+const PLAN_NOTE = { APRS: 'one channel', AIS: 'one channel', MESH: 'one channel', HORUS: 'one channel', SONDE: 'one channel, 400–406 MHz stays', POCSAG: 'one channel', ISM: 'one channel',
+                    NAVTEX: 'USB list', WEFAX: 'USB list' };
+function renderPlan() {
+  const grid = $('plangrid'); grid.textContent = '';
+  if (!plan) return;
+  plan.forEach((g) => {
+    const box = document.createElement('div'); box.className = 'pg';
+    const h = document.createElement('h3'); h.innerHTML = `<span>${g.id}</span><small>${PLAN_NOTE[g.id] || ''}</small>`;
+    if (g.cap > 1) {
+      const add = document.createElement('button'); add.textContent = '+ add'; add.disabled = g.items.length >= g.cap;
+      add.onclick = () => { const l = g.items[g.items.length - 1]; g.items.push({ hz: l ? l.hz : 14000000, mode: l ? l.mode : 2 }); renderPlan(); };
+      h.appendChild(add);
+    }
+    box.appendChild(h);
+    g.items.forEach((it, i) => {
+      const row = document.createElement('div'); row.className = 'pr';
+      const f = document.createElement('input'); f.type = 'text'; f.inputMode = 'decimal'; f.value = (it.hz / 1000).toFixed(3);
+      f.onchange = () => { const v = parseFloat(f.value.replace(',', '.')) * 1000; if (v >= 50 && v <= 2e9) { it.hz = Math.round(v); f.classList.remove('bad'); f.value = (it.hz / 1000).toFixed(3); } else f.classList.add('bad'); };
+      row.appendChild(f);
+      const k = document.createElement('span'); k.textContent = 'kHz'; row.appendChild(k);
+      if (!g.nomode) {
+        const m = document.createElement('select');
+        P.MODES.forEach((n, v) => { const o = document.createElement('option'); o.value = v; o.textContent = n; m.appendChild(o); });
+        m.value = it.mode; m.onchange = () => { it.mode = +m.value; };
+        row.appendChild(m);
+      }
+      if (g.cap > 1) {
+        const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove';
+        del.disabled = g.nomode && g.items.length <= 1;
+        del.onclick = () => { g.items.splice(i, 1); renderPlan(); };
+        row.appendChild(del);
+      }
+      box.appendChild(row);
+    });
+    if (!g.items.length) { const e = document.createElement('div'); e.className = 'pr'; e.innerHTML = '<span>no entry: the decoder stays on the current frequency</span>'; box.appendChild(e); }
+    grid.appendChild(box);
+  });
+}
+let planWait = 0;
+const planAsk = (frame, what) => { planMsg(what + '…'); planBtns(false); clearTimeout(planWait); planWait = setTimeout(() => { planBtns(true); planMsg('No answer from the radio. Is this the firmware with the band plan (screen mirror version 3)?', 'bad'); }, 3000); send(frame); };
+dec.onplan = (r) => {
+  clearTimeout(planWait); planBtns(true);
+  const g = P.planParse(r.blob);
+  if (!g) { planMsg('The radio sent a band plan this page does not understand.', 'bad'); return; }
+  const first = !plan; plan = g; renderPlan();
+  planMsg(r.ok ? (first ? 'Loaded from the radio.' : 'Done: the radio has these lists now and keeps them.') : 'The radio refused the lists. It kept its own, shown here.', r.ok ? 'ok' : 'bad');
+};
+$('planget').onclick = () => planAsk(P.planGet(), 'Reading');
+$('planput').onclick = () => {
+  if (!plan) { planMsg('Load the lists from the radio first.', 'bad'); return; }
+  let b; try { b = P.planBuild(plan); } catch (e) { planMsg(e.message, 'bad'); return; }
+  planAsk(P.planPut(b), 'Sending');
+};
+$('planreset').onclick = () => { if (confirm('Put the radio’s built-in band plan back? Your edits in the radio are lost.')) planAsk(P.planReset(), 'Resetting'); };
+$('plansave').onclick = () => {
+  if (!plan) { planMsg('Load the lists from the radio first.', 'bad'); return; }
+  const o = { format: 'cooee-bandplan-1', lists: plan.map((g) => ({ id: g.id, items: g.items.map((i) => g.nomode ? { hz: i.hz } : { hz: i.hz, mode: P.MODES[i.mode] }) })) };
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 1)], { type: 'application/json' }));
+  a.download = 'bandplan.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('planopen').onclick = () => $('planfile').click();
+$('planfile').onchange = async () => {
+  const f = $('planfile').files[0]; $('planfile').value = ''; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    if (o.format !== 'cooee-bandplan-1') throw new Error('not a band plan file');
+    const g = P.PLAN_GROUPS.map((m) => {
+      const l = o.lists.find((x) => x.id === m.id); if (!l) throw new Error('list ' + m.id + ' is missing');
+      return { id: m.id, cap: m.cap, nomode: !!m.nomode, items: l.items.map((i) => ({ hz: +i.hz, mode: m.nomode ? 2 : Math.max(0, P.MODES.indexOf(i.mode)) })) };
+    });
+    P.planBuild(g);
+    plan = g; renderPlan(); planMsg('File read. Check it, then press Send to radio.', 'ok');
+  } catch (e) { planMsg('Could not use that file: ' + e.message, 'bad'); }
+};
+
 /* ---------------------------------------------------------------- serial */
 async function send(bytes) {
   if (!writer) return;
@@ -248,6 +405,8 @@ dec.onhello = (h) => {
   status(`Connected · firmware ${h.rev || '?'}`, 'ok');
   overlay(null); $('shot').disabled = false;
   $('mute').disabled = false;
+  if (h.version >= 3) { planBtns(true); $('plansave').disabled = $('planopen').disabled = false; if (!plan) planMsg('Press Load from radio.'); }
+  else planMsg('This firmware has no band plan transfer (screen mirror version ' + h.version + ').', 'bad');
   if (spkMuted) send(P.mute(true));                /* the radio unmutes on every new session */
 };
 
@@ -304,7 +463,7 @@ async function disconnect(msg) {
     try { await p.close(); } catch (e) {}
   }
   writer = null;
-  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('mute').disabled = true;
+  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('mute').disabled = true; planBtns(false);
   status(msg || 'Not connected');
   if (msg !== 'Not connected') overlay('Disconnected. Press <b>&nbsp;Connect&nbsp;</b> to start again.');
 }

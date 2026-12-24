@@ -203,6 +203,15 @@ Controls:
 - The buttons under the screen do the same, and **Reset settings** is the same as holding
   both knobs (it asks first). **Screenshot** saves the screen as a PNG.
 
+Band plan (the page's **Band plan** box, needs mirror version 3):
+- **Load from radio** reads the standard frequencies the decoders go to when you pick one
+  (FT8, FT4, WSPR, CW, RTTY, SSTV, APRS, AIS, MESH, HORUS, SONDE, POCSAG, ISM, and the NAVTEX
+  and WEFAX lists). Edit them (kHz and mode; up to 12 entries per list, 10 for NAVTEX/WEFAX,
+  one for the single-channel services) and press **Send to radio**: the radio checks the lists,
+  uses them at once and keeps them in the FRAM (own record at 0x4400, next to the settings).
+  **Reset radio to defaults** brings the built-in lists back; **Save file / Open file** keep
+  them on the computer as JSON. The amateur band limits are not editable.
+
 Audio:
 - **Listen** plays the radio's audio on the computer. Turn on **USB audio** in the radio's
   MENU > System first (it takes effect at the next power-on), and allow the microphone when

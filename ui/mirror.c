@@ -41,9 +41,12 @@ static struct { int16_t x, y; int8_t d; } s_wq[WQ];
 static volatile uint32_t s_wq_w, s_wq_r;
 static volatile int32_t s_tune_in, s_vol_in;   /* running sums, pump side */
 static volatile bool    s_spk_mute;            /* page: radio speaker off */
+BULK_RAM_SECTION static uint8_t s_plan_buf[MIRROR_PLAN_MAX];   /* a blob from the page, until the main loop takes it */
+static volatile int     s_plan_n;
+static volatile int     s_plan_req;            /* 0 none, 1 read, 2 write, 3 reset */
 static int32_t s_tune_seen, s_vol_seen;
 /* frame parser (pump side) */
-static uint8_t  s_pin[16];
+BULK_RAM_SECTION static uint8_t s_pin[5 + MIRROR_PLAN_MAX + 8];   /* a band plan frame is the longest */
 static uint32_t s_pn, s_plen;
 
 static void tap(int x, int y, int w, int h, const uint8_t *rgb) { mirror_strip(x, y, w, h, rgb); }
@@ -54,7 +57,7 @@ void mirror_init(uint8_t *ring, uint32_t size_pow2, const mirror_port_t *port)
     s_wr = s_rd = 0; s_active = false; s_open_seq = s_open_seen = 0;
     s_lost = false; s_paused = false; s_reg.valid = false;
     s_tq_w = s_tq_r = 0; s_bq_w = s_bq_r = 0; s_wq_w = s_wq_r = 0; s_tune_in = s_vol_in = 0; s_tune_seen = s_vol_seen = 0;
-    s_spk_mute = false;
+    s_spk_mute = false; s_plan_req = 0;
     memset(&s_touch, 0, sizeof s_touch); memset(&s_last_q, 0, sizeof s_last_q);
     s_pn = 0; s_bytes = s_resyncs = s_wait_ms = 0;
     gfx_tap = tap;
@@ -116,6 +119,14 @@ static void handle(uint8_t type, const uint8_t *p, uint32_t n)
         break;
     case 'M':
         if (n >= 1) s_spk_mute = p[0] != 0;
+        break;
+    case 'G': if (!s_plan_req) s_plan_req = 1; break;
+    case 'Z': if (!s_plan_req) s_plan_req = 3; break;
+    case 'Q':
+        if (!s_plan_req && n >= 1 && n <= MIRROR_PLAN_MAX) {
+            memcpy(s_plan_buf, p, n); s_plan_n = (int)n;
+            barrier(); s_plan_req = 2;
+        }
         break;
     default: break;
     }
@@ -345,6 +356,26 @@ bool mirror_wheel(int *x, int *y, int *detents)
 }
 
 bool mirror_speaker_muted(void) { return s_active && s_spk_mute; }
+
+int mirror_plan_request(uint8_t *blob, int *n)
+{
+    int r = s_plan_req;
+    if (!r) return 0;
+    barrier();
+    if (r == 2) { memcpy(blob, s_plan_buf, (size_t)s_plan_n); *n = s_plan_n; }
+    s_plan_req = 0;
+    return r;
+}
+
+void mirror_plan_reply(bool ok, const uint8_t *blob, int n)
+{
+    if (!s_active || n < 0 || n > MIRROR_PLAN_MAX) return;
+    if (!reserve(HDR + 1u + (uint32_t)n)) return;
+    uint32_t wp; begin(&wp, 'g');
+    put(&wp, ok ? 0 : 1);
+    for (int i = 0; i < n; ++i) put(&wp, blob[i]);
+    commit(wp);
+}
 
 void mirror_stats(uint32_t *bytes, uint32_t *resyncs, uint32_t *wait_ms)
 {

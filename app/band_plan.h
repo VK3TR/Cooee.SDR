@@ -17,6 +17,7 @@
 #define BAND_PLAN_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "settings.h"
 
 typedef struct { const char *name; uint32_t lo_hz, hi_hz; } band_t;
 
@@ -40,5 +41,21 @@ bool band_plan_snap(int dec, uint32_t new_hz, uint32_t *hz, uint8_t *mode);
 /* NAVTEX / WEFAX / NCDXF / WWV: the dial frequencies of the decoder's list, in list order;
  * NULL and *n = 0 for the others. */
 const uint32_t *band_plan_list(int dec, int *n);
+
+/* The decoder frequency lists can be read, edited and written back from the browser page
+ * (ui/mirror.c frames G/Q/Z) and live in the FRAM at BP_FRAM_ADDR. */
+#ifndef BULK_RAM_SECTION
+#define BULK_RAM_SECTION                     /* target: D2 SRAM (DTCM is nearly full) */
+#endif
+#define BP_CAP        12                     /* entries per frequency list */
+#define BP_LCAP       10                     /* NAVTEX / WEFAX list entries */
+#define BP_BLOB_MAX   512
+#define BP_FRAM_ADDR  0x4400u                /* the settings record is at 0x4000, 1 KB */
+#define BP_FRAM_SIZE  0x0400u
+int  band_plan_export(uint8_t *out);         /* the blob, at most BP_BLOB_MAX bytes; returns its length */
+bool band_plan_import(const uint8_t *blob, int len);   /* validate, then replace all lists; false: unchanged */
+void band_plan_reset(void);                  /* the built-in defaults */
+set_load_t band_plan_load(set_read_fn rd);   /* from the FRAM (defaults unless SET_LOADED) */
+bool band_plan_save(set_write_fn wr);
 
 #endif

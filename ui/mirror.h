@@ -15,6 +15,9 @@
  *                 t >= 0x80: the next pixel repeated t-0x7e times (2..129)
  *   'S' scroll  u16 x, y, w, h, dy: move rows [y, y+h-dy) of the rectangle down by
  *               dy; the top dy rows follow in an 'R' frame
+ *   'g' plan     (version 3) the decoder frequency lists, the reply to G, Q and Z:
+ *               u8 status (0 ok, 1 the radio refused the lists sent), then the blob
+ *               (app/band_plan.c)
  * PC -> radio:
  *   'H' hello   (no payload) restart the stream: hello, then the whole screen
  *   'T' touch   u16 x, y, u8 down (1 pressed / 0 released)
@@ -22,6 +25,9 @@
  *   'B' button  u8 knob (1 tuning, 2 volume, 3 both), u8 long (0 short, 1 long)
  *   'M' mute    u8 1: radio speaker off while the page is open (the PC listens to
  *               the USB audio stream), 0: on. Ends when the port closes or reopens.
+ *   'G' get     (no payload, version 3) ask for the decoder frequency lists ('g')
+ *   'Q' put     (version 3) the blob: replace the lists (kept in the FRAM); answered by 'g'
+ *   'Z' reset   (no payload, version 3) back to the built-in lists; answered by 'g'
  *   'W' wheel   u16 x, y, i8 detents (version 2): the mouse wheel at a screen
  *               point. Over a frequency digit it steps that digit; elsewhere it
  *               turns the tuning knob. Pages seeing version 1 send 'E' instead. */
@@ -31,7 +37,11 @@
 #include <stdbool.h>
 #include "gfx.h"
 
-#define MIRROR_VERSION 2
+#define MIRROR_VERSION 3
+#define MIRROR_PLAN_MAX 512            /* the band plan blob (app/band_plan.h BP_BLOB_MAX) */
+#ifndef BULK_RAM_SECTION
+#define BULK_RAM_SECTION                /* target: D2 SRAM */
+#endif
 #ifndef MIRROR_RAM_SECTION
 #define MIRROR_RAM_SECTION              /* target: D3 SRAM (DTCM is nearly full) */
 #endif
@@ -61,7 +71,10 @@ bool mirror_touch(int *x, int *y, bool *down);
 void mirror_knobs(int *tune, int *vol);              /* detents since the last call */
 bool mirror_button(int *knob, bool *long_press);     /* one queued knob-button event */
 bool mirror_wheel(int *x, int *y, int *detents);     /* one queued wheel event ('W') */
-bool mirror_speaker_muted(void);                     /* the page asked for the radio's speaker off */
+bool mirror_speaker_muted(void);
+/* band plan requests from the page: 0 none, 1 read, 2 write (*blob, *n), 3 reset; one at a time */
+int  mirror_plan_request(uint8_t *blob, int *n);
+void mirror_plan_reply(bool ok, const uint8_t *blob, int n);     /* the 'g' frame */                     /* the page asked for the radio's speaker off */
 
 /* drawing (gfx.c and the waterfall) */
 void mirror_strip(int x, int y, int w, int h, const uint8_t *rgb);  /* RGB888 as drawn */

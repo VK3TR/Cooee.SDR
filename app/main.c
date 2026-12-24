@@ -147,7 +147,7 @@ static volatile bool s_iq_log = true;
 
 /* settings: what the UI edits, what the hardware has, what FRAM has */
 static settings_t s_set, s_hw, s_saved;
-static bool s_hw_valid, s_save_ok;
+static bool s_hw_valid, s_save_ok, s_plan_save_ok;
 static uint32_t s_changed_at;
 static ui_status_t s_st = { .smeter_dbm = -127.0f };   /* the floor until measured (a wide view at boot holds it) */
 static uint32_t s_real_lo;
@@ -2462,6 +2462,13 @@ int main(void)
         MIRROR_RAM_SECTION static uint8_t ring[32768];
         mirror_init(ring, sizeof ring, &port);
     }
+    if (fram) {                       /* the decoder frequency lists (browser page) */
+        set_load_t pl = band_plan_load(fram_rd);
+        s_plan_save_ok = pl == SET_LOADED || pl == SET_BLANK || pl == SET_BAD_CRC;
+        if (pl == SET_BAD_CRC) band_plan_reset();
+        rtt_printf("band plan: %s\n", pl == SET_LOADED ? "from the FRAM" : pl == SET_BLANK ? "defaults (none stored)" :
+                   pl == SET_BAD_CRC ? "record damaged, defaults" : "not available");
+    }
     usb_audio_boot_check();
     bool usba_test = g_usb_audio;
     if (s_set.usb_audio) usb_audio_enable();
@@ -2873,6 +2880,21 @@ int main(void)
         apply_settings();
         if (s_changed_at && (int32_t)(board_millis() - s_changed_at) >= (int32_t)SAVE_DELAY_MS) { s_changed_at = 0; if (memcmp(&s_set, &s_saved, sizeof s_set)) save_settings("auto"); }
         if (splash && board_millis() - splash_at >= SPLASH_MS) { splash = false; ui_splash_end(); }
+        {   /* band plan from the browser page: read, write (kept in the FRAM) or reset */
+            BULK_RAM_SECTION static uint8_t pb[MIRROR_PLAN_MAX];
+            int pn = 0, rq = mirror_plan_request(pb, &pn);
+            if (rq) {
+                bool ok = true;
+                if (rq == 2) ok = band_plan_import(pb, pn);
+                else if (rq == 3) band_plan_reset();
+                if (ok && rq != 1) {
+                    if (s_plan_save_ok && band_plan_save(fram_wr)) rtt_printf("band plan: saved\n");
+                    else rtt_printf("band plan: not saved (FRAM area not ours or no FRAM)\n");
+                }
+                pn = band_plan_export(pb);
+                mirror_plan_reply(ok, pb, pn);
+            }
+        }
         if (mirror_poll()) {              /* the PC needs the whole screen: bring the panel up to date, */
             ui_draw();                    /* then redraw for the PC only (the panel does not flash) */
             gfx_mirror_only(true); ui_full_redraw(); gfx_mirror_only(false);

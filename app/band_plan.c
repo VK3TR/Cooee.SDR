@@ -3,6 +3,14 @@
 #include "settings.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
+
+static bool blank(const uint8_t *p, uint32_t n)
+{
+    bool z = true, f = true;
+    for (uint32_t i = 0; i < n; ++i) { z &= p[i] == 0x00; f &= p[i] == 0xff; }
+    return z || f;
+}
 
 /* Australian amateur bands (WIA band plan / LCD) */
 static const band_t BANDS[] = {
@@ -93,22 +101,146 @@ static const uint32_t WWV_HZ[] = { 2500000, 5000000, 10000000, 15000000, 2000000
 
 /* single: one channel; stay_lo..stay_hi (if set): already inside that service band = stay */
 typedef struct { const fq_t *t; int n; bool single; int8_t mode; uint32_t stay_lo, stay_hi; } plan_t;
-#define P(a, s, m) { a, (int)(sizeof a / sizeof a[0]), s, m, 0, 0 }
-#define PS(a, m, lo, hi) { a, (int)(sizeof a / sizeof a[0]), true, m, lo, hi }
+#define P(g, s, m) { G[g].e, G[g].n, s, m, 0, 0 }
+#define PS(g, m, lo, hi) { G[g].e, G[g].n, true, m, lo, hi }
+
+/* ------------------------------------------------------------------ the live tables
+ * The lists above are the defaults. The radio works on copies in RAM that the browser page
+ * can read, edit and write back (blob below, kept in the FRAM next to the settings). */
+enum { BPG_FT8, BPG_FT4, BPG_WSPR, BPG_CW, BPG_RTTY, BPG_SSTV, BPG_APRS, BPG_AIS, BPG_MESH, BPG_HORUS,
+       BPG_SONDE, BPG_POCSAG, BPG_ISM, BPG_NG };
+typedef struct { uint8_t n; fq_t e[BP_CAP]; } grp_t;
+BULK_RAM_SECTION static grp_t G[BPG_NG];
+typedef struct { uint8_t n; uint32_t hz[BP_LCAP]; } lst_t;
+BULK_RAM_SECTION static lst_t NX, WF;                                             /* NAVTEX, WEFAX */
+static bool s_ready;
+
+#define DEF(g, a) do { G[g].n = (uint8_t)(sizeof a / sizeof a[0]); memcpy(G[g].e, a, sizeof a); } while (0)
+static void bp_defaults(void)
+{
+    memset(G, 0, sizeof G);
+    DEF(BPG_FT8, FT8); DEF(BPG_FT4, FT4); DEF(BPG_WSPR, WSPR); DEF(BPG_CW, CW); DEF(BPG_RTTY, RTTY); DEF(BPG_SSTV, SSTV);
+    DEF(BPG_APRS, APRS); DEF(BPG_AIS, AIS); DEF(BPG_MESH, MESH); DEF(BPG_HORUS, HORUS); DEF(BPG_SONDE, SONDE);
+    DEF(BPG_POCSAG, POCSAG); DEF(BPG_ISM, ISM);
+    memset(&NX, 0, sizeof NX); memset(&WF, 0, sizeof WF);
+    NX.n = (uint8_t)(sizeof NAVTEX_HZ / sizeof NAVTEX_HZ[0]); memcpy(NX.hz, NAVTEX_HZ, sizeof NAVTEX_HZ);
+    WF.n = (uint8_t)(sizeof WEFAX_HZ / sizeof WEFAX_HZ[0]); memcpy(WF.hz, WEFAX_HZ, sizeof WEFAX_HZ);
+    s_ready = true;
+}
+static void ensure(void) { if (!s_ready) bp_defaults(); }
+void band_plan_reset(void) { bp_defaults(); }
 
 const uint32_t *band_plan_list(int dec, int *n)
 {
+    ensure();
     switch (dec) {
-    case DEC_NAVTEX: *n = (int)(sizeof NAVTEX_HZ / sizeof NAVTEX_HZ[0]); return NAVTEX_HZ;
-    case DEC_WEFAX:  *n = (int)(sizeof WEFAX_HZ / sizeof WEFAX_HZ[0]); return WEFAX_HZ;
     case DEC_NCDXF:  *n = (int)(sizeof NCDXF_HZ / sizeof NCDXF_HZ[0]); return NCDXF_HZ;
     case DEC_WWV:    *n = (int)(sizeof WWV_HZ / sizeof WWV_HZ[0]); return WWV_HZ;
+    case DEC_NAVTEX: *n = NX.n; return NX.hz;
+    case DEC_WEFAX:  *n = WF.n; return WF.hz;
     default: *n = 0; return NULL;
     }
 }
 
 /* the mode the list's frequencies are dials for */
 static uint8_t list_mode(int dec) { return dec == DEC_NCDXF ? DM_CW : dec == DEC_WWV ? DM_AM : DM_USB; }
+
+/* blob: u8 format (1); then for each of the 13 frequency lists (FT8 FT4 WSPR CW RTTY SSTV APRS AIS
+ * MESH HORUS SONDE POCSAG ISM): u8 count, count x (u32 Hz LE, u8 mode DM_*); then NAVTEX and WEFAX:
+ * u8 count, count x u32 Hz LE. The single-channel services have exactly one entry. */
+#define BP_FORMAT 1
+int band_plan_export(uint8_t *o)
+{
+    ensure();
+    int w = 0;
+    o[w++] = BP_FORMAT;
+    for (int g = 0; g < BPG_NG; ++g) {
+        o[w++] = G[g].n;
+        for (int i = 0; i < G[g].n; ++i) {
+            for (int k = 0; k < 4; ++k) o[w++] = (uint8_t)(G[g].e[i].hz >> (8 * k));
+            o[w++] = G[g].e[i].mode;
+        }
+    }
+    const lst_t *L[2] = { &NX, &WF };
+    for (int l = 0; l < 2; ++l) {
+        o[w++] = L[l]->n;
+        for (int i = 0; i < L[l]->n; ++i) for (int k = 0; k < 4; ++k) o[w++] = (uint8_t)(L[l]->hz[i] >> (8 * k));
+    }
+    return w;
+}
+
+static bool hz_ok(uint32_t hz) { return hz >= 50000u && hz <= 2000000000u; }
+static uint32_t rd32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+
+bool band_plan_import(const uint8_t *b, int len)
+{
+    ensure();
+    BULK_RAM_SECTION static grp_t tg[BPG_NG];
+    BULK_RAM_SECTION static lst_t tl[2];
+    int r = 0;
+    if (len < 1 || b[r++] != BP_FORMAT) return false;
+    for (int g = 0; g < BPG_NG; ++g) {
+        if (r >= len) return false;
+        int n = b[r++];
+        const bool single = g >= BPG_APRS;
+        if (n > BP_CAP || (single && n != 1) || r + 5 * n > len) return false;
+        memset(&tg[g], 0, sizeof tg[g]);
+        tg[g].n = (uint8_t)n;
+        for (int i = 0; i < n; ++i, r += 5) {
+            uint32_t hz = rd32(b + r);
+            if (!hz_ok(hz) || b[r + 4] >= DM_COUNT) return false;
+            tg[g].e[i].hz = hz; tg[g].e[i].mode = b[r + 4];
+        }
+    }
+    for (int l = 0; l < 2; ++l) {
+        if (r >= len) return false;
+        int n = b[r++];
+        if (n < 1 || n > BP_LCAP || r + 4 * n > len) return false;
+        memset(&tl[l], 0, sizeof tl[l]);
+        tl[l].n = (uint8_t)n;
+        for (int i = 0; i < n; ++i, r += 4) {
+            uint32_t hz = rd32(b + r);
+            if (!hz_ok(hz)) return false;
+            tl[l].hz[i] = hz;
+        }
+    }
+    if (r != len) return false;
+    memcpy(G, tg, sizeof G);
+    NX = tl[0]; WF = tl[1];
+    return true;
+}
+
+/* FRAM record: magic, version, length, CRC32, blob */
+typedef struct { uint32_t magic, version, len, crc; } bp_hdr_t;
+#define BP_MAGIC 0x314c5042u                 /* "BPL1" */
+set_load_t band_plan_load(set_read_fn rd)
+{
+    ensure();
+    bp_hdr_t h;
+    if (!rd(BP_FRAM_ADDR, &h, sizeof h)) return SET_IO_ERROR;
+    if (h.magic != BP_MAGIC) {
+        uint8_t area[64];
+        for (uint32_t a = 0; a < BP_FRAM_SIZE; a += sizeof area) {
+            if (!rd((uint16_t)(BP_FRAM_ADDR + a), area, sizeof area)) return SET_IO_ERROR;
+            if (!blank(area, sizeof area)) return SET_FOREIGN;
+        }
+        return SET_BLANK;
+    }
+    BULK_RAM_SECTION static uint8_t buf[BP_BLOB_MAX];
+    if (h.version != 1 || h.len == 0 || h.len > sizeof buf) return SET_BAD_CRC;
+    if (!rd(BP_FRAM_ADDR + sizeof h, buf, h.len)) return SET_IO_ERROR;
+    if (settings_crc32(buf, h.len) != h.crc || !band_plan_import(buf, (int)h.len)) return SET_BAD_CRC;
+    return SET_LOADED;
+}
+
+bool band_plan_save(set_write_fn wr)
+{
+    BULK_RAM_SECTION static uint8_t buf[BP_BLOB_MAX];
+    int n = band_plan_export(buf);
+    bp_hdr_t h = { BP_MAGIC, 1, (uint32_t)n, settings_crc32(buf, (uint32_t)n) };
+    if (!wr(BP_FRAM_ADDR + sizeof h, buf, (uint32_t)n)) return false;      /* payload first, header last */
+    return wr(BP_FRAM_ADDR, &h, sizeof h);
+}
 
 /* NAVTEX / WEFAX: the listed frequency nearest hz (by ratio) */
 static uint32_t list_nearest(const uint32_t *t, int n, uint32_t hz)
@@ -126,21 +258,22 @@ static uint32_t list_nearest(const uint32_t *t, int n, uint32_t hz)
 static bool plan_for(int dec, plan_t *p)
 {
     static const plan_t none = { NULL, 0, false, -1, 0, 0 };
+    ensure();
     *p = none;
     switch (dec) {
-    case DEC_FT8:    *p = (plan_t)P(FT8, false, DM_USB); break;
-    case DEC_FT4:    *p = (plan_t)P(FT4, false, DM_USB); break;
-    case DEC_WSPR:   *p = (plan_t)P(WSPR, false, DM_USB); break;
-    case DEC_CW:     *p = (plan_t)P(CW, false, DM_CW); break;
-    case DEC_RTTY:   *p = (plan_t)P(RTTY, false, DM_LSB); break;
-    case DEC_SSTV:   *p = (plan_t)P(SSTV, false, DM_USB); break;
-    case DEC_APRS:   *p = (plan_t)P(APRS, true, DM_NFM); break;
-    case DEC_AIS:    *p = (plan_t)P(AIS, true, DM_NFM); break;
-    case DEC_MESH:   *p = (plan_t)P(MESH, true, DM_NFM); break;
-    case DEC_HORUS:  *p = (plan_t)P(HORUS, true, DM_USB); break;
-    case DEC_SONDE:  *p = (plan_t)PS(SONDE, DM_NFM, 400000000u, 406000000u); break;
-    case DEC_POCSAG: *p = (plan_t)P(POCSAG, true, DM_NFM); break;
-    case DEC_ISM:    *p = (plan_t)P(ISM, true, DM_AM); break;
+    case DEC_FT8:    *p = (plan_t)P(BPG_FT8, false, DM_USB); break;
+    case DEC_FT4:    *p = (plan_t)P(BPG_FT4, false, DM_USB); break;
+    case DEC_WSPR:   *p = (plan_t)P(BPG_WSPR, false, DM_USB); break;
+    case DEC_CW:     *p = (plan_t)P(BPG_CW, false, DM_CW); break;
+    case DEC_RTTY:   *p = (plan_t)P(BPG_RTTY, false, DM_LSB); break;
+    case DEC_SSTV:   *p = (plan_t)P(BPG_SSTV, false, DM_USB); break;
+    case DEC_APRS:   *p = (plan_t)P(BPG_APRS, true, DM_NFM); break;
+    case DEC_AIS:    *p = (plan_t)P(BPG_AIS, true, DM_NFM); break;
+    case DEC_MESH:   *p = (plan_t)P(BPG_MESH, true, DM_NFM); break;
+    case DEC_HORUS:  *p = (plan_t)P(BPG_HORUS, true, DM_USB); break;
+    case DEC_SONDE:  *p = (plan_t)PS(BPG_SONDE, DM_NFM, 400000000u, 406000000u); break;
+    case DEC_POCSAG: *p = (plan_t)P(BPG_POCSAG, true, DM_NFM); break;
+    case DEC_ISM:    *p = (plan_t)P(BPG_ISM, true, DM_AM); break;
     default: return false;
     }
     return true;
