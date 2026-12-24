@@ -2146,6 +2146,7 @@ int main(void)
         /* status values */
         if (now_ms - last_status >= 250) {
             last_status = now_ms;
+            fe_refresh();                     /* HF board: rewrite filters and attenuator (test, issue #7) */
             if (s_sstv) {
                 sstv_rx_status_t q; sstv_rx_get_status(s_sstv, &q);
                 char t[32];

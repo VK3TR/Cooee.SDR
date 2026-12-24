@@ -32,6 +32,7 @@ uint8_t fe_lf_code(uint32_t f_hz);        /* pure: bits 1..4 value */
 void fe_init(void);
 void fe_set_frequency(uint32_t f_hz);     /* BPF + LF preselector (write on change) */
 void fe_set_attenuator_db(uint8_t db);    /* 0..31 */
+void fe_refresh(void);                    /* write the shift register and attenuator again (test, issue #7) */
 void fe_force_lf(uint8_t lf);             /* bench: force bits 1..4 until the next retune */
 #define FE_HIZ_MAX_HZ 50000000u
 bool fe_antenna_hiz(bool want_hiz, uint32_t f_hz);  /* pure: stock's rule */

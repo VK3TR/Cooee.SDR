@@ -46,11 +46,8 @@ void fe_set_frequency(uint32_t f)
     if (lf != s_lf) { s_sr = (uint8_t)((s_sr & ~0x1eu) | lf); fe_sr_write(s_sr); s_lf = lf; }
 }
 
-void fe_set_attenuator_db(uint8_t db)
+static void att_send(uint8_t db)
 {
-    if (db > 31) db = 31;
-    if (db == s_att) return;
-    s_att = db;
     uint8_t word = (uint8_t)(db << 1);          /* 0.5 dB LSB */
     s_sr &= ~0x20u; fe_sr_write(s_sr);          /* LE low */
     for (int i = 5; i >= 0; --i) {
@@ -61,6 +58,25 @@ void fe_set_attenuator_db(uint8_t db)
     s_sr &= 0x7fu; fe_sr_write(s_sr);
     s_sr |= 0x20u; fe_sr_write(s_sr);           /* LE high: latch */
     s_sr &= ~0x40u; fe_sr_write(s_sr);
+}
+
+void fe_set_attenuator_db(uint8_t db)
+{
+    if (db > 31) db = 31;
+    if (db == s_att) return;
+    s_att = db;
+    att_send(db);
+}
+
+/* Test (issue #7): rewrite the HF board's state. Stock rewrites the shift register on every
+ * main-loop pass; this firmware wrote it only on a change, so a write lost at power-up or
+ * upset by the relay pulse would stay wrong. Rewrites the byte (filters, attenuator lines
+ * idle) and sends the attenuator word again; the same values, so nothing changes if they
+ * were right. */
+void fe_refresh(void)
+{
+    fe_sr_write(s_sr);
+    if (s_att >= 0) att_send((uint8_t)s_att);
 }
 
 bool fe_antenna_hiz(bool want_hiz, uint32_t f) { return want_hiz && f <= FE_HIZ_MAX_HZ; }
