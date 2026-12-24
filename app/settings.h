@@ -177,6 +177,13 @@ void     settings_am_toggle(settings_t *s);
  * broadcast) becomes active, then takes the memory's edges; the other keeps its own */
 void     settings_am_recall(settings_t *s, int lo, int hi);
 
+/* BAND memories as a blob for the browser page (ui/mirror.c frames J/K/k): u8 format (1), u8 count
+ * (SET_NMEM), then per cell u32 Hz LE, u8 mode, u8 used, i16 bw_lo, i16 bw_hi (LE). Import checks
+ * everything first and changes nothing when it refuses. */
+#define SET_MEM_BLOB_LEN (2 + SET_NMEM * 10)
+int      settings_mem_export(const settings_t *s, uint8_t *out);
+bool     settings_mem_import(settings_t *s, const uint8_t *blob, int len);
+
 void     settings_defaults(settings_t *s);
 /* Fill memory cells first.. with decoder dec's frequency list (app/band_plan.c), USB,
  * the current USB passband; at most 10. Returns the cells written. */

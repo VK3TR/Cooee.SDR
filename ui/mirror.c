@@ -121,11 +121,13 @@ static void handle(uint8_t type, const uint8_t *p, uint32_t n)
         if (n >= 1) s_spk_mute = p[0] != 0;
         break;
     case 'G': if (!s_plan_req) s_plan_req = 1; break;
+    case 'J': if (!s_plan_req) s_plan_req = 4; break;
     case 'Z': if (!s_plan_req) s_plan_req = 3; break;
     case 'Q':
+    case 'K':
         if (!s_plan_req && n >= 1 && n <= MIRROR_PLAN_MAX) {
             memcpy(s_plan_buf, p, n); s_plan_n = (int)n;
-            barrier(); s_plan_req = 2;
+            barrier(); s_plan_req = type == 'Q' ? 2 : 5;
         }
         break;
     default: break;
@@ -362,20 +364,22 @@ int mirror_plan_request(uint8_t *blob, int *n)
     int r = s_plan_req;
     if (!r) return 0;
     barrier();
-    if (r == 2) { memcpy(blob, s_plan_buf, (size_t)s_plan_n); *n = s_plan_n; }
+    if (r == 2 || r == 5) { memcpy(blob, s_plan_buf, (size_t)s_plan_n); *n = s_plan_n; }
     s_plan_req = 0;
     return r;
 }
 
-void mirror_plan_reply(bool ok, const uint8_t *blob, int n)
+static void blob_reply(uint8_t type, bool ok, const uint8_t *blob, int n)
 {
     if (!s_active || n < 0 || n > MIRROR_PLAN_MAX) return;
     if (!reserve(HDR + 1u + (uint32_t)n)) return;
-    uint32_t wp; begin(&wp, 'g');
+    uint32_t wp; begin(&wp, type);
     put(&wp, ok ? 0 : 1);
     for (int i = 0; i < n; ++i) put(&wp, blob[i]);
     commit(wp);
 }
+void mirror_plan_reply(bool ok, const uint8_t *blob, int n) { blob_reply('g', ok, blob, n); }
+void mirror_mem_reply(bool ok, const uint8_t *blob, int n) { blob_reply('k', ok, blob, n); }
 
 void mirror_stats(uint32_t *bytes, uint32_t *resyncs, uint32_t *wait_ms)
 {

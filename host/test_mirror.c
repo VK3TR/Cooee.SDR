@@ -54,6 +54,7 @@ static unsigned long s_frames_r, s_frames_s, s_rx_bytes;
 
 static uint8_t sbuf[1 << 16]; static uint32_t sn;     /* parser buffer */
 
+static unsigned s_mem_frames; static int s_mem_status; static uint32_t s_mem_len;
 static unsigned s_plan_frames; static int s_plan_status; static uint32_t s_plan_len; static uint8_t s_plan[600];
 
 static void decode_frame(uint8_t type, const uint8_t *p, uint32_t n)
@@ -62,6 +63,7 @@ static void decode_frame(uint8_t type, const uint8_t *p, uint32_t n)
         CHECK(n >= 5 && p[0] == MIRROR_VERSION && (p[1] | p[2] << 8) == LCD_W && (p[3] | p[4] << 8) == LCD_H, "hello fields");
         s_hello = true; return;
     }
+    if (type == 'k') { s_mem_frames++; s_mem_status = p[0]; s_mem_len = n - 1; return; }
     if (type == 'g') { s_plan_frames++; s_plan_status = p[0]; s_plan_len = n - 1; memcpy(s_plan, p + 1, n - 1); return; }
     if (!s_hello) return;
     int x = p[0] | p[1] << 8, y = p[2] | p[3] << 8, w = p[4] | p[5] << 8, h = p[6] | p[7] << 8;
@@ -148,7 +150,7 @@ static void tap(int x, int y)
 }
 static void send(uint8_t type, const uint8_t *p, int n)
 {
-    uint8_t f[640] = { 0xC5, 0x5D, type, (uint8_t)n, (uint8_t)(n >> 8) };
+    uint8_t f[800] = { 0xC5, 0x5D, type, (uint8_t)n, (uint8_t)(n >> 8) };
     memcpy(f + 5, p, (size_t)n);
     mirror_in(f, 5u + (uint32_t)n);
 }
@@ -304,6 +306,16 @@ int main(void)
         send('G', NULL, 0); send('Z', NULL, 0);
         rq = mirror_plan_request(pb, &pn); CHECK(rq == 1, "one request at a time: the first stands");
         CHECK(mirror_plan_request(pb, &pn) == 0, "and the second was dropped");
+        /* the memories: J reads, K writes (a blob of 642 bytes), the reply is k */
+        send('J', NULL, 0);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 4, "J is a memory read request (%d)", rq);
+        static uint8_t mb[SET_MEM_BLOB_LEN]; static settings_t ms; settings_defaults(&ms);
+        int mn = settings_mem_export(&ms, mb);
+        unsigned k0 = s_mem_frames;
+        mirror_mem_reply(true, mb, mn); loop_draw();
+        CHECK(s_mem_frames == k0 + 1 && s_mem_status == 0 && (int)s_mem_len == mn, "the k frame carries the memories (%d)", (int)s_mem_len);
+        send('K', mb, mn);
+        rq = mirror_plan_request(pb, &pn); CHECK(rq == 5 && pn == mn && !memcmp(pb, mb, (size_t)mn), "K hands the memories over (%d %d)", rq, pn);
     }
 
     mirror_stats(&bytes, &resyncs, &wait_ms);

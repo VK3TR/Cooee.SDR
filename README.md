@@ -213,6 +213,12 @@ Band plan (the page's **Band plan** box, needs mirror version 3):
   **Reset radio to defaults** brings the built-in lists back; **Save file / Open file** keep
   them on the computer as JSON. The amateur band limits are not editable.
 
+Memories (the page's **Memories** box, needs mirror version 3):
+- **Load from radio** reads the 64 BAND memories (4 pages of 16). Edit the frequency (kHz; empty
+  = an empty cell), mode and passband (Hz) of any cell, empty or sort a page, and press
+  **Send to radio**: the radio checks all 64 cells, takes them at once and saves them with the
+  settings (a few seconds later). **Save file / Open file** keep them on the computer as JSON.
+
 Audio:
 - **Listen** plays the radio's audio on the computer. Turn on **USB audio** in the radio's
   MENU > System first (it takes effect at the next power-on), and allow the microphone when

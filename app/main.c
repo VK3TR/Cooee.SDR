@@ -2885,6 +2885,18 @@ int main(void)
             int pn = 0, rq = mirror_plan_request(pb, &pn);
             if (rq) {
                 bool ok = true;
+                if (rq == 4 || rq == 5) {       /* the BAND memories: changed in s_set, saved with the settings */
+                    if (rq == 5) {
+                        ok = settings_mem_import(&s_set, pb, pn);
+                        if (ok) { apply_settings(); ui_full_redraw(); }
+                    }
+                    pn = settings_mem_export(&s_set, pb);
+                    mirror_mem_reply(ok, pb, pn);
+                    rq = 0;
+                }
+            }
+            if (rq) {
+                bool ok = true;
                 if (rq == 2) ok = band_plan_import(pb, pn);
                 else if (rq == 3) band_plan_reset();
                 if (ok && rq != 1) {

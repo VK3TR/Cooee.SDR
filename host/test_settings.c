@@ -201,6 +201,35 @@ int main(void)
         o.map_centre = 3; settings_sanitize(&o); CHECK(o.map_centre == 3, "map centre 3 kept");
         o.map_centre = 9; settings_sanitize(&o); CHECK(o.map_centre == 0, "map centre 9 -> 0");
     }
+    {   /* the memories as a blob for the browser page */
+        static settings_t a, b; static uint8_t bl[SET_MEM_BLOB_LEN], bad[SET_MEM_BLOB_LEN];
+        settings_defaults(&a); settings_defaults(&b);
+        int n = settings_mem_export(&a, bl);
+        CHECK(n == SET_MEM_BLOB_LEN, "memory blob length %d", n);
+        mem_cell_t *c = settings_mem(&b, 3); c->used = 1; c->freq_hz = 7123456u; c->mode = DM_LSB; c->bw_lo = 300; c->bw_hi = 2700;
+        c = settings_mem(&b, 60); c->used = 1; c->freq_hz = 145500000u; c->mode = DM_NFM; c->bw_lo = 0; c->bw_hi = 5000;
+        CHECK(settings_mem_import(&b, bl, n), "own blob imports");
+        CHECK(!settings_mem(&b, 3)->used && !settings_mem(&b, 60)->used, "import replaces all cells");
+        settings_mem(&a, 5)->used = 1; settings_mem(&a, 5)->freq_hz = 14230000u; settings_mem(&a, 5)->mode = DM_USB;
+        settings_mem(&a, 5)->bw_lo = 200; settings_mem(&a, 5)->bw_hi = 2800;
+        settings_mem(&a, 63)->used = 1; settings_mem(&a, 63)->freq_hz = 774000u; settings_mem(&a, 63)->mode = DM_AM;
+        settings_mem(&a, 63)->bw_lo = -100; settings_mem(&a, 63)->bw_hi = 4500;
+        n = settings_mem_export(&a, bl);
+        CHECK(settings_mem_import(&b, bl, n), "edited blob imports");
+        CHECK(settings_mem(&b, 5)->used && settings_mem(&b, 5)->freq_hz == 14230000u && settings_mem(&b, 5)->mode == DM_USB &&
+              settings_mem(&b, 5)->bw_lo == 200 && settings_mem(&b, 5)->bw_hi == 2800, "cell 5 arrives");
+        CHECK(settings_mem(&b, 63)->used && settings_mem(&b, 63)->bw_lo == -100 && settings_mem(&b, 63)->freq_hz == 774000u, "cell 63 arrives (past the first 50)");
+        static settings_t keep; keep = b;
+        memcpy(bad, bl, sizeof bad); bad[2 + 10 * 5 + 4] = 9;                       /* a mode that does not exist */
+        CHECK(!settings_mem_import(&b, bad, n) && !memcmp(&keep, &b, sizeof b), "bad mode refused, nothing changed");
+        memcpy(bad, bl, sizeof bad); bad[2 + 10 * 5 + 0] = 0; bad[2 + 10 * 5 + 1] = 0; bad[2 + 10 * 5 + 2] = 0; bad[2 + 10 * 5 + 3] = 0;
+        CHECK(!settings_mem_import(&b, bad, n), "0 Hz refused");
+        memcpy(bad, bl, sizeof bad); bad[2 + 10 * 5 + 6] = 0xE8; bad[2 + 10 * 5 + 7] = 0x03; bad[2 + 10 * 5 + 8] = 0xE8; bad[2 + 10 * 5 + 9] = 0x03;   /* lo 1000 = hi 1000 */
+        CHECK(!settings_mem_import(&b, bad, n), "empty passband refused");
+        CHECK(!settings_mem_import(&b, bl, n - 1) && !memcmp(&keep, &b, sizeof b), "short blob refused");
+        memcpy(bad, bl, sizeof bad); bad[0] = 2;
+        CHECK(!settings_mem_import(&b, bad, n), "unknown format refused");
+    }
     printf(fails ? "settings: FAILED\n" : "settings: OK\n");
     return fails;
 }

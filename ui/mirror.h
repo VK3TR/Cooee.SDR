@@ -18,6 +18,8 @@
  *   'g' plan     (version 3) the decoder frequency lists, the reply to G, Q and Z:
  *               u8 status (0 ok, 1 the radio refused the lists sent), then the blob
  *               (app/band_plan.c)
+ *   'k' memories (version 3) the BAND memories, the reply to J and K: u8 status (0 ok, 1 refused), then
+ *               the blob (app/settings.c settings_mem_export)
  * PC -> radio:
  *   'H' hello   (no payload) restart the stream: hello, then the whole screen
  *   'T' touch   u16 x, y, u8 down (1 pressed / 0 released)
@@ -27,6 +29,8 @@
  *               the USB audio stream), 0: on. Ends when the port closes or reopens.
  *   'G' get     (no payload, version 3) ask for the decoder frequency lists ('g')
  *   'Q' put     (version 3) the blob: replace the lists (kept in the FRAM); answered by 'g'
+ *   'J' get     (no payload, version 3) ask for the BAND memories ('k')
+ *   'K' put     (version 3) the memories blob: replace all 64 cells; answered by 'k'
  *   'Z' reset   (no payload, version 3) back to the built-in lists; answered by 'g'
  *   'W' wheel   u16 x, y, i8 detents (version 2): the mouse wheel at a screen
  *               point. Over a frequency digit it steps that digit; elsewhere it
@@ -38,7 +42,7 @@
 #include "gfx.h"
 
 #define MIRROR_VERSION 3
-#define MIRROR_PLAN_MAX 512            /* the band plan blob (app/band_plan.h BP_BLOB_MAX) */
+#define MIRROR_PLAN_MAX 704            /* the longest blob: the BAND memories (app/settings.h SET_MEM_BLOB_LEN) */
 #ifndef BULK_RAM_SECTION
 #define BULK_RAM_SECTION                /* target: D2 SRAM */
 #endif
@@ -72,9 +76,11 @@ void mirror_knobs(int *tune, int *vol);              /* detents since the last c
 bool mirror_button(int *knob, bool *long_press);     /* one queued knob-button event */
 bool mirror_wheel(int *x, int *y, int *detents);     /* one queued wheel event ('W') */
 bool mirror_speaker_muted(void);
-/* band plan requests from the page: 0 none, 1 read, 2 write (*blob, *n), 3 reset; one at a time */
+/* band plan and memory requests from the page: 0 none, 1 plan read, 2 plan write (*blob, *n), 3 plan reset,
+ * 4 memories read, 5 memories write (*blob, *n); one at a time */
 int  mirror_plan_request(uint8_t *blob, int *n);
-void mirror_plan_reply(bool ok, const uint8_t *blob, int n);     /* the 'g' frame */                     /* the page asked for the radio's speaker off */
+void mirror_plan_reply(bool ok, const uint8_t *blob, int n);     /* the 'g' frame */
+void mirror_mem_reply(bool ok, const uint8_t *blob, int n);      /* the 'k' frame */                     /* the page asked for the radio's speaker off */
 
 /* drawing (gfx.c and the waterfall) */
 void mirror_strip(int x, int y, int w, int h, const uint8_t *rgb);  /* RGB888 as drawn */

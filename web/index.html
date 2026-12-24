@@ -49,6 +49,21 @@
   .pr input.bad { border-color: var(--bad); }
   .pr select { padding: 2px 4px; font-size: 12.5px; }
   .pr span { color: var(--dim); font-size: 12px; }
+  #membox { width: 100%; max-width: 1320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  #membox > summary { cursor: pointer; font-weight: 600; color: var(--dim); }
+  #memgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(470px, 1fr)); gap: 10px; }
+  .mp { background: #0f131b; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .mp h3 { margin: 0 0 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .mp h3 small { color: var(--dim); font-weight: 400; flex: 1; }
+  .mp h3 button { padding: 1px 7px; font-size: 12px; }
+  .mr { display: flex; gap: 4px; align-items: center; margin: 2px 0; }
+  .mr b { width: 22px; text-align: right; color: var(--dim); font-weight: 400; font-size: 12px; }
+  .mr input { background: #080a0f; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font: 13px ui-monospace, Consolas, monospace; text-align: right; }
+  .mr input.f { width: 110px; } .mr input.w { width: 58px; } .mr input.bad { border-color: var(--bad); }
+  .mr select { padding: 2px 4px; font-size: 12.5px; }
+  .mr span { color: var(--dim); font-size: 12px; }
+  .mr button { padding: 1px 7px; font-size: 12px; }
+  .mr.off input.w, .mr.off select { opacity: .35; }
   #stats { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 12.5px; }
 </style>
 </head>
@@ -103,6 +118,20 @@
       SONDE stays where it is anywhere inside 400–406 MHz. NAVTEX and WEFAX are USB lists that also fill the BAND memories on a factory reset.
       <b>Send to radio</b> checks everything and keeps it in the radio’s FRAM; a rejected list leaves the radio unchanged.</p>
   </details>
+  <details id="membox">
+    <summary>Memories: the 64 BAND memories (needs firmware with screen mirror version 3)</summary>
+    <div id="planbar">
+      <button id="memget" disabled>Load from radio</button>
+      <button id="memput" class="primary" disabled>Send to radio</button>
+      <button id="memsave" disabled title="Save the memories on this computer as a file">Save file…</button>
+      <button id="memopen" disabled title="Read memories from a saved file (then Send to radio)">Open file…</button>
+      <input id="memfile" type="file" accept=".json,application/json" hidden>
+      <span id="memmsg">Connect, then press Load from radio.</span>
+    </div>
+    <div id="memgrid"></div>
+    <p class="help" style="text-align:left;max-width:none">A cell with no frequency is empty. Frequency in kHz (the dial); the passband is the audio filter in Hz (low and high edge).
+      <b>Send to radio</b> replaces all 64 cells at once and the radio keeps them. Pages 3 and 4 hold the NAVTEX and WEFAX lists on a factory reset. The radio does not store names for memories.</p>
+  </details>
   <div id="stats"></div>
   <p class="help">Click or drag on the screen to touch it. Mouse wheel turns the tuning knob (over a digit of the frequency, it steps that digit); <kbd>Shift</kbd>+wheel the volume knob.
     Keys: <kbd>←</kbd> <kbd>→</kbd> tuning, <kbd>↓</kbd> <kbd>↑</kbd> volume, <kbd>Enter</kbd> tuning press, <kbd>Space</kbd> volume press
@@ -137,7 +166,7 @@
       this.dirty = true;
       this.frames = 0; this.bytes = 0; this.errors = 0;
       this.onhello = null;
-      this.onplan = null;                           /* version 3: the band plan ('g') */
+      this.onplan = null; this.onmem = null;                           /* version 3: the band plan ('g') */
     }
 
     push(bytes) {
@@ -156,7 +185,7 @@
           i = j; continue;
         }
         const type = b[i + 2], len = b[i + 3] | b[i + 4] << 8;
-        if (type !== 0x48 && type !== 0x52 && type !== 0x53 && type !== 0x67) { i += 2; this.errors++; continue; }
+        if (type !== 0x48 && type !== 0x52 && type !== 0x53 && type !== 0x67 && type !== 0x6b) { i += 2; this.errors++; continue; }
         if (this.n - i < 5 + len) break;
         this.frame(type, b.subarray(i + 5, i + 5 + len));
         i += 5 + len;
@@ -173,6 +202,11 @@
         this.hello = { version: p[0], w, h, rev: String.fromCharCode.apply(null, p.subarray(5)) };
         this.dirty = true;
         if (this.onhello) this.onhello(this.hello);
+        return;
+      }
+      if (type === 0x6b) {                          /* 'k': the BAND memories, status 0 = ok */
+        if (p.length < 1) { this.errors++; return; }
+        if (this.onmem) this.onmem({ ok: p[0] === 0, blob: p.slice(1) });
         return;
       }
       if (type === 0x67) {                          /* 'g': the band plan, status 0 = ok */
@@ -260,13 +294,42 @@
     return new Uint8Array(o);
   }
 
+  /* the memories blob (app/settings.c): format 1, count 64, then per cell u32 Hz, u8 mode, u8 used, i16 bw_lo, i16 bw_hi */
+  const NMEM = 64;
+  function memParse(b) {                            /* -> [{ used, hz, mode, lo, hi }] x 64, or null */
+    if (!b || b.length !== 2 + NMEM * 10 || b[0] !== 1 || b[1] !== NMEM) return null;
+    const out = [];
+    for (let i = 0; i < NMEM; ++i) {
+      const o = 2 + i * 10;
+      out.push({ used: b[o + 5] === 1, hz: (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0, mode: b[o + 4],
+                 lo: (b[o + 6] | b[o + 7] << 8) << 16 >> 16, hi: (b[o + 8] | b[o + 9] << 8) << 16 >> 16 });
+    }
+    return out;
+  }
+  function memBuild(cells) {                        /* throws on what the radio would refuse */
+    const o = [1, NMEM];
+    cells.forEach((c, i) => {
+      if (c.used) {
+        const hz = Math.round(c.hz);
+        if (!(hz >= 50000 && hz <= 2000000000)) throw new Error(`Cell ${i + 1}: ${hz / 1000} kHz is outside 50 kHz – 2 GHz`);
+        if (!(c.lo >= -20000 && c.hi <= 20000 && c.lo < c.hi)) throw new Error(`Cell ${i + 1}: the passband needs low < high (within ±20000 Hz)`);
+      }
+      const hz = c.used ? Math.round(c.hz) : 0, lo = c.used ? c.lo : 0, hi = c.used ? c.hi : 0;
+      o.push(hz & 255, (hz >>> 8) & 255, (hz >>> 16) & 255, (hz >>> 24) & 255, c.used ? c.mode : 0, c.used ? 1 : 0,
+             lo & 255, (lo >> 8) & 255, hi & 255, (hi >> 8) & 255);
+    });
+    return new Uint8Array(o);
+  }
+
   const Proto = {
-    VERSION, Decoder, MODES, PLAN_GROUPS, planParse, planBuild,
+    VERSION, Decoder, MODES, PLAN_GROUPS, planParse, planBuild, NMEM, memParse, memBuild,
     hello: () => frame('H', []),
     touch: (x, y, down) => frame('T', [x & 255, x >> 8, y & 255, y >> 8, down ? 1 : 0]),
     knobs: (tune, vol) => frame('E', [clamp8(tune), clamp8(vol)]),
     button: (knob, long) => frame('B', [knob, long ? 1 : 0]),
     mute: (on) => frame('M', [on ? 1 : 0]),
+    memGet: () => frame('J', []),
+    memPut: (blob) => frame('K', blob),
     planGet: () => frame('G', []),
     planPut: (blob) => frame('Q', blob),
     planReset: () => frame('Z', []),
@@ -394,6 +457,97 @@ $('planfile').onchange = async () => {
   } catch (e) { planMsg('Could not use that file: ' + e.message, 'bad'); }
 };
 
+/* ---------------------------------------------------------------- memories */
+let mems = null;                                    /* 64 x { used, hz, mode, lo, hi } */
+const memMsg = (t, cls) => { $('memmsg').textContent = t; $('memmsg').className = cls || ''; };
+const memBtns = (on) => { for (const id of ['memget', 'memput', 'memsave', 'memopen']) $(id).disabled = !on; };
+const MEM_PAGES = ['page 1', 'page 2', 'page 3: NAVTEX on a factory reset', 'page 4: WEFAX on a factory reset'];
+function renderMems() {
+  const grid = $('memgrid'); grid.textContent = '';
+  if (!mems) return;
+  for (let pg = 0; pg < 4; ++pg) {
+    const box = document.createElement('div'); box.className = 'mp';
+    const h = document.createElement('h3'); h.innerHTML = `<span>Cells ${pg * 16 + 1}–${pg * 16 + 16}</span><small>${MEM_PAGES[pg]}</small>`;
+    const sort = document.createElement('button'); sort.textContent = 'sort'; sort.title = 'Sort this page by frequency, empty cells last';
+    sort.onclick = () => {
+      const part = mems.slice(pg * 16, pg * 16 + 16);
+      part.sort((a, b) => (a.used ? a.hz : 1e12) - (b.used ? b.hz : 1e12));
+      mems.splice(pg * 16, 16, ...part); renderMems();
+    };
+    h.appendChild(sort); box.appendChild(h);
+    for (let i = pg * 16; i < pg * 16 + 16; ++i) {
+      const c = mems[i];
+      const row = document.createElement('div'); row.className = 'mr' + (c.used ? '' : ' off');
+      const n = document.createElement('b'); n.textContent = i + 1; row.appendChild(n);
+      const f = document.createElement('input'); f.type = 'text'; f.className = 'f'; f.inputMode = 'decimal'; f.placeholder = 'empty';
+      f.value = c.used ? (c.hz / 1000).toFixed(3) : '';
+      row.appendChild(f);
+      const k = document.createElement('span'); k.textContent = 'kHz'; row.appendChild(k);
+      const m = document.createElement('select');
+      P.MODES.forEach((nm, v) => { const o = document.createElement('option'); o.value = v; o.textContent = nm; m.appendChild(o); });
+      m.value = c.mode; m.onchange = () => { c.mode = +m.value; }; row.appendChild(m);
+      const lo = document.createElement('input'); lo.type = 'text'; lo.className = 'w'; lo.value = c.lo; lo.title = 'low edge, Hz';
+      const hi = document.createElement('input'); hi.type = 'text'; hi.className = 'w'; hi.value = c.hi; hi.title = 'high edge, Hz';
+      const edge = (inp, key) => () => { const v = parseInt(inp.value, 10); if (Number.isFinite(v) && v >= -20000 && v <= 20000) { c[key] = v; inp.classList.remove('bad'); } else inp.classList.add('bad'); };
+      lo.onchange = edge(lo, 'lo'); hi.onchange = edge(hi, 'hi');
+      const sp = document.createElement('span'); sp.textContent = 'Hz'; 
+      row.appendChild(lo); row.appendChild(hi); row.appendChild(sp);
+      f.onchange = () => {
+        const t = f.value.trim();
+        if (t === '') { c.used = false; row.classList.add('off'); f.classList.remove('bad'); return; }
+        const v = parseFloat(t.replace(',', '.')) * 1000;
+        if (!(v >= 50000 && v <= 2e9)) { f.classList.add('bad'); return; }
+        if (!c.used) {                              /* a new cell: the mode and passband of the cell above, else USB 300–2700 */
+          const p = mems[i - 1] && mems[i - 1].used ? mems[i - 1] : { mode: 2, lo: 300, hi: 2700 };
+          c.mode = p.mode; c.lo = p.lo; c.hi = p.hi; m.value = c.mode; lo.value = c.lo; hi.value = c.hi;
+        }
+        c.used = true; c.hz = Math.round(v); f.value = (c.hz / 1000).toFixed(3); f.classList.remove('bad'); row.classList.remove('off');
+      };
+      const del = document.createElement('button'); del.textContent = '×'; del.title = 'Empty this cell';
+      del.onclick = () => { c.used = false; c.hz = 0; renderMems(); };
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+    grid.appendChild(box);
+  }
+}
+let memWait = 0;
+const memAsk = (frame, what) => { memMsg(what + '…'); memBtns(false); clearTimeout(memWait); memWait = setTimeout(() => { memBtns(true); memMsg('No answer from the radio. Is this the firmware with memory transfer (screen mirror version 3)?', 'bad'); }, 3000); send(frame); };
+dec.onmem = (r) => {
+  clearTimeout(memWait); memBtns(true);
+  const c = P.memParse(r.blob);
+  if (!c) { memMsg('The radio sent memories this page does not understand.', 'bad'); return; }
+  const first = !mems; mems = c; renderMems();
+  memMsg(r.ok ? (first ? 'Loaded from the radio.' : 'Done: the radio has these memories now and keeps them.') : 'The radio refused the memories. It kept its own, shown here.', r.ok ? 'ok' : 'bad');
+};
+$('memget').onclick = () => memAsk(P.memGet(), 'Reading');
+$('memput').onclick = () => {
+  if (!mems) { memMsg('Load the memories from the radio first.', 'bad'); return; }
+  let b; try { b = P.memBuild(mems); } catch (e) { memMsg(e.message, 'bad'); return; }
+  memAsk(P.memPut(b), 'Sending');
+};
+$('memsave').onclick = () => {
+  if (!mems) { memMsg('Load the memories from the radio first.', 'bad'); return; }
+  const o = { format: 'cooee-memories-1', cells: mems.map((c, i) => c.used ? { cell: i + 1, hz: c.hz, mode: P.MODES[c.mode], lo: c.lo, hi: c.hi } : { cell: i + 1 }) };
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 1)], { type: 'application/json' }));
+  a.download = 'memories.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('memopen').onclick = () => $('memfile').click();
+$('memfile').onchange = async () => {
+  const f = $('memfile').files[0]; $('memfile').value = ''; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    if (o.format !== 'cooee-memories-1') throw new Error('not a memories file');
+    const g = Array.from({ length: P.NMEM }, () => ({ used: false, hz: 0, mode: 2, lo: 300, hi: 2700 }));
+    for (const c of o.cells) {
+      if (!(c.cell >= 1 && c.cell <= P.NMEM)) throw new Error('bad cell number ' + c.cell);
+      if (c.hz) g[c.cell - 1] = { used: true, hz: +c.hz, mode: Math.max(0, P.MODES.indexOf(c.mode)), lo: +c.lo, hi: +c.hi };
+    }
+    P.memBuild(g);
+    mems = g; renderMems(); memMsg('File read. Check it, then press Send to radio.', 'ok');
+  } catch (e) { memMsg('Could not use that file: ' + e.message, 'bad'); }
+};
+
 /* ---------------------------------------------------------------- serial */
 async function send(bytes) {
   if (!writer) return;
@@ -405,8 +559,8 @@ dec.onhello = (h) => {
   status(`Connected · firmware ${h.rev || '?'}`, 'ok');
   overlay(null); $('shot').disabled = false;
   $('mute').disabled = false;
-  if (h.version >= 3) { planBtns(true); $('plansave').disabled = $('planopen').disabled = false; if (!plan) planMsg('Press Load from radio.'); }
-  else planMsg('This firmware has no band plan transfer (screen mirror version ' + h.version + ').', 'bad');
+  if (h.version >= 3) { memBtns(true); if (!mems) memMsg('Press Load from radio.'); planBtns(true); $('plansave').disabled = $('planopen').disabled = false; if (!plan) planMsg('Press Load from radio.'); }
+  else { memMsg('This firmware has no memory transfer.', 'bad'); planMsg('This firmware has no band plan transfer (screen mirror version ' + h.version + ').', 'bad'); }
   if (spkMuted) send(P.mute(true));                /* the radio unmutes on every new session */
 };
 
@@ -463,7 +617,7 @@ async function disconnect(msg) {
     try { await p.close(); } catch (e) {}
   }
   writer = null;
-  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('mute').disabled = true; planBtns(false);
+  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('mute').disabled = true; planBtns(false); memBtns(false);
   status(msg || 'Not connected');
   if (msg !== 'Not connected') overlay('Disconnected. Press <b>&nbsp;Connect&nbsp;</b> to start again.');
 }
