@@ -1,6 +1,6 @@
 """Train the Cooee NR model.
 
-  train.py OUT_DIR --speech A.i16 [B.i16 ...] --noise noise.f16 [--N 48 --blocks 3 --bh 24]
+  train.py OUT_DIR --speech A.i16 [B.i16 ...] --noise noise.f16 [--noise_iq noise_iq.f16] [--N 48 --blocks 3 --bh 24]
            [--steps 40000] [--teacher DIR]
 
 Writes OUT_DIR/model.pt (best validation) and OUT_DIR/log.txt. The validation set
@@ -17,20 +17,20 @@ SKIP = 30                                         # frames left out of the loss 
 
 
 class Stream(IterableDataset):
-    def __init__(self, sp, nz, seed):
-        self.sp, self.nz, self.seed = sp, nz, seed
+    def __init__(self, sp, nz, seed, iq=None):
+        self.sp, self.nz, self.seed, self.iq = sp, nz, seed, iq
 
     def __iter__(self):
         wi = torch.utils.data.get_worker_info()
         rng = np.random.default_rng(self.seed + (wi.id if wi else 0) * 7919)
-        b = sim.Banks(self.sp, self.nz, 'train')
+        b = sim.Banks(self.sp, self.nz, 'train', self.iq)
         while True:
             yield sim.example(b, rng, SEG)
 
 
-def val_set(path, sp, nz, n=256):
+def val_set(path, sp, nz, n=256, iq=None):
     if not os.path.exists(path):
-        rng = np.random.default_rng(12345); b = sim.Banks(sp, nz, 'val')
+        rng = np.random.default_rng(12345); b = sim.Banks(sp, nz, 'val', iq)
         xs, ss = zip(*(sim.example(b, rng, SEG) for _ in range(n)))
         np.savez(path, x=np.stack(xs), s=np.stack(ss))
     d = np.load(path)
@@ -68,6 +68,7 @@ def evaluate(net, vx, vs, dev):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--speech', nargs='+', required=True); ap.add_argument('--noise', required=True)
+    ap.add_argument('--noise_iq', default=None)   # complex noise bank (kiwi/prep_iq.py): adds the AM path
     ap.add_argument('--N', type=int, default=48); ap.add_argument('--blocks', type=int, default=3); ap.add_argument('--bh', type=int, default=24); ap.add_argument('--layout', default='k20'); ap.add_argument('--mix', default='gru'); ap.add_argument('--shared_dec', type=int, default=0)
     ap.add_argument('--distill', default=None); ap.add_argument('--init', default=None); ap.add_argument('--alpha', type=float, default=1.0)
     ap.add_argument('--steps', type=int, default=40000); ap.add_argument('--batch', type=int, default=32); ap.add_argument('--lr', type=float, default=2e-3); ap.add_argument('--workers', type=int, default=12)
@@ -83,8 +84,8 @@ def main():
     def say(*m):
         s = ' '.join(str(x) for x in m); print(s, flush=True); log.write(s + '\n'); log.flush()
     say(f'N {a.N} blocks {a.blocks} bh {a.bh} {a.layout} {a.mix}: {npar} params, {net.macs_per_frame() / 1e6:.2f} M MAC/frame, {net.macs_per_frame() * 100 / 1e6:.0f} M MAC/s')
-    vx, vs = val_set(os.path.join(os.path.dirname(os.path.abspath(a.out)), 'val.npz'), a.speech, a.noise)
-    dl = DataLoader(Stream(a.speech, a.noise, int(time.time())), batch_size=a.batch, num_workers=a.workers, prefetch_factor=4)
+    vx, vs = val_set(os.path.join(os.path.dirname(os.path.abspath(a.out)), 'val.npz'), a.speech, a.noise, iq=a.noise_iq)
+    dl = DataLoader(Stream(a.speech, a.noise, int(time.time()), a.noise_iq), batch_size=a.batch, num_workers=a.workers, prefetch_factor=4)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1, k / 1000) * 0.5 * (1 + math.cos(math.pi * min(k, a.steps) / a.steps)))
     if a.distill:                                  # v3-labelled set (gen_distill.py), in RAM

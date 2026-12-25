@@ -37,6 +37,7 @@ the Python with `-I`. The scripts add their own directory to the path.
        python -I prep.py speech LibriSpeech/train-clean-100 speech_100.i16
        python -I prep.py speech LibriSpeech/dev-clean speech_dev.i16
        python -I prep.py noise ch noise.f16
+       python -I kiwi/prep_iq.py KIWI_OUT noise_iq.f16      # complex noise for the AM path
 
 `sim.py` builds each training example on the fly:
 - **Speech:** pieces with pauses between them.
@@ -51,13 +52,39 @@ the Python with `-I`. The scripts add their own directory to the path.
 
 The target is the speech after the channel.
 
+With `--noise_iq`, 20 % of the examples go through an AM path instead:
+- **Transmitter:** speech processing, audio bandwidth 2.5–4.5 kHz, modulation depth 30–100 %
+  (overmodulation clips).
+- **Fading:** flat Rician and two-path selective, on the carrier and sidebands together.
+- **Noise:** one or two real complex channels from the KiwiSDR I/Q, added before the
+  detector at a carrier-to-noise ratio of 7–42 dB in the filter, sometimes with heterodynes.
+- **Receiver:** the radio's AM demodulator (`dsp/rx_chain.c`): a complex filter of
+  ±2.5–4.2 kHz, the envelope, the carrier tracker and an optional 100 Hz low cut.
+
+So the noise is two-sided and as wide as the AM filter, and weak signals show the detector's
+threshold effect. The SSB channel bank cannot stand in for this, because it is real and ends at 2.8 kHz.
+
+Validation uses the last 5 % of each speech bank. For noise it holds out whole receivers,
+about 1 in 20 (`sim.held_out`), so validation never hears a receiver that training heard.
+
 ## Training
 
     python -I train.py runs/final_sup --speech speech_100.i16 --noise noise.f16 \
         --N 32 --blocks 4 --bh 16 --layout k12 --mix conv --shared_dec 1 --steps 60000
 
-The validation set `runs/val.npz` is made once, with a fixed seed, from held-out speech
-and noise. The log reports SI-SDR on it, and `model.pt` keeps the best checkpoint.
+The validation set `val.npz` (in the parent of the run folder) is made once, with a fixed seed,
+from held-out speech and noise. The log reports SI-SDR on it, and `model.pt` keeps the best
+checkpoint. Start a new runs folder when the noise or the simulation changes: an old `val.npz`
+is reused as it is.
+
+To compare models on the SSB path alone, the AM path alone and any earlier set:
+
+    python -I eval_val.py runs2 --speech speech_dev.i16 --noise noise.f16 --noise_iq noise_iq.f16 \
+        --old runs/val.npz runs/final_dist/model.pt runs2/X/model.pt
+
+On real on-air speech (the KiwiSDR voice test set):
+
+    python -I kiwi/eval_clips.py KIWI_OUT runs/final_dist/model.pt runs2/X/model.pt
 
 For distillation from HamNoise v3, first label a fixed set with v3, then train with an
 extra v3 target:

@@ -67,9 +67,25 @@ The automatic voice check passes a lot of clips that are not speech. In the firs
 3. `python3 -I clean_rules.py OUTDIR` applies the rules again: no digital segments, no
    jammers, at most 3 SSB clips per receiver and 6 AM clips per station.
 
+## Use in training and testing
+
+- `bank/`: append to `noise.f16` and its index (the same format).
+- `prep_iq.py OUTDIR noise_iq.f16`: complex noise from the I/Q of the noise sessions, for the
+  AM training path (`sim.py`, `train.py --noise_iq`).
+- `eval_clips.py OUTDIR MODEL.pt [...]`: scores models on the accepted voice clips. Real clips:
+  the change in speech level and in the gaps between words. Synthetic clips: SI-SDR against
+  their clean original.
+
 ## Known limits
 
 - The AM job records the strongest stations, so it gives too many strong clips and very few
   weak ones. Make weak AM clips by mixing accepted clips with recorded noise instead
   (`synth_am.py`).
 - I/Q from a KiwiSDR is about ±5 kHz wide, with a narrow notch at 0 Hz.
+- Noise sessions are taken in the phone segments, so many channels hold voices. Of the "busy"
+  channels 42 % passed the voice check, and 11 % of the "carrier" channels. A network trained on
+  them learns to remove on-air speech. Do not train on busy channels, or on carrier channels that
+  pass the voice check, and use I/Q only from sessions where all 4 channels were noise. Even then,
+  a network trained from scratch on this bank cut real speech much harder than the current one
+  (`eval_clips.py`), so faint voices probably remain in some "noise" channels. Check every new
+  model on the real clips, not only on the simulated validation sets.
