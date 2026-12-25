@@ -93,7 +93,7 @@ static bool     s_map_drag;                  /* the finger is moving the zoomed 
 static int      s_mx, s_my;                  /* where the drag was at the last move */
 #define DRAG_PX       8                      /* a move this far is a drag, not a tap */
 #define LONG_MS       800u                   /* long press: rail buttons, memories */
-#define LONG_SPEC_MS  2000u                  /* long press on the spectrum / waterfall: zoom */
+#define LONG_SPEC_MS  800u                   /* long press on the spectrum / waterfall: zoom */
 #define BATT_SHOW_MS  2000u                  /* battery tapped: voltage shown this long */
 static uint32_t s_batt_until;                /* show the voltage until this time (0 = no) */
 
@@ -1414,7 +1414,7 @@ static void draw_scale(int y)
         }
     /* a label about every 95 px, at round frequencies */
     double stepf = span / 4.0;
-    static const double nice[] = { 1e3, 2e3, 5e3, 1e4, 2e4, 25e3, 5e4, 1e5 };
+    static const double nice[] = { 1e3, 2e3, 5e3, 1e4, 2e4, 25e3, 5e4, 1e5, 2e5 };   /* 2e5: the 960 kHz wide view */
     double st = nice[0];
     for (unsigned i = 0; i < sizeof nice / sizeof nice[0]; ++i) if (nice[i] <= stepf) st = nice[i];
     if (ST->audio_scope) st = 500.0;                      /* audio: Hz, a label every 500 */
@@ -1512,12 +1512,13 @@ static void draw_info(void)
 {
     char b[96];
     char dec[40] = "";
-    if (S->decoder != DEC_OFF) snprintf(dec, sizeof dec, "%s%s%s%s", dec_name(), ST->dec_info[0] ? " " : "", ST->dec_info,
+    if (S->decoder != DEC_OFF && zoom_wide(S->zoom)) snprintf(dec, sizeof dec, "%s paused", dec_name());   /* wide spectrum */
+    else if (S->decoder != DEC_OFF) snprintf(dec, sizeof dec, "%s%s%s%s", dec_name(), ST->dec_info[0] ? " " : "", ST->dec_info,
                                         ST->decoder_busy ? " *" : "");
     float span = ST->hz_per_col * SPEC_W;
     char z[24];
     if (ST->audio_scope) snprintf(z, sizeof z, "audio %.1f kHz", span / 1000.0f);
-    else if (S->zoom == 0) snprintf(z, sizeof z, "wide %.0f kHz, muted", span / 1000.0f);
+    else if (zoom_wide(S->zoom)) snprintf(z, sizeof z, "wide %.0f kHz, muted", span / 1000.0f);
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
@@ -2276,7 +2277,10 @@ static ui_action_t long_press(int x, int y)
         set_map_view(MV_MAP); s_content_dirty = true; s_haptic = true;
         return a;
     }
-    if (in_spectrum(x, y)) { S->zoom = S->zoom == 4 ? 0 : S->zoom == 0 ? 1 : (uint8_t)(S->zoom * 2); s_content_dirty = true; }  /* 1x 2x 4x wide */
+    if (in_spectrum(x, y)) {                                                   /* 1x 2x 4x 480 kHz 960 kHz */
+        S->zoom = S->zoom == 4 ? ZOOM_WIDE : S->zoom == ZOOM_WIDE ? ZOOM_WIDE2 : S->zoom == ZOOM_WIDE2 ? 1 : (uint8_t)(S->zoom * 2);
+        s_content_dirty = true;
+    }
     return a;
 }
 

@@ -2,8 +2,8 @@
  * columns (dB), peak-hold within a column. Column SPEC_COLS/2 = LO + centre_hz. The firmware
  * passes 0 at x1 (the whole I/Q band fills the screen, the dial marker sits off centre
  * by the IF shift) and dial - LO at x2/x4 (the tuned frequency in the middle).
- * Zoom 1/2/4 = 160/80/40 kHz span (stock "spectrum magnification 1x/2x/4x"); zoom 0 = wide:
- * SPEC_WIDE_SEGS segments of SPEC_WIDE_STEP_HZ, one I/Q block each at its own LO (spec_fft_columns_wide).
+ * Zoom 1/2/4 = 160/80/40 kHz span (stock "spectrum magnification 1x/2x/4x"). Wide views: n segments of
+ * SPEC_WIDE_STEP_HZ, one I/Q block each at its own LO (spec_fft_columns_wide).
  * Columns outside the +-80 kHz I/Q band read SPEC_NO_DATA_DB. */
 #ifndef SPEC_FFT_H
 #define SPEC_FFT_H
@@ -14,17 +14,19 @@
 void  spec_fft_init(void);
 /* iq: SPEC_FFT_N stereo int16 frames as delivered by the SAI (L=Q, R=I). */
 void  spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db);
-/* Wide view: SPEC_WIDE_SEGS x SPEC_WIDE_STEP_HZ centred on the home LO, each segment one I/Q block
- * taken at its own LO, spec_fft_wide_seg_hz(k) from home (-180, -60, +60, +180 kHz). Only +-60 kHz
+/* Wide view: segs x SPEC_WIDE_STEP_HZ centred on the home LO (segs <= SPEC_WIDE_SEGS_MAX), each
+ * segment an I/Q block (n frames, n <= SPEC_FFT_N; a shorter one is zero-padded) taken at its own LO,
+ * spec_fft_wide_seg_hz(k, segs) from home (4 segments: -180, -60, +60, +180 kHz). Only +-60 kHz
  * of each block is used: the codec's anti-alias filter folds signals 80-88 kHz out back into the
  * band's outer 8 kHz only 13-28 dB down (bench, console iqshape); from 90 kHz out, > 55 dB.
- * One segment: centre_hz = -spec_fft_wide_seg_hz(k) (the view's centre from that block's LO); only
+ * One segment: centre_hz = -spec_fft_wide_seg_hz(k, segs) (the view's centre from that block's LO); only
  * the columns within +-STEP/2 of that LO are written, the others are left as they are. */
-#define SPEC_WIDE_SEGS    4
-#define SPEC_WIDE_STEP_HZ 120000
-#define spec_fft_wide_seg_hz(k) ((2 * (k) - (SPEC_WIDE_SEGS - 1)) * (SPEC_WIDE_STEP_HZ / 2))
-#define SPEC_WIDE_SPAN_HZ (SPEC_WIDE_SEGS * SPEC_WIDE_STEP_HZ)
-void  spec_fft_columns_wide(const int16_t *iq, int iq_swap, int q_invert, float centre_hz, float *col_db);
+#define SPEC_WIDE_SEGS_MAX 8
+#define SPEC_WIDE_STEP_HZ  120000
+#define spec_fft_wide_seg_hz(k, segs) ((2 * (k) - ((segs) - 1)) * (SPEC_WIDE_STEP_HZ / 2))
+void  spec_fft_columns_wide(const int16_t *iq, int n, int iq_swap, int q_invert, int segs, float centre_hz, float *col_db);
+/* start learning the DC hump again (the view changed) */
+void  spec_fft_dc_relearn(void);
 float spec_fft_hz_per_col(int zoom);
 /* DC reject (display only): the tuner's low-frequency noise makes a hump around the
  * LO, ~15 dB at 0 Hz, 3.5 dB at +-1 kHz (bench 2026-12-17). On: the scope learns the

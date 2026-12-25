@@ -22,6 +22,7 @@ static int   s_dc_on = 1, s_dc_n;
 static float s_dc_avg[2 * (DC_K + DC_REF) + 1], s_dc_gain[2 * DC_K + 1];
 
 void spec_fft_dc_reject(int on) { if (!on != !s_dc_on) { s_dc_on = on; s_dc_n = 0; } }
+void spec_fft_dc_relearn(void) { s_dc_n = 0; }
 
 static int cmpf(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 
@@ -62,17 +63,29 @@ void spec_fft_init(void)
     s_cfg = kiss_fft_alloc(SPEC_FFT_N, 0, s_cfg_mem, &len);
 }
 
-float spec_fft_hz_per_col(int zoom) { return zoom == 0 ? (float)SPEC_WIDE_SPAN_HZ / SPEC_COLS : (float)RX_FS_IN / zoom / SPEC_COLS; }
+float spec_fft_hz_per_col(int zoom) { return (float)RX_FS_IN / zoom / SPEC_COLS; }
 
-static void fft_block(const int16_t *iq, int iq_swap, int q_invert)
+/* n frames (n < SPEC_FFT_N: its own Blackman-Harris window, zero-padded) */
+static void fft_block(const int16_t *iq, int n, int iq_swap, int q_invert)
 {
     const float sc = 1.0f / 32768.0f;
+    float norm = s_norm;
+    if (n < SPEC_FFT_N) {
+        double sum = 0;
+        for (int i = 0; i < n; ++i) { float c = cosf(6.2831853f * (float)i / (float)(n - 1));
+            sum += 0.35875f - 0.48829f * c + 0.14128f * (2.0f * c * c - 1.0f) - 0.01168f * (4.0f * c * c * c - 3.0f * c); }
+        norm = (float)(1.0 / sum);
+    }
     for (int i = 0; i < SPEC_FFT_N; ++i) {
+        if (i >= n) { s_in[i].r = s_in[i].i = 0.0f; continue; }
+        float w = s_win[i];
+        if (n < SPEC_FFT_N) { float c = cosf(6.2831853f * (float)i / (float)(n - 1));
+            w = 0.35875f - 0.48829f * c + 0.14128f * (2.0f * c * c - 1.0f) - 0.01168f * (4.0f * c * c * c - 3.0f * c); }
         float q = iq[2 * i] * sc, in = iq[2 * i + 1] * sc;
         if (iq_swap) { float t = q; q = in; in = t; }
         if (q_invert) q = -q;
-        s_in[i].r = in * s_win[i] * s_norm;
-        s_in[i].i = q * s_win[i] * s_norm;
+        s_in[i].r = in * w * norm;
+        s_in[i].i = q * w * norm;
     }
     kiss_fft(s_cfg, s_in, s_out);
     if (s_dc_on) dc_learn();
@@ -88,10 +101,10 @@ static float bin_pow(int b)
     return p;
 }
 
-void spec_fft_columns_wide(const int16_t *iq, int iq_swap, int q_invert, float centre_hz, float *col_db)
+void spec_fft_columns_wide(const int16_t *iq, int n, int iq_swap, int q_invert, int segs, float centre_hz, float *col_db)
 {
-    fft_block(iq, iq_swap, q_invert);
-    const float hpc = (float)SPEC_WIDE_SPAN_HZ / SPEC_COLS, bin_hz = (float)RX_FS_IN / SPEC_FFT_N, half = 0.5f * SPEC_WIDE_STEP_HZ;
+    fft_block(iq, n > SPEC_FFT_N ? SPEC_FFT_N : n, iq_swap, q_invert);
+    const float hpc = (float)(segs * SPEC_WIDE_STEP_HZ) / SPEC_COLS, bin_hz = (float)RX_FS_IN / SPEC_FFT_N, half = 0.5f * SPEC_WIDE_STEP_HZ;
     for (int c = 0; c < SPEC_COLS; ++c) {
         float f0 = centre_hz + (float)(c - SPEC_COLS / 2) * hpc;     /* column's lower edge, Hz from this LO */
         if (fabsf(f0 + 0.5f * hpc) > half) continue;
@@ -107,7 +120,7 @@ void spec_fft_columns_wide(const int16_t *iq, int iq_swap, int q_invert, float c
 
 void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db)
 {
-    fft_block(iq, iq_swap, q_invert);
+    fft_block(iq, SPEC_FFT_N, iq_swap, q_invert);
     if (zoom != 2 && zoom != 4) zoom = 1;
     const int off = (int)lroundf(centre_hz * SPEC_FFT_N / (float)RX_FS_IN);   /* centre, in bins from the LO */
     const int span = SPEC_FFT_N / zoom, first = (SPEC_FFT_N - span) / 2 + off;

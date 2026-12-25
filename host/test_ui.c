@@ -562,7 +562,7 @@ int main(void)
     /* header: the S-meter opens MENU > Radio, the mode chip MODE, the filter chip FILTER */
     tapxy(340, 20); CHECK(ui_in_menu(), "S-meter opens MENU"); ppm("menu_from_smeter"); NAV(5);
     tapxy(60, 54); CHECK(ui_in_menu(), "mode chip opens MODE"); ppm("mode_from_chip"); NAV(1);
-    {   /* spectrum / waterfall: tap tunes to the nearest kHz, a 2 s hold steps the zoom
+    {   /* spectrum / waterfall: tap tunes to the nearest kHz, a 0.8 s hold steps the zoom
          * (no decoder: with FT8, FT4 or WSPR a hold shows the spot map) */
         uint8_t dec0 = S.decoder; S.decoder = DEC_OFF; ui_draw();
         S.freq_hz = 14074000u; ST.centre_hz = 14074000u; ST.hz_per_col = 160000.0f / SPEC_W / 2;  /* 210.5 Hz */
@@ -573,14 +573,15 @@ int main(void)
         tapxy(MID - 4, YS);                                /* -842 Hz -> 14.073 MHz */
         CHECK(S.freq_hz == 14073000u, "spectrum tap rounds to the nearest kHz (%lu)", (unsigned long)S.freq_hz);
         S.zoom = 1; uint32_t f1 = S.freq_hz;
-        holdxy_ms(MID + 60, YS, 1000);                     /* 1 s: not long yet -> a tap on release (+12.6 kHz) */
-        CHECK(S.zoom == 1 && S.freq_hz == 14087000u, "1 s on the spectrum is a tap (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
+        holdxy_ms(MID + 60, YS, 500);                      /* 0.5 s: not long yet -> a tap on release (+12.6 kHz) */
+        CHECK(S.zoom == 1 && S.freq_hz == 14087000u, "0.5 s on the spectrum is a tap (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
         S.freq_hz = f1;
-        holdxy_ms(MID + 60, YS, 2100);
-        CHECK(S.zoom == 2 && S.freq_hz == f1, "2 s hold: zoom 2x, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
-        holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 4, "2 s hold again: 4x");
-        holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 0, "2 s hold again: wide");
-        holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 1, "2 s hold again: back to 1x");
+        holdxy_ms(MID + 60, YS, 900);
+        CHECK(S.zoom == 2 && S.freq_hz == f1, "0.8 s hold: zoom 2x, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
+        holdxy_ms(MID, YS, 900); CHECK(S.zoom == 4, "0.8 s hold again: 4x");
+        holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE, "0.8 s hold again: wide 480 kHz");
+        holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE2, "0.8 s hold again: wide 960 kHz");
+        holdxy_ms(MID, YS, 900); CHECK(S.zoom == 1, "0.8 s hold again: back to 1x");
         S.decoder = dec0; ui_full_redraw(); ui_draw();
     }
     {   /* the frequency scale under the spectrum follows the tuning (it only moved on full redraws) */

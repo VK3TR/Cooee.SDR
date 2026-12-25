@@ -35,6 +35,12 @@ enum { HAPTIC_OFF = 0, HAPTIC_AUDIO, HAPTIC_FLASH, HAPTIC_BOTH, HAPTIC_COUNT };
 enum { AGC_OFF = 0, AGC_FAST, AGC_MEDIUM, AGC_SLOW, AGC_LONG, AGC_COUNT };
 enum { OUT_HP = 0, OUT_SPK, OUT_BOTH };
 
+/* settings_t.zoom beyond 1x/2x/4x: the wide spectrum, made of retuned 120 kHz segments (app/main.c) */
+#define ZOOM_WIDE  0                     /* 480 kHz, 4 segments */
+#define ZOOM_WIDE2 8                     /* 960 kHz, 8 segments */
+#define zoom_wide(z)      ((z) == ZOOM_WIDE || (z) == ZOOM_WIDE2)
+#define zoom_wide_segs(z) ((z) == ZOOM_WIDE2 ? 8 : 4)
+
 typedef struct {
     uint32_t freq_hz;
     uint8_t  mode;
@@ -75,7 +81,7 @@ typedef struct {
     uint8_t  lcd_sleep;
     uint8_t  fft_ave, fft_scale, fft_color;
     uint8_t  pan_percent, wtf_delay, wtf_gain;
-    uint8_t  zoom;                           /* 1, 2, 4; 0 = wide (dsp/spec_fft.h) */
+    uint8_t  zoom;                           /* 1, 2, 4, ZOOM_WIDE (480 kHz) or ZOOM_WIDE2 (960 kHz) */
     /* decoders */
     uint8_t  decoder;                        /* DEC_* */
     int8_t   min_snr;                        /* CW/RTTY trigger, FT8-family floor (dB) */
