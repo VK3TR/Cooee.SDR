@@ -27,6 +27,9 @@ the Python with `-I`. The scripts add their own directory to the path.
        ./iq_chan iq_7150.raw ch/7150 -75000 72000 3000
        python -I chan_stats.py ch        # noise / busy / carrier per channel -> ch/chan_stats.tsv
 
+   More noise, from public KiwiSDR receivers around the world, and a voice test set: see
+   [`kiwi/README.md`](kiwi/README.md). The KiwiSDR bank is in the same format; append it to
+   `noise.f16` and its index.
 2. **Speech.** LibriSpeech train-clean-100 (openslr.org/12, CC BY 4.0). dev-clean
    provides the validation speech.
 3. **Banks at 9.6 kHz:**

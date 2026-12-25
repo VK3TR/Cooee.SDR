@@ -9,6 +9,8 @@
  *                "audio": IQ.raw is demodulated audio instead, s16 mono at 16 kHz
  *     nr         off | spectral | neural (default off)
  *     level      NR level 1..10 (default 5); bw: the USB filter's high edge (default 2800)
+ *   Environment: NOAGC=1 fixed gain (the NR stage alone); RXAM=1 demodulates AM instead of USB
+ *   (bw is then the audio high edge; OFFSET_HZ is the carrier).
  *
  * Prints the pause depth: the 10th against the 90th percentile of the 50 ms frame levels
  * (dB), i.e. how far the noise between words lies below the speech. */
@@ -46,7 +48,8 @@ int main(int argc, char **argv)
 
     rx_init(&rx);
     static rx_modecfg_t m;
-    rx_design_mode(&m, RX_MODE_USB, 100, bw);
+    int am = getenv("RXAM") != NULL;   /* RXAM=1: AM, bw = the audio high edge */
+    rx_design_mode(&m, am ? RX_MODE_AM : RX_MODE_USB, 100, bw);
     rx_apply_mode(&rx, &m);
     rx_set_shift(&rx, off);
     if (audio_proc_init(&ap)) { fprintf(stderr, "audio_proc_init failed\n"); return 1; }
@@ -54,7 +57,7 @@ int main(int argc, char **argv)
     if (ap_hn_init(&hn)) { fprintf(stderr, "ap_hn_init failed\n"); return 1; }
     audio_proc_attach_hn(&ap, &hn);
     ap_config_t c; ap_config_default(&c);
-    c.nr_on = strcmp(nr, "off") != 0; c.nr_neural = !strcmp(nr, "neural"); c.nr_thresh = level; c.bw_hz = bw - 100;
+    c.nr_on = strcmp(nr, "off") != 0; c.nr_neural = !strcmp(nr, "neural"); c.nr_thresh = level; c.bw_hz = am ? bw : bw - 100;
     c.agc_mode = getenv("NOAGC") ? AP_AGC_OFF : AP_AGC_MEDIUM;   /* NOAGC=1: the NR stage alone, fixed gain */ c.agc_lim_db = -3; c.agc_gain_db = 60; c.manual_gain_db = 20;
     audio_proc_config(&ap, &c);
     if (getenv("HNWET")) ap.hn->wet = (float)atof(getenv("HNWET"));   /* experiments: the model's share */
