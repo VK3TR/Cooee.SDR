@@ -86,7 +86,9 @@ on air. `docs/ROADMAP.md` has the full status.
   and spot selection work.
 - Touch: tap the frequency for the keypad, the S-meter for MENU > Radio, a chip to open
   or switch it; tap the spectrum or waterfall to tune there (to the nearest kHz), and
-  hold it for 2 s to step the zoom 1× / 2× / 4×. Hold DSP (0.8 s) to switch noise
+  hold it for 0.8 s to change its width: on the left half one step narrower, on the
+  right half one step wider (40 / 80 / 160 / 480 / 960 kHz); two fingers, one on each
+  half, go back to 160 kHz. Hold DSP (0.8 s) to switch noise
   reduction, hold MENU to invert the screen's colours. Hold both knob buttons to reset
   the settings. With a decoder on, the band buttons go to its usual frequency in the
   band.

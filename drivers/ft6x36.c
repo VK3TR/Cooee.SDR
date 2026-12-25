@@ -52,6 +52,13 @@ bool ft6x36_poll(touch_t *t)
     s_x = filt(s_x, sx);
     s_y = filt(s_y, sy);
     t->x = s_x; t->y = s_y;
+    if (t->points == 2) {                                 /* the second finger (a two-finger gesture) */
+        uint8_t ah, al, bh, bl;
+        if (touch_i2c_read(0x0B, &ah) && touch_i2c_read(0x0C, &al) && touch_i2c_read(0x09, &bh) && touch_i2c_read(0x0A, &bl)) {
+            t->x2 = (int16_t)(((ah & 0x0f) << 8) | al);
+            t->y2 = (int16_t)(320 - (((bh & 0x0f) << 8) | bl));
+        } else t->points = 1;
+    }
     t->down = true;
     return true;
 }

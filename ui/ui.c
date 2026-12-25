@@ -2236,6 +2236,19 @@ static ui_action_t tap(int x, int y)
     }
 }
 
+/* the spectrum widths, narrowest first: 40, 80, 160, 480, 960 kHz */
+static const uint8_t k_zooms[] = { 4, 2, 1, ZOOM_WIDE, ZOOM_WIDE2 };
+#define NZOOM ((int)(sizeof k_zooms / sizeof k_zooms[0]))
+static bool zoom_step(int d)                      /* one width wider (+1) or narrower (-1); false at the end */
+{
+    int i = 0;
+    while (i < NZOOM - 1 && k_zooms[i] != S->zoom) ++i;
+    int j = i + d;
+    if (j < 0 || j >= NZOOM || k_zooms[i] != S->zoom) return false;
+    S->zoom = k_zooms[j];
+    return true;
+}
+
 static bool in_spectrum(int x, int y)            /* main view, spectrum + scale + waterfall */
 {
     if (s_view != V_MAIN || x < CX || x >= CX1 || y < CONT_Y + INFO_H || sstv_layout() || geo_layout() || map_layout()) return false;
@@ -2277,9 +2290,8 @@ static ui_action_t long_press(int x, int y)
         set_map_view(MV_MAP); s_content_dirty = true; s_haptic = true;
         return a;
     }
-    if (in_spectrum(x, y)) {                                                   /* 1x 2x 4x 480 kHz 960 kHz */
-        S->zoom = S->zoom == 4 ? ZOOM_WIDE : S->zoom == ZOOM_WIDE ? ZOOM_WIDE2 : S->zoom == ZOOM_WIDE2 ? 1 : (uint8_t)(S->zoom * 2);
-        s_content_dirty = true;
+    if (in_spectrum(x, y)) {                         /* left half: one width narrower, right half: wider */
+        if (zoom_step(x < (CX + CX1) / 2 ? -1 : 1)) { s_content_dirty = true; s_haptic = true; }
     }
     return a;
 }
@@ -2436,13 +2448,28 @@ static ui_action_t tcal_touch(int x, int y, bool down)
     return a;
 }
 
+static bool s_p2;                                 /* a second finger is down (ui_touch_second) */
+static int s_p2x, s_p2y;
+void ui_touch_second(bool present, int x, int y) { s_p2 = present; s_p2x = x; s_p2y = y; }
+
 ui_action_t ui_touch(int x, int y, bool down)
 {
     ui_action_t a = { UIA_NONE, 0 };
     if (s_view == V_TCAL) return tcal_touch(x, y, down);
-    if (down && !s_down) {
+    const bool fresh = down && !s_down;
+    if (fresh) {
         s_down = true; s_dx = x; s_dy = y; s_down_ms = ST->now_ms; s_long_done = false; s_map_drag = false;
-    } else if (down && s_down) {
+    }
+    /* two fingers on the spectrum, one in each half: back to 160 kHz; the gesture then does
+     * nothing else (no tap, no long press) */
+    if (down && s_p2 && !s_long_done && !map_decoder() && in_spectrum(x, y) && in_spectrum(s_p2x, s_p2y) &&
+        (x < (CX + CX1) / 2) != (s_p2x < (CX + CX1) / 2)) {
+        s_long_done = true;
+        if (S->zoom != 1) { S->zoom = 1; s_content_dirty = true; }
+        s_haptic = true;
+        return a;
+    }
+    if (down && !fresh) {
         /* the zoomed spot map follows the finger; no tap or long press after a drag */
         if (s_view == V_MAIN && map_layout() && wm_zoomed() && s_dy >= MAP_Y && s_dy < MAP_Y + MAP_H) {
             if (!s_map_drag && (abs(x - s_dx) >= DRAG_PX || abs(y - s_dy) >= DRAG_PX)) { s_map_drag = true; s_long_done = true; s_mx = s_dx; s_my = s_dy; }

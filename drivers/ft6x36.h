@@ -4,7 +4,8 @@
  *   any other id -> no writes, but stock polls anyway (its poll only checks INT), so
  *   touch works with the chip's defaults. Here 0x06 (FT6206, seen on a "hola-SDR
  *   Ver1.0" clone, issue #8) also gets the writes; other ids are polled without them.
- *   poll: INT (PC8) high => no touch; TD_STATUS (0x02) 1..2 => read point 0
+ *   poll: INT (PC8) high => no touch; TD_STATUS (0x02) 1..2 => read point 0 (and point 1,
+ *   regs 09..0C, when there are two: x2, y2, unfiltered)
  *   screen x = panel Y (regs 05/06, 12 bit), clamp 0..480
  *   screen y = 320 - panel X (regs 03/04), clamp 0..320
  *   jitter filter: coordinate only moves if it changed by more than 5 px
@@ -21,7 +22,7 @@ void touch_reset_pin(bool high);                          /* PC7 */
 bool touch_int_pin(void);                                 /* PC8 level */
 void touch_delay_ms(uint32_t ms);
 
-typedef struct { bool down; int16_t x, y; uint8_t points; } touch_t;   /* x, y: raw, uncalibrated, may lie off the screen */
+typedef struct { bool down; int16_t x, y; uint8_t points; int16_t x2, y2; } touch_t;   /* raw, uncalibrated, may lie off the screen; x2, y2 valid when points == 2 */
 
 typedef struct {
     uint8_t chip, vendor, fw;     /* registers A3, A8, A6 as read */

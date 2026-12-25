@@ -2527,7 +2527,7 @@ int main(void)
                     ui_splash_show(); splash = true; splash_at = now_ms;
                     lcd_backlight(s_set.bright_max);
                 }
-                else do_action(ui_touch(vx, vy, vdown));
+                else { ui_touch_second(false, 0, 0); do_action(ui_touch(vx, vy, vdown)); }
             }
             else if (tid) {
                 static int up_polls, held; static bool was_down;
@@ -2551,7 +2551,13 @@ int main(void)
                     ui_splash_show(); splash = true; splash_at = now_ms;
                     lcd_backlight(s_set.bright_max);
                 }
-                else do_action(ui_touch(tx, ty, down));
+                else {
+                    int x2 = tp.x2, y2 = tp.y2;           /* a second finger: two-finger gestures */
+                    const bool two = armed && tp.points == 2;
+                    if (two && !ui_touch_raw()) ui_touch_map(&x2, &y2);
+                    ui_touch_second(two, x2, y2);
+                    do_action(ui_touch(tx, ty, down));
+                }
                 if (armed && !was_down) rtt_printf("touch %d,%d (raw %d,%d)\n", tx, ty, tp.x, tp.y);
                 was_down = down;
             }

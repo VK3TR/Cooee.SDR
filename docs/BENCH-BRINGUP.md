@@ -142,7 +142,8 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | NR box tap (rail, bottom right) | NR OFF → NR (spectral) → NR N (neural) → NR OFF; NR has no chip under the frequency since this box (2026-12-23). In a build without the neural NR: NR OFF ↔ NR |
 | MENU > System > Audio output | Headphones / Speaker / Both (the volume-knob button steps it too) |
 | Spectrum / waterfall tap | Tune to that spot, rounded to the nearest kHz |
-| Spectrum / waterfall hold 2 s | Zoom 1× / 2× / 4× |
+| Spectrum / waterfall hold 0.8 s | Left half: one width narrower; right half: one wider (40 / 80 / 160 / 480 / 960 kHz, stops at the ends) |
+| Spectrum / waterfall, two fingers (one on each half) | 160 kHz |
 | Battery tap | Its voltage for 2 s |
 | Decoder text tap | Enlarge it: waterfall on the top 20 % (no spectrum, no scale), 12 lines of text; a tap on the text puts the normal layout back (2026-12-24) |
 | Decoder text hold 0.8 s | Clear it |

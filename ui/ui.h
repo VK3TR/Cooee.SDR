@@ -7,7 +7,9 @@
  *              audio-output icon, settings-saved dot
  *   y  70..263 main: info strip (zoom, decoder, clock), spectrum, frequency scale,
  *              waterfall, decoder text; or a menu (title + tiles); or the keypad.
- *              Spectrum / waterfall: tap = tune there (nearest kHz), hold 0.8 s = zoom 1x/2x/4x/480k/960k
+ *              Spectrum / waterfall: tap = tune there (nearest kHz), hold 0.8 s on the left half =
+ *              one width narrower, on the right half = wider (40/80/160/480/960 kHz, no wrap);
+ *              two fingers, one on each half = 160 kHz
  *   y 266..319 buttons HARD AUDIO VISUAL NR MODE BAND
  *
  * The UI edits a settings_t in place; the application compares it with what it
@@ -72,6 +74,9 @@ typedef enum { UIB_NONE = 0, UIB_SHORT, UIB_LONG } ui_btn_t;
 void ui_init(settings_t *s, ui_status_t *st, spec_t *spec);
 /* events; each may return an action for the application */
 ui_action_t ui_touch(int x, int y, bool down);         /* call every poll (down/up), long press inside */
+/* the second finger of a two-finger touch (screen coordinates, after ui_touch_map), or none:
+ * call before ui_touch on every poll */
+void        ui_touch_second(bool present, int x, int y);
 /* Touch calibration: the panel's raw position to the screen (settings tc_*), clamped to
  * 480 x 320. Not while ui_touch_raw(): the calibration screen takes raw positions. */
 void        ui_touch_map(int *x, int *y);

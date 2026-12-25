@@ -562,8 +562,10 @@ int main(void)
     /* header: the S-meter opens MENU > Radio, the mode chip MODE, the filter chip FILTER */
     tapxy(340, 20); CHECK(ui_in_menu(), "S-meter opens MENU"); ppm("menu_from_smeter"); NAV(5);
     tapxy(60, 54); CHECK(ui_in_menu(), "mode chip opens MODE"); ppm("mode_from_chip"); NAV(1);
-    {   /* spectrum / waterfall: tap tunes to the nearest kHz, a 0.8 s hold steps the zoom
-         * (no decoder: with FT8, FT4 or WSPR a hold shows the spot map) */
+    {   /* spectrum / waterfall: tap tunes to the nearest kHz; a 0.8 s hold on the left half
+         * makes the view one width narrower, on the right half wider, stopping at 40 and 960
+         * kHz; two fingers, one on each half, go to 160 kHz (no decoder: with FT8, FT4 or WSPR
+         * a hold shows the spot map) */
         uint8_t dec0 = S.decoder; S.decoder = DEC_OFF; ui_draw();
         S.freq_hz = 14074000u; ST.centre_hz = 14074000u; ST.hz_per_col = 160000.0f / SPEC_W / 2;  /* 210.5 Hz */
         const int MID = 48 + SPEC_W / 2, YS = 120;
@@ -576,12 +578,36 @@ int main(void)
         holdxy_ms(MID + 60, YS, 500);                      /* 0.5 s: not long yet -> a tap on release (+12.6 kHz) */
         CHECK(S.zoom == 1 && S.freq_hz == 14087000u, "0.5 s on the spectrum is a tap (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
         S.freq_hz = f1;
-        holdxy_ms(MID + 60, YS, 900);
-        CHECK(S.zoom == 2 && S.freq_hz == f1, "0.8 s hold: zoom 2x, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
-        holdxy_ms(MID, YS, 900); CHECK(S.zoom == 4, "0.8 s hold again: 4x");
-        holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE, "0.8 s hold again: wide 480 kHz");
-        holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE2, "0.8 s hold again: wide 960 kHz");
-        holdxy_ms(MID, YS, 900); CHECK(S.zoom == 1, "0.8 s hold again: back to 1x");
+        const int L = MID - 60, R = MID + 60;
+        holdxy_ms(L, YS, 900);
+        CHECK(S.zoom == 2 && S.freq_hz == f1, "0.8 s hold on the left: 80 kHz, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == 4, "left again: 40 kHz");
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == 4 && S.freq_hz == f1, "left at 40 kHz: stays, no retune (zoom %d)", S.zoom);
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == 2, "right: 80 kHz");
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == 1, "right: 160 kHz");
+        holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE, "the middle column counts as right: 480 kHz");
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == ZOOM_WIDE2, "right: 960 kHz");
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == ZOOM_WIDE2 && S.freq_hz == f1, "right at 960 kHz: stays, no retune (zoom %d)", S.zoom);
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == ZOOM_WIDE, "left: 480 kHz");
+        /* two fingers: the first lands, the second follows 100 ms later; 160 kHz at once,
+         * and no tap or long press when they lift */
+        S.zoom = ZOOM_WIDE2;
+        ui_touch(L, YS, true); ST.now_ms += 100;
+        ui_touch_second(true, R, YS + 30); ui_touch(L, YS, true);
+        CHECK(S.zoom == 1, "two fingers, left and right: 160 kHz (zoom %d)", S.zoom);
+        for (int i = 0; i < 20; ++i) { ST.now_ms += 50; ui_touch(L, YS, true); }
+        ui_touch_second(false, 0, 0); ui_touch(L, YS, false); ui_draw();
+        CHECK(S.zoom == 1 && S.freq_hz == f1, "held on and lifted: still 160 kHz, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
+        S.zoom = 4;
+        ui_touch(R, YS, true); ui_touch_second(true, L, YS); ui_touch(R, YS, true);
+        ui_touch_second(false, 0, 0); ui_touch(R, YS, false); ui_draw();
+        CHECK(S.zoom == 1 && S.freq_hz == f1, "two fingers from 40 kHz: 160 kHz (zoom %d)", S.zoom);
+        S.zoom = 4;
+        ui_touch(L, YS, true); ui_touch_second(true, L - 30, YS); ui_touch(L, YS, true);
+        for (int i = 0; i < 20; ++i) { ST.now_ms += 50; ui_touch(L, YS, true); }
+        ui_touch_second(false, 0, 0); ui_touch(L, YS, false); ui_draw();
+        CHECK(S.zoom == 4, "two fingers both on the left: no reset, the hold steps narrower, at 40 kHz stays (zoom %d)", S.zoom);
+        S.zoom = 1;
         S.decoder = dec0; ui_full_redraw(); ui_draw();
     }
     {   /* the frequency scale under the spectrum follows the tuning (it only moved on full redraws) */
