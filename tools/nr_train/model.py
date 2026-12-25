@@ -13,6 +13,7 @@ LAYOUTS = {
     'k20': [9] + [3] * 7 + [5] * 6 + [6] * 5 + [31],
     'k13': [9] + [6] * 5 + [8] * 4 + [9] * 2 + [32],
     'k12': [9] + [7] * 4 + [8] * 4 + [11] * 2 + [30],
+    'c12': [4] + [3] * 6 + [4] * 4 + [83],      # CW: 100 Hz bands 133-733 Hz, 133 Hz to 1267 Hz, one above
 }
 for _w in LAYOUTS.values(): assert sum(_w) == NBIN
 WIDTHS = LAYOUTS['k20']

@@ -1,4 +1,4 @@
-# Cooee NR: training the voice noise-reduction network
+# Cooee NR: training the noise-reduction networks (voice and CW)
 
 The network behind NR type Neural for voice (`dsp/ap_cnr.c`). It is a small causal
 band-split RNN at 9.6 kHz:
@@ -106,3 +106,22 @@ MIT licensed, from e04/HamNoise. It gets no imports beyond its own memory.
 The export also writes `host/cnr_golden.h`, which `make -C host test` uses: `test_cnr`
 checks the C engine against PyTorch, and checks that sliced runs equal whole hops. On the
 radio, the console command `nrbench` times the network per hop and per part.
+
+## The CW network
+
+The radio's CW network (`c12`) has the voice network's engine and shape, with bands made
+for CW: 100 Hz wide from 133 to 733 Hz, 133 Hz wide up to 1267 Hz, and one band above.
+
+    python -I train.py runs_cw/c12 --task cw --speech SPEECH.i16 --noise noise.f16 \
+        --N 32 --blocks 4 --bh 16 --layout c12 --mix conv --shared_dec 1 --steps 40000
+    python -I export_c.py runs_cw/c12/model.pt ../../dsp c12 cw     # dsp/ap_cnr_cw_q8.h, host/cnr_cw_golden.h
+
+- `sim_cw.py` makes the examples: keyed Morse (10-45 WPM, hand-sent or machine, chirp,
+  drift, fading, other CW in the passband) over the real noise bank. `--task cw` trains on
+  them (the speech file is not used).
+- `cw_eval.py` scores noise reduction by what the radio's two CW decoders can still read
+  (`host/cw_file`: decoders/cw_rx and DeepCW), and by SI-SDR, from -8 to +16 dB SNR in
+  500 Hz. `--real DIR` uses strong on-air clips with real noise added instead of simulated
+  CW; `kiwi/collect_cw.py` collects them from public KiwiSDRs.
+- The export's shape must match `ap_cnr_cfg.h` (the voice network's); only the band
+  widths and the weights may differ.

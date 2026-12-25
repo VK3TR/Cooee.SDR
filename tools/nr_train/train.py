@@ -10,28 +10,29 @@ import argparse, os, sys, time, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with python -I
 import numpy as np, torch
 from torch.utils.data import IterableDataset, DataLoader
-import sim, model as M
+import sim, sim_cw, model as M
 
 SEG = int(4.0 * sim.FS)
 SKIP = 30                                         # frames left out of the loss (settling)
+UNDER = 0.0                                       # --under: extra weight where the output is below the target (cutting signal)
 
 
 class Stream(IterableDataset):
-    def __init__(self, sp, nz, seed, iq=None):
-        self.sp, self.nz, self.seed, self.iq = sp, nz, seed, iq
+    def __init__(self, sp, nz, seed, iq=None, task='voice'):
+        self.sp, self.nz, self.seed, self.iq, self.task = sp, nz, seed, iq, task
 
     def __iter__(self):
         wi = torch.utils.data.get_worker_info()
         rng = np.random.default_rng(self.seed + (wi.id if wi else 0) * 7919)
         b = sim.Banks(self.sp, self.nz, 'train', self.iq)
         while True:
-            yield sim.example(b, rng, SEG)
+            yield sim_cw.example_cw(b, rng, SEG, train=True)[:2] if self.task == 'cw' else sim.example(b, rng, SEG)
 
 
-def val_set(path, sp, nz, n=256, iq=None):
+def val_set(path, sp, nz, n=256, iq=None, task='voice'):
     if not os.path.exists(path):
         rng = np.random.default_rng(12345); b = sim.Banks(sp, nz, 'val', iq)
-        xs, ss = zip(*(sim.example(b, rng, SEG) for _ in range(n)))
+        xs, ss = zip(*((sim_cw.example_cw(b, rng, SEG, train=True)[:2] if task == 'cw' else sim.example(b, rng, SEG)) for _ in range(n)))
         np.savez(path, x=np.stack(xs), s=np.stack(ss))
     d = np.load(path)
     return torch.from_numpy(d['x']), torch.from_numpy(d['s'])
@@ -42,7 +43,7 @@ def spec_loss(Y, S, p):
     q = p.sqrt().unsqueeze(-1)
     Yn, Sn = Y[:, SKIP:, :M.NBIN] / q[:, SKIP:], S[:, SKIP:, :M.NBIN] / q[:, SKIP:]
     ya, sa = (Yn.abs() + 1e-8) ** 0.3, (Sn.abs() + 1e-8) ** 0.3
-    mag = ((ya - sa) ** 2).mean()
+    mag = ((ya - sa) ** 2).mean() + UNDER * (torch.relu(sa - ya) ** 2).mean()
     cpx = ((Yn * ya / (Yn.abs() + 1e-8) - Sn * sa / (Sn.abs() + 1e-8)).abs() ** 2).mean()
     return mag + 0.3 * cpx
 
@@ -68,11 +69,14 @@ def evaluate(net, vx, vs, dev):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--speech', nargs='+', required=True); ap.add_argument('--noise', required=True)
+    ap.add_argument('--task', default='voice', choices=['voice', 'cw'])   # cw: sim_cw examples (val set: val_cw.npz)
+    ap.add_argument('--under', type=float, default=0.0)   # penalise cutting signal more than leaving noise
     ap.add_argument('--noise_iq', default=None)   # complex noise bank (kiwi/prep_iq.py): adds the AM path
     ap.add_argument('--N', type=int, default=48); ap.add_argument('--blocks', type=int, default=3); ap.add_argument('--bh', type=int, default=24); ap.add_argument('--layout', default='k20'); ap.add_argument('--mix', default='gru'); ap.add_argument('--shared_dec', type=int, default=0)
     ap.add_argument('--distill', default=None); ap.add_argument('--init', default=None); ap.add_argument('--alpha', type=float, default=1.0)
     ap.add_argument('--steps', type=int, default=40000); ap.add_argument('--batch', type=int, default=32); ap.add_argument('--lr', type=float, default=2e-3); ap.add_argument('--workers', type=int, default=12)
     a = ap.parse_args()
+    global UNDER; UNDER = a.under
     os.makedirs(a.out, exist_ok=True)
     dev = 'cuda'
     torch.manual_seed(0)
@@ -84,8 +88,8 @@ def main():
     def say(*m):
         s = ' '.join(str(x) for x in m); print(s, flush=True); log.write(s + '\n'); log.flush()
     say(f'N {a.N} blocks {a.blocks} bh {a.bh} {a.layout} {a.mix}: {npar} params, {net.macs_per_frame() / 1e6:.2f} M MAC/frame, {net.macs_per_frame() * 100 / 1e6:.0f} M MAC/s')
-    vx, vs = val_set(os.path.join(os.path.dirname(os.path.abspath(a.out)), 'val.npz'), a.speech, a.noise, iq=a.noise_iq)
-    dl = DataLoader(Stream(a.speech, a.noise, int(time.time()), a.noise_iq), batch_size=a.batch, num_workers=a.workers, prefetch_factor=4)
+    vx, vs = val_set(os.path.join(os.path.dirname(os.path.abspath(a.out)), 'val_cw.npz' if a.task == 'cw' else 'val.npz'), a.speech, a.noise, iq=a.noise_iq, task=a.task)
+    dl = DataLoader(Stream(a.speech, a.noise, int(time.time()), a.noise_iq, a.task), batch_size=a.batch, num_workers=a.workers, prefetch_factor=4)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1, k / 1000) * 0.5 * (1 + math.cos(math.pi * min(k, a.steps) / a.steps)))
     if a.distill:                                  # v3-labelled set (gen_distill.py), in RAM
