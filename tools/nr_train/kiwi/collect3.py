@@ -37,6 +37,13 @@ STATE = os.path.join(OUT, 'last_used.json')
 PROG = os.path.join(OUT, 'progress.json')
 lock = threading.Lock()
 last_used = json.load(open(STATE)) if os.path.exists(STATE) else {}
+# one collector per OUTDIR: two would each keep their own "used within the hour" and connection counts
+import fcntl
+_LOCKF = open(os.path.join(OUT, 'collector.lock'), 'w')
+try:
+    fcntl.flock(_LOCKF, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit('another collector is running on ' + OUT)
 active = set()
 LAST_CLAIM = {}
 
@@ -136,6 +143,10 @@ def claim(cands):
     """Atomically take the first receiver that is free (not active, not used within the hour)."""
     now = time.time()
     with lock:
+        if os.path.exists(STATE):                         # another tool may have used receivers: the latest use counts
+            try:
+                for k, t in json.load(open(STATE)).items(): last_used[k] = max(last_used.get(k, 0), t)
+            except (OSError, ValueError): pass
         for r in cands:
             if r['id'] not in active and now - last_used.get(r['id'], 0) >= GAP_S:
                 active.add(r['id']); last_used[r['id']] = now; LAST_CLAIM[threading.get_ident()] = r['id']
