@@ -850,7 +850,6 @@ static void rtty_work(void)
 #endif
 }
 
-#if COOEE_CNR
 /* wait up to ms for a flag the ISR sets (the main loop is held: kick the watchdog) */
 static bool wait_flag(volatile bool *f, uint32_t ms)
 {
@@ -1004,6 +1003,7 @@ static void hop_test(int khz)
     else rtt_printf("hoptest: never settled within the capture (%d ms)\n", (int)(HOP_BLKS * HOP_BLK_N * 1000 / HAL_SAI_FS_HZ));
 }
 
+#if COOEE_CNR
 /* console "nrbench": the voice NR network (dsp/ap_cnr.c) on 200 hops (2 s) of noise and a
  * tone, timed per slice with the cycle counter. The audio interrupt keeps running, so the
  * smallest time of each slice is the clean figure; the mean includes preemption. */
