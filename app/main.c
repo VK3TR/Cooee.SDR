@@ -15,6 +15,7 @@
 #include "rtt.h"
 #include "msi001.h"
 #include "rf_agc.h"
+#include "hop_meas.h"
 #include "codec_nau88c22.h"
 #include "frontend.h"
 #include "rx_chain.h"
@@ -188,9 +189,12 @@ static c50_rx_t *s_c50;                      /* SONDE, type SRS-C50 */
 #define SIQ_RING 8192u
 static horus_rx_t *s_horus;          /* HORUS decoder (USB audio, heap while selected) */
 
+__attribute__((section(".axisram"))) static hop_meas_t s_hop;   /* console "hoptest" (3 KB) */
+
 void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
 {
     uint32_t c0 = DWT->CYCCNT;
+    if (s_hop.armed) hop_meas_block(&s_hop, iq, frames, c0);   /* before the blanker edits the block */
     float audio[SAI_FRAMES / RX_DECIM + 4], right[SAI_FRAMES / RX_DECIM + 4];
     if (s_ap_pending) { audio_proc_config(&s_ap, &s_ap_cfg); s_ap_pending = false; }
     nb_process_iq16(&s_nb, (int16_t *)iq, frames);   /* in place on our own DMA buffer (half not in use by DMA) */
@@ -811,6 +815,77 @@ static void rtty_work(void)
 }
 
 #if COOEE_CNR
+/* wait up to ms for a flag the ISR sets (the main loop is held: kick the watchdog) */
+static bool wait_flag(volatile bool *f, uint32_t ms)
+{
+    uint32_t t0 = board_millis();
+    while (!*f) { wdg_kick(); if (board_millis() - t0 > ms) return false; }
+    return true;
+}
+
+/* console "hoptest KHZ": how long after the tuner is told to move is the I/Q usable (dsp/hop_meas.h)?
+ * Needs a steady carrier 3-70 kHz from the LO (a generator through an attenuator). 8 times: jump
+ * KHZ up (the carrier leaves the band), wait 30 ms, start the capture, jump back home after its
+ * first block, and time the carrier's return. Ends with a full retune(). Audio glitches meanwhile. */
+static void hop_test(int khz)
+{
+    const float fs = (float)HAL_SAI_FS_HZ;
+    uint32_t lo = s_set.freq_hz - if_shift();
+    int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
+    msi001_gain_t g = { .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
+    const uint32_t home = (uint32_t)((int64_t)lo + corr), away = home + (uint32_t)khz * 1000u;
+    s_snap_ready = false; s_snap_req = true;
+    if (!wait_flag(&s_snap_ready, 200)) { rtt_printf("hoptest: no I/Q\n"); return; }
+    float f;
+    float snr = hop_meas_find_tone(s_snap, SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, fs, 3000.0f, 70000.0f, &f);
+    s_snap_ready = false;
+    if (snr < 25.0f) {
+        rtt_printf("hoptest: no test carrier (strongest %.1f dB over the floor, at %+.0f Hz from the LO); put a steady carrier 3-70 kHz from the LO\n",
+                   (double)snr, (double)f);
+        return;
+    }
+    rtt_printf("hoptest: carrier at %+.0f Hz from the LO (%lu Hz), %.1f dB over the floor; jumps of %d kHz\n",
+               (double)f, (unsigned long)(home - corr), (double)snr, khz);
+    float sa = 0, ss = 0, mxa = 0, mxs = 0; int ok = 0;
+    const float mhz = (float)clock_cpu_hz() / 1e6f;
+    for (int rep = 0; rep < 8; ++rep) {
+        msi001_tune(away, &g);
+        uint32_t t0 = board_millis(); while (board_millis() - t0 < 30) wdg_kick();
+        hop_meas_arm(&s_hop, f, fs, s_rx.iq_swap, s_rx.q_invert);
+        uint32_t t1 = board_millis();
+        while (s_hop.nblk < 1 && board_millis() - t1 < 100) wdg_kick();
+        uint32_t c0 = DWT->CYCCNT;
+        msi001_tune(home, &g);
+        uint32_t c1 = DWT->CYCCNT;
+        t1 = board_millis();
+        while (!hop_meas_done(&s_hop) && board_millis() - t1 < 200) wdg_kick();
+        if (!hop_meas_done(&s_hop)) { s_hop.armed = false; rtt_printf("  %d: capture timed out\n", rep + 1); continue; }
+        hop_result_t r;
+        hop_meas_analyse(&s_hop, c0, (float)clock_cpu_hz(), fs, &r);
+        rtt_printf("  %d: write %.0f us; carrier back %.2f ms, settled (1 dB, 20 Hz) %.2f ms; final %.1f dBFS %+.1f Hz, away %.1f dBFS\n",
+                   rep + 1, (double)((float)(c1 - c0) / mhz), (double)r.appear_ms, (double)r.settle_ms, (double)r.final_db,
+                   (double)r.final_hz, (double)r.pre_db);
+        if (r.settle_ms > r.appear_ms + 1.0f) {                 /* what broke the settled condition after the carrier was back */
+            int shown = 0;
+            for (int k = 1; k < HOP_WINS && shown < 8; ++k) {
+                float ms, db, hz; hop_meas_window(&s_hop, k, c0, (float)clock_cpu_hz(), fs, &ms, &db, &hz);
+                if (ms > r.appear_ms + 0.3f && ms < r.settle_ms && (fabsf(db - r.final_db) > 1.0f || fabsf(hz - r.final_hz) > 20.0f)) {
+                    rtt_printf("     %.2f ms: %.1f dBFS %+.0f Hz\n", (double)ms, (double)db, (double)hz); shown++;
+                }
+            }
+        }
+        if (r.appear_ms >= 0 && r.settle_ms >= 0) {
+            ok++; sa += r.appear_ms; ss += r.settle_ms;
+            if (r.appear_ms > mxa) mxa = r.appear_ms;
+            if (r.settle_ms > mxs) mxs = r.settle_ms;
+        }
+    }
+    retune();
+    if (ok) rtt_printf("hoptest: %d of 8 settled; carrier back mean %.2f ms (worst %.2f), settled mean %.2f ms (worst %.2f)\n",
+                       ok, (double)(sa / ok), (double)mxa, (double)(ss / ok), (double)mxs);
+    else rtt_printf("hoptest: never settled within the capture (%d ms)\n", (int)(HOP_BLKS * HOP_BLK_N * 1000 / HAL_SAI_FS_HZ));
+}
+
 /* console "nrbench": the voice NR network (dsp/ap_cnr.c) on 200 hops (2 s) of noise and a
  * tone, timed per slice with the cycle counter. The audio interrupt keeps running, so the
  * smallest time of each slice is the clean figure; the mean includes preemption. */
@@ -1791,6 +1866,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
 #if COOEE_CNR
     case CMD_NRBENCH: nr_bench(); rtt_printf("> "); return;
 #endif
+    case CMD_HOPTEST: hop_test((int)ra); rtt_printf("> "); return;
     case CMD_FLASHINFO: {                            /* registers only: nothing is erased or written */
         uint32_t id = DBGMCU->IDCODE, os = FLASH->OPTSR_CUR;
         rtt_printf("chip: DEV_ID 0x%03lx REV_ID 0x%04lx, flash size register %u KB\n", (unsigned long)(id & 0xFFF),

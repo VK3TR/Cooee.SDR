@@ -38,6 +38,7 @@ typedef enum {
     CMD_FLASHINFO,                              /* read-only: flash size, option bytes, bank status */
     CMD_NNBENCH,                                /* time one 8 s run of each neural decoder's network */
     CMD_NRBENCH,                                /* time the voice NR network */
+    CMD_HOPTEST,                                /* retune timing: arg = hop in kHz */
 } cmd_t;
 
 typedef struct {
