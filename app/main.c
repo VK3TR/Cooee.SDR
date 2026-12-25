@@ -306,6 +306,12 @@ static bool lna_on(const settings_t *s, uint32_t hz)
 }
 
 #define SPEC_BOTTOM_DBM (-130.0f)          /* panorama scale bottom (spec_to_dbm()) */
+/* dBm = passband dBFS - front_gain_db() - SMETER_CAL_DB, for the S-meter, the panorama and the
+ * squelch threshold. Calibrated 2026-12-25 with a tinySA (low output, sine) through 20-50 dB of
+ * fixed pads into the antenna socket, USB, 1 kHz tone, IF gain 30 (backed off to 18 and 0 at the
+ * top): 20 m S1..S9+40 all within 13.0-14.1 dB of the old constant 45 (S1 and S3 corrected for
+ * the noise floor), S9 on 80 / 40 / 20 m 13.0 dB, on 10 m 15.0 dB. Was 45 (noise floor set by eye). */
+#define SMETER_CAL_DB   32.0f
 
 /* front-end gain in use, dB, for the S-meter, the squelch threshold and the panorama */
 static float front_gain_db(void)
@@ -369,7 +375,7 @@ static void apply_audio(void)
     /* SQL threshold 0..100 on the S-meter scale (-127..-33 dBm) -> passband dBFS */
     float thr_dbm = -127.0f + s_set.sql_thresh * 0.94f;
     float g = front_gain_db();
-    c.sql_thresh_db = thr_dbm + g + 45.0f;
+    c.sql_thresh_db = thr_dbm + g + SMETER_CAL_DB;
     c.sql_hyst_db = 3.0f;
     c.asq_on = s_set.asql_on;
     c.asq_kind = s_set.mode == DM_NFM ? AP_ASQ_FM_NOISE : AP_ASQ_SNR;
@@ -1679,12 +1685,11 @@ static float snr_from_columns(const float *cols)
     return snr < 0 ? 0 : snr;
 }
 
-/* S-meter in dBm. NOT calibrated against a generator: passband dBFS minus the tuner
- * gain in use, plus a constant chosen so the bench noise floor (IF gain 30, 20 m,
- * owner's antenna) reads about S3. Stock subtracts the GR flags as here (front_gain_db). */
+/* S-meter in dBm: passband dBFS minus the tuner gain in use and the calibration constant
+ * (SMETER_CAL_DB, against a generator). Stock subtracts the GR flags as here (front_gain_db). */
 static float smeter_dbm(float dbfs)
 {
-    return dbfs - front_gain_db() - 45.0f;
+    return dbfs - front_gain_db() - SMETER_CAL_DB;
 }
 
 /* Panorama: the FFT columns use the same 0 dBFS (a full-scale complex tone) as the
@@ -1693,10 +1698,11 @@ static float smeter_dbm(float dbfs)
  * the overload back-off. The scale's bottom is fixed in dBm and "FFT scale" is the span
  * above it (60 dB: -130 .. -70 dBm, S9+3 at the top). Bench 2026-12-15, 20 m, IF gain 30:
  * the noise was -45 dBFS per column (mid-scale, yellow in the waterfall) while the S-meter
- * read S3; it is now about -120 dBm, dark blue. */
+ * read S3; it is now about -120 dBm, dark blue (before the generator calibration: since then
+ * the same noise reads 13 dB higher). */
 static void spec_to_dbm(float *cols)
 {
-    const float g = front_gain_db() + 45.0f;
+    const float g = front_gain_db() + SMETER_CAL_DB;
     for (int i = 0; i < SPEC_COLS; ++i) if (cols[i] > SPEC_NO_DATA_DB) cols[i] -= g;
 }
 

@@ -6,6 +6,7 @@
 #include "qrcode.h"
 #include "wspr_map.h"
 #include "band_plan.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1699,8 +1700,9 @@ static void draw_smeter(void)
     }
     float dbm = ST->smeter_dbm;
     char s[16], over[16] = "";
-    if (dbm >= -73.0f) { snprintf(s, sizeof s, "S9"); int o = (int)(dbm + 73.0f + 0.5f); if (o > 0) snprintf(over, sizeof over, "+%d", o); }
-    else { int su = (int)((dbm + 127.0f) / 6.0f); snprintf(s, sizeof s, "S%d", su < 0 ? 0 : su); }
+    /* the nearest S unit (6 dB each, S9 = -73 dBm): S9 covers -76 .. -70 dBm, as the dBm beside it rounds */
+    if (dbm >= -76.0f) { snprintf(s, sizeof s, "S9"); int o = (int)floorf(dbm + 73.0f + 0.5f); if (o > 0) snprintf(over, sizeof over, "+%d", o); }
+    else { int su = (int)floorf((dbm + 127.0f) / 6.0f + 0.5f); snprintf(s, sizeof s, "S%d", su < 0 ? 0 : su); }
     char db[16]; snprintf(db, sizeof db, "%d dBm", (int)(dbm < 0 ? dbm - 0.5f : dbm + 0.5f));
     snprintf(b, sizeof b, "%s%s|%s", s, over, db);
     if (changed(E_SLAB, b)) {
