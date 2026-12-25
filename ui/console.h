@@ -39,6 +39,7 @@ typedef enum {
     CMD_NNBENCH,                                /* time one 8 s run of each neural decoder's network */
     CMD_NRBENCH,                                /* time the voice NR network */
     CMD_HOPTEST,                                /* retune timing: arg = hop in kHz */
+    CMD_IQSHAPE,                                /* noise floor across the I/Q band */
 } cmd_t;
 
 typedef struct {

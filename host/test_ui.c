@@ -579,6 +579,7 @@ int main(void)
         holdxy_ms(MID + 60, YS, 2100);
         CHECK(S.zoom == 2 && S.freq_hz == f1, "2 s hold: zoom 2x, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
         holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 4, "2 s hold again: 4x");
+        holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 0, "2 s hold again: wide");
         holdxy_ms(MID, YS, 2100); CHECK(S.zoom == 1, "2 s hold again: back to 1x");
         S.decoder = dec0; ui_full_redraw(); ui_draw();
     }

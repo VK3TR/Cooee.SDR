@@ -1517,6 +1517,7 @@ static void draw_info(void)
     float span = ST->hz_per_col * SPEC_W;
     char z[24];
     if (ST->audio_scope) snprintf(z, sizeof z, "audio %.1f kHz", span / 1000.0f);
+    else if (S->zoom == 0) snprintf(z, sizeof z, "wide %.0f kHz, muted", span / 1000.0f);
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
@@ -2275,7 +2276,7 @@ static ui_action_t long_press(int x, int y)
         set_map_view(MV_MAP); s_content_dirty = true; s_haptic = true;
         return a;
     }
-    if (in_spectrum(x, y)) { S->zoom = S->zoom == 4 ? 1 : (uint8_t)(S->zoom * 2); s_content_dirty = true; }  /* 1x 2x 4x */
+    if (in_spectrum(x, y)) { S->zoom = S->zoom == 4 ? 0 : S->zoom == 0 ? 1 : (uint8_t)(S->zoom * 2); s_content_dirty = true; }  /* 1x 2x 4x wide */
     return a;
 }
 

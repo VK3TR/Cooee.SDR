@@ -142,7 +142,7 @@ void settings_sanitize(settings_t *s)
     if (abs(s->tc_kx) < TC_K_MIN || abs(s->tc_kx) > TC_K_MAX || abs(s->tc_ox) > TC_O_MAX) { s->tc_kx = 4096; s->tc_ox = 0; }
     if (abs(s->tc_ky) < TC_K_MIN || abs(s->tc_ky) > TC_K_MAX || abs(s->tc_oy) > TC_O_MAX) { s->tc_ky = 4096; s->tc_oy = 0; }
     CLAMP(s->pan_percent, 10, 90); CLAMP(s->wtf_delay, 0, 10); CLAMP(s->wtf_gain, 0, 100);
-    if (s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
+    if (s->zoom != 0 && s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
     if (s->decoder >= DEC_COUNT) s->decoder = DEC_OFF;
     if (s->sonde_type >= SONDE_COUNT) s->sonde_type = SONDE_RS41;
     if (s->haptic >= HAPTIC_COUNT) s->haptic = HAPTIC_OFF;

@@ -191,9 +191,38 @@ static horus_rx_t *s_horus;          /* HORUS decoder (USB audio, heap while sel
 
 __attribute__((section(".axisram"))) static hop_meas_t s_hop;   /* console "hoptest" (3 KB) */
 
+/* Wide spectrum (zoom 0, dsp/spec_fft.h): one sweep = SPEC_WIDE_SEGS consecutive blocks, each at its
+ * segment's LO. The ISR does the tuning at block boundaries, so each block holds only ~0.7 ms of
+ * settling at its start, where the panorama's window is near zero (console hoptest): at the boundary
+ * it tunes segment 0; at each next one it keeps the finished block and tunes the next segment, and
+ * after the last, home. The main loop starts a sweep (WS_START), draws it when WS_DONE, and cancels
+ * it (wide_cancel) before any tuner write of its own. Blocks: s_snap (not requested meanwhile) + 3. */
+enum { WS_IDLE, WS_START, WS_CAP, WS_DONE };
+static volatile int s_wsw_stage, s_wsw_k;
+static uint32_t s_wsw_lo[SPEC_WIDE_SEGS], s_wsw_home;
+static msi001_gain_t s_wsw_g;
+__attribute__((section(".axisram"))) static int16_t s_wbuf[SPEC_WIDE_SEGS - 1][SPEC_FFT_N * 2];   /* 24 KB */
+static int16_t *const s_wseg[SPEC_WIDE_SEGS] = { s_snap, s_wbuf[0], s_wbuf[1], s_wbuf[2] };
+static volatile bool s_wide_mute;              /* audio off while the wide view is shown */
+
+static void wide_cancel(void)
+{
+    __disable_irq();
+    if (s_wsw_stage == WS_START || s_wsw_stage == WS_CAP) s_wsw_stage = WS_IDLE;   /* the caller tunes */
+    __enable_irq();
+}
+
 void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
 {
     uint32_t c0 = DWT->CYCCNT;
+    if (s_wsw_stage == WS_START) {
+        s_wsw_k = 0; msi001_tune(s_wsw_lo[0], &s_wsw_g); s_wsw_stage = WS_CAP;
+    } else if (s_wsw_stage == WS_CAP) {
+        int k = s_wsw_k;
+        memcpy(s_wseg[k], iq, sizeof s_snap);
+        if (++k < SPEC_WIDE_SEGS) { msi001_tune(s_wsw_lo[k], &s_wsw_g); s_wsw_k = k; }
+        else { msi001_tune(s_wsw_home, &s_wsw_g); s_wsw_stage = WS_DONE; }
+    }
     if (s_hop.armed) hop_meas_block(&s_hop, iq, frames, c0);   /* before the blanker edits the block */
     float audio[SAI_FRAMES / RX_DECIM + 4], right[SAI_FRAMES / RX_DECIM + 4];
     if (s_ap_pending) { audio_proc_config(&s_ap, &s_ap_cfg); s_ap_pending = false; }
@@ -259,6 +288,7 @@ void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
         }
         s_click_i = k + 1;
     }
+    if (s_wide_mute) memset(out, 0, frames * 2 * sizeof out[0]);
     int32_t op = s_out_peak;
     for (uint32_t i = 0; i < frames * 2; i += 4) { int32_t v = out[i] < 0 ? -out[i] : out[i]; if (v > op) op = v; }
     s_out_peak = op;
@@ -423,6 +453,7 @@ static bool audio_scope(void)
 static void apply_audio(void);
 static void apply_if_gain(void)
 {
+    wide_cancel();
     uint32_t lo = s_set.freq_hz - if_shift();
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
     msi001_gain_t g = { .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
@@ -448,6 +479,7 @@ static void rtty_guides(void)
 
 static void retune(void)
 {
+    wide_cancel();
     uint32_t dial = s_set.freq_hz;
     uint32_t lo = dial - if_shift();
     {   /* RF AGC: a jump beyond the I/Q span leaves the signals it remembered */
@@ -493,6 +525,7 @@ static void retune(void)
     s_spec.band_x1 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(b / hpc);
     s_st.centre_hz = centre; s_st.hz_per_col = hpc;
     s_st.audio_scope = audio_scope();
+    s_wide_mute = s_set.zoom == 0 && !s_st.audio_scope;
     if (s_st.audio_scope) {                          /* audio: 0 Hz at column 0, the passband shaded, no marker */
         float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = fabsf(a), f1 = fabsf(b);
         if (f0 > f1) { float t = f0; f0 = f1; f1 = t; }
@@ -823,12 +856,73 @@ static bool wait_flag(volatile bool *f, uint32_t ms)
     return true;
 }
 
+/* Wide spectrum: start a sweep (the ISR runs it, ~4 blocks = 51 ms), and turn a finished one into
+ * columns. The off-home blocks also reach the receiver (its audio is muted), the RF AGC included. */
+static void wide_start(void)
+{
+    uint32_t lo = s_set.freq_hz - if_shift();
+    int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
+    s_wsw_g = (msi001_gain_t){ .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
+    s_wsw_home = (uint32_t)((int64_t)lo + corr);
+    for (int k = 0; k < SPEC_WIDE_SEGS; ++k) s_wsw_lo[k] = s_wsw_home + (uint32_t)(int32_t)spec_fft_wide_seg_hz(k);
+    __asm volatile ("" ::: "memory");                          /* the plan is written before the ISR may see START */
+    s_wsw_stage = WS_START;
+}
+
+static void wide_columns(float *cols)
+{
+    for (int c = 0; c < SPEC_COLS; ++c) cols[c] = SPEC_NO_DATA_DB;
+    for (int k = 0; k < SPEC_WIDE_SEGS; ++k)
+        spec_fft_columns_wide(s_wseg[k], s_rx.iq_swap, s_rx.q_invert, -(float)spec_fft_wide_seg_hz(k), cols);
+}
+
+/* console "iqshape": the receiver's response across the I/Q band, from the noise floor: 32 panorama
+ * frames (x1, DC hump left in) averaged per column, then the median of each 4 kHz group (signals
+ * do not count; the strongest column too), relative to the median of the middle +-40 kHz. With an
+ * antenna or a 50 ohm load. */
+static int cmp_f(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+static void iq_shape(void)
+{
+    wide_cancel(); apply_if_gain();
+    float *acc = (float *)(void *)s_wbuf[0], *cols = (float *)(void *)s_wbuf[1];   /* the wide view's blocks: idle now */
+    memset(acc, 0, SPEC_COLS * sizeof acc[0]);
+    spec_fft_dc_reject(0);
+    int n = 0;
+    for (int k = 0; k < 32; ++k) {
+        s_snap_ready = false; s_snap_req = true;
+        if (!wait_flag(&s_snap_ready, 200)) break;
+        spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, 1, 0.0f, cols);
+        for (int c = 0; c < SPEC_COLS; ++c) acc[c] += powf(10.0f, cols[c] / 10.0f);
+        n++;
+        uint32_t t0 = board_millis(); while (board_millis() - t0 < 80) wdg_kick();   /* independent noise */
+    }
+    s_snap_ready = false;
+    spec_fft_dc_reject(!s_set.dc_show);
+    if (!n) { rtt_printf("iqshape: no I/Q\n"); return; }
+    for (int c = 0; c < SPEC_COLS; ++c) acc[c] = 10.0f * log10f(acc[c] / n + 1e-20f);
+    const float hpc = spec_fft_hz_per_col(1);
+    float mid[SPEC_COLS]; int nm = 0;
+    for (int c = 0; c < SPEC_COLS; ++c) { float f = (c - SPEC_COLS / 2 + 0.5f) * hpc; if (fabsf(f) < 40000.0f && fabsf(f) > 5000.0f) mid[nm++] = acc[c]; }
+    qsort(mid, (size_t)nm, sizeof mid[0], cmp_f);
+    const float ref = mid[nm / 2];
+    rtt_printf("iqshape: noise floor relative to the middle (+-5..40 kHz), %d frames\n", n);
+    for (int g = -20; g < 20; ++g) {
+        float v[SPEC_COLS]; int m = 0;
+        for (int c = 0; c < SPEC_COLS; ++c) { float f = (c - SPEC_COLS / 2 + 0.5f) * hpc; if (f >= g * 4000.0f && f < (g + 1) * 4000.0f) v[m++] = acc[c]; }
+        if (!m) continue;
+        qsort(v, (size_t)m, sizeof v[0], cmp_f);
+        rtt_printf("  %+4d..%+4d kHz %+6.1f dB  (peak %+5.1f)\n", g * 4, (g + 1) * 4, (double)(v[m / 2] - ref), (double)(v[m - 1] - ref));
+        wdg_kick();
+    }
+}
+
 /* console "hoptest KHZ": how long after the tuner is told to move is the I/Q usable (dsp/hop_meas.h)?
  * Needs a steady carrier 3-70 kHz from the LO (a generator through an attenuator). 8 times: jump
  * KHZ up (the carrier leaves the band), wait 30 ms, start the capture, jump back home after its
  * first block, and time the carrier's return. Ends with a full retune(). Audio glitches meanwhile. */
 static void hop_test(int khz)
 {
+    wide_cancel();
     const float fs = (float)HAL_SAI_FS_HZ;
     uint32_t lo = s_set.freq_hz - if_shift();
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
@@ -1867,6 +1961,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     case CMD_NRBENCH: nr_bench(); rtt_printf("> "); return;
 #endif
     case CMD_HOPTEST: hop_test((int)ra); rtt_printf("> "); return;
+    case CMD_IQSHAPE: iq_shape(); rtt_printf("> "); return;
     case CMD_FLASHINFO: {                            /* registers only: nothing is erased or written */
         uint32_t id = DBGMCU->IDCODE, os = FLASH->OPTSR_CUR;
         rtt_printf("chip: DEV_ID 0x%03lx REV_ID 0x%04lx, flash size register %u KB\n", (unsigned long)(id & 0xFFF),
@@ -2230,8 +2325,17 @@ int main(void)
         }
 
         /* panorama (~10 fps; "WTF delay" skips waterfall rows) */
-        if (s_snap_ready) {
-            static float cols[SPEC_COLS];
+        static float cols[SPEC_COLS];
+        const bool wide = s_set.zoom == 0 && !audio_scope();
+        if (wide && s_wsw_stage == WS_DONE) {
+            spec_fft_dc_reject(!s_set.dc_show);
+            wide_columns(cols);
+            spec_to_dbm(cols);
+            s_wsw_stage = WS_IDLE;
+            if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
+            s_st.snr_db = snr_from_columns(cols);
+        }
+        if (!wide && s_snap_ready) {
             if (audio_scope()) {
                 /* the newest SPEC_AUD_N samples of the decoder ring (it holds 2 s) */
                 uint32_t seq, w;
@@ -2247,7 +2351,10 @@ int main(void)
             if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
             s_st.snr_db = snr_from_columns(cols);
         }
-        if (now_ms - last_spec >= 100) { last_spec = now_ms; s_snap_req = true; }
+        if (now_ms - last_spec >= 100) {
+            if (!wide) { last_spec = now_ms; s_snap_req = true; }
+            else if (s_wsw_stage == WS_IDLE) { last_spec = now_ms; wide_start(); }
+        }
 
         /* status values */
         if (now_ms - last_status >= 250) {

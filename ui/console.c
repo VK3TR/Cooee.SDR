@@ -42,6 +42,7 @@ const char CONSOLE_HELP[] =
     "  nrbench       time the voice noise-reduction network (2 s of hops)\r\n"
     "  hoptest [KHZ] retune timing (default 160 kHz): needs a steady carrier 3-70 kHz\r\n"
     "                from the LO; the receiver jumps away and back 8 times (~1 s)\r\n"
+    "  iqshape       noise floor across the +-80 kHz I/Q band in 4 kHz steps (3 s)\r\n"
     "  save          save the settings to FRAM now\r\n"
     "  fram ADDR     hex dump of 32 FRAM bytes (read only)\r\n"
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
@@ -212,6 +213,7 @@ static cmd_t parse(cline_t *c)
 #endif
         if (eq(w, "nrbench")) return CMD_NRBENCH;
         if (eq(w, "hoptest")) { c->arg = 160; return CMD_HOPTEST; }
+        if (eq(w, "iqshape")) return CMD_IQSHAPE;
         if (eq(w, "save")) return CMD_SAVE;
         if (eq(w, "framscan")) return CMD_FRAMSCAN;
         if (eq(w, "usbaudio")) return CMD_USBAUDIO;

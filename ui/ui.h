@@ -7,7 +7,7 @@
  *              audio-output icon, settings-saved dot
  *   y  70..263 main: info strip (zoom, decoder, clock), spectrum, frequency scale,
  *              waterfall, decoder text; or a menu (title + tiles); or the keypad.
- *              Spectrum / waterfall: tap = tune there (nearest kHz), hold 2 s = zoom 1x/2x/4x
+ *              Spectrum / waterfall: tap = tune there (nearest kHz), hold 2 s = zoom 1x/2x/4x/wide
  *   y 266..319 buttons HARD AUDIO VISUAL NR MODE BAND
  *
  * The UI edits a settings_t in place; the application compares it with what it

@@ -62,9 +62,9 @@ void spec_fft_init(void)
     s_cfg = kiss_fft_alloc(SPEC_FFT_N, 0, s_cfg_mem, &len);
 }
 
-float spec_fft_hz_per_col(int zoom) { return (float)RX_FS_IN / zoom / SPEC_COLS; }
+float spec_fft_hz_per_col(int zoom) { return zoom == 0 ? (float)SPEC_WIDE_SPAN_HZ / SPEC_COLS : (float)RX_FS_IN / zoom / SPEC_COLS; }
 
-void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db)
+static void fft_block(const int16_t *iq, int iq_swap, int q_invert)
 {
     const float sc = 1.0f / 32768.0f;
     for (int i = 0; i < SPEC_FFT_N; ++i) {
@@ -76,6 +76,38 @@ void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, fl
     }
     kiss_fft(s_cfg, s_in, s_out);
     if (s_dc_on) dc_learn();
+}
+
+/* power in FFT bin b (0 = -80 kHz), the DC hump removed */
+static float bin_pow(int b)
+{
+    int k = (b + SPEC_FFT_N / 2) % SPEC_FFT_N;
+    float p = s_out[k].r * s_out[k].r + s_out[k].i * s_out[k].i;
+    int j = b - SPEC_FFT_N / 2;
+    if (s_dc_on && j >= -DC_K && j <= DC_K) p *= s_dc_gain[j + DC_K];
+    return p;
+}
+
+void spec_fft_columns_wide(const int16_t *iq, int iq_swap, int q_invert, float centre_hz, float *col_db)
+{
+    fft_block(iq, iq_swap, q_invert);
+    const float hpc = (float)SPEC_WIDE_SPAN_HZ / SPEC_COLS, bin_hz = (float)RX_FS_IN / SPEC_FFT_N, half = 0.5f * SPEC_WIDE_STEP_HZ;
+    for (int c = 0; c < SPEC_COLS; ++c) {
+        float f0 = centre_hz + (float)(c - SPEC_COLS / 2) * hpc;     /* column's lower edge, Hz from this LO */
+        if (fabsf(f0 + 0.5f * hpc) > half) continue;
+        int b0 = (int)floorf(f0 / bin_hz) + SPEC_FFT_N / 2, b1 = (int)floorf((f0 + hpc) / bin_hz) + SPEC_FFT_N / 2;
+        if (b1 <= b0) b1 = b0 + 1;
+        if (b0 < 0) b0 = 0;
+        if (b1 > SPEC_FFT_N) b1 = SPEC_FFT_N;
+        float pk = 1e-20f;
+        for (int b = b0; b < b1; ++b) { float p = bin_pow(b); if (p > pk) pk = p; }
+        col_db[c] = 10.0f * log10f(pk);
+    }
+}
+
+void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db)
+{
+    fft_block(iq, iq_swap, q_invert);
     if (zoom != 2 && zoom != 4) zoom = 1;
     const int off = (int)lroundf(centre_hz * SPEC_FFT_N / (float)RX_FS_IN);   /* centre, in bins from the LO */
     const int span = SPEC_FFT_N / zoom, first = (SPEC_FFT_N - span) / 2 + off;
@@ -84,13 +116,7 @@ void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, fl
         if (b1 <= b0) b1 = b0 + 1;
         if (b0 < 0 || b1 > SPEC_FFT_N) { col_db[c] = SPEC_NO_DATA_DB; continue; }   /* beyond +-80 kHz */
         float pk = 1e-20f;
-        for (int b = b0; b < b1; ++b) {
-            int k = (b + SPEC_FFT_N / 2) % SPEC_FFT_N;     /* fftshift: column 0 = -80 kHz */
-            float p = s_out[k].r * s_out[k].r + s_out[k].i * s_out[k].i;
-            int j = b - SPEC_FFT_N / 2;                    /* bins from the LO */
-            if (s_dc_on && j >= -DC_K && j <= DC_K) p *= s_dc_gain[j + DC_K];
-            if (p > pk) pk = p;
-        }
+        for (int b = b0; b < b1; ++b) { float p = bin_pow(b); if (p > pk) pk = p; }
         col_db[c] = 10.0f * log10f(pk);
     }
 }

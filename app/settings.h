@@ -75,7 +75,7 @@ typedef struct {
     uint8_t  lcd_sleep;
     uint8_t  fft_ave, fft_scale, fft_color;
     uint8_t  pan_percent, wtf_delay, wtf_gain;
-    uint8_t  zoom;                           /* 1, 2, 4 */
+    uint8_t  zoom;                           /* 1, 2, 4; 0 = wide (dsp/spec_fft.h) */
     /* decoders */
     uint8_t  decoder;                        /* DEC_* */
     int8_t   min_snr;                        /* CW/RTTY trigger, FT8-family floor (dB) */
