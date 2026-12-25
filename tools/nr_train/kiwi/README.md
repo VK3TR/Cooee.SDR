@@ -25,7 +25,7 @@ These scripts collect training noise and a voice test set from public KiwiSDR re
       R=../../..; F=$R/third_party/ft8_lib
       cc -O2 -std=gnu11 -DCOOEE_NN=1 -DCOOEE_HN=1 -DCOOEE_CNR=1 -I$R/host -I$R/dsp -I$R/decoders -I$F \
          $R/host/nr_file.c $R/dsp/rx_chain.c $R/dsp/rds.c $R/dsp/audio_proc.c $R/dsp/ap_nr.c \
-         $R/dsp/noise_blanker.c $R/dsp/ap_hamnoise.c $R/dsp/ap_cnr.c $F/fft/kiss_fft.c $F/fft/kiss_fftr.c \
+         $R/dsp/noise_blanker.c $R/dsp/ap_neural.c $R/dsp/ap_cnr.c $F/fft/kiss_fft.c $F/fft/kiss_fftr.c \
          -lm -o nr_file
 
 Keep downloaded tools and data out of this folder.

@@ -1,4 +1,4 @@
-# Receiver audio processing (dsp/audio_proc, dsp/ap_nr, dsp/ap_hamnoise, dsp/noise_blanker)
+# Receiver audio processing (dsp/audio_proc, dsp/ap_nr, dsp/ap_neural, dsp/noise_blanker)
 
 Portable C, host-tested (`host/test_audio_proc`), compiled into the firmware but
 **not wired into `app/` yet**. Covers the stock AUDIO-menu features: AGC, noise
@@ -130,7 +130,7 @@ learned as noise. Decision-directed a priori SNR (alpha 0.98), Wiener gain
 
 Two Cooee NR networks, picked like the spectral NR by the bandwidth: the CW network
 (`bw_hz <= 1000`) and the voice network (wider). They share one engine (`dsp/ap_cnr.c`)
-and its sizes, and differ in their weights and band widths. `dsp/ap_hamnoise.c` wraps
+and its sizes, and differ in their weights and band widths. `dsp/ap_neural.c` wraps
 them. It resamples, mixes the network's output with the dry signal and keeps the delay.
 
 **Memory.** The neural state (`ap_hn_t`, 27 KB) is not part of `audio_proc_t`. The

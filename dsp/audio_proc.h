@@ -3,7 +3,7 @@
  * Works on the 16 kHz real demodulator audio from rx_chain (float, full scale +-1):
  *
  *   audio --+-> NR (spectral Wiener for BW > 1 kHz, LMS line enhancer for BW <= 1 kHz;
- *           |       or Neural: Cooee NR CW / voice networks, ap_hamnoise.h)
+ *           |       or Neural: Cooee NR CW / voice networks, ap_neural.h)
  *           |     -> AGC (look-ahead peak AGC, or manual gain when OFF) -> EQ -> squelch gate
  *           +-> squelch detectors (threshold on the caller's level, adaptive on the raw audio)
  *
@@ -22,7 +22,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "ap_hamnoise.h"
+#include "ap_neural.h"
 
 #define AP_FS             16000     /* audio sample rate (Hz) */
 
@@ -187,7 +187,7 @@ typedef struct {
     /* NR */
     int   nr_on;
     int   nr_thresh;                /* 1..10 (speech NR; Neural: floor -3..-30 dB, 10 = model alone) */
-    int   nr_neural;                /* 1: the neural NR (ap_hamnoise) instead of spectral / LMS */
+    int   nr_neural;                /* 1: the neural NR (ap_neural) instead of spectral / LMS */
     int   anf_mode;                 /* auto notch 0 off, 1 light, 2 strong (off when bw_hz <= AP_NR_CW_MAX_BW) */
     float bw_hz;                    /* demod audio bandwidth: <= 1000 Hz selects the CW NR */
     /* AGC */

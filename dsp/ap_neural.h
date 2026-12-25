@@ -1,8 +1,7 @@
-/* ap_hamnoise.h — neural noise reduction ("NR type: Neural") for the 16 kHz audio.
+/* ap_neural.h — neural noise reduction ("NR type: Neural") for the 16 kHz audio.
  *
  * Runs the Cooee NR networks (dsp/ap_cnr.c, tools/nr_train): the CW network for filters up to
- * 1 kHz, the voice network otherwise. (The file keeps the name of HamNoise, whose models it
- * ran before; none of HamNoise is linked any more.) Around the network:
+ * 1 kHz, the voice network otherwise. Around the network:
  *
  *   16 kHz --(3/5 polyphase, 238-tap 48 kHz low-pass, 4.2 kHz)--> 9.6 kHz
  *     -> network (its own level normaliser) -> wet/dry mix with the dry signal delayed the
@@ -12,8 +11,8 @@
  * slices during the next block, so the whole latency is ap_hn_delay() = AP_HN_DELAY + one block
  * (45 ms); bypass, AP_HN_DELAY. No allocation, fixed state, plain C.
  */
-#ifndef AP_HAMNOISE_H
-#define AP_HAMNOISE_H
+#ifndef AP_NEURAL_H
+#define AP_NEURAL_H
 
 #include <stdint.h>
 #include <stddef.h>

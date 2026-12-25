@@ -1,6 +1,6 @@
-/* bench.c — the neural NR (dsp/ap_hamnoise.c) on a Cortex-M7 build in Unicorn
+/* bench.c — the neural NR (dsp/ap_neural.c) on a Cortex-M7 build in Unicorn
  * (count.py): instructions for init, per second of audio, and per audio block. */
-#include "ap_hamnoise.h"
+#include "ap_neural.h"
 #include <math.h>
 #ifdef HOST_RUN
 #include <stdio.h>

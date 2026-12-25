@@ -1,5 +1,5 @@
-/* ap_hamnoise.c — neural noise reduction around the Cooee NR networks. See ap_hamnoise.h. */
-#include "ap_hamnoise.h"
+/* ap_neural.c — neural noise reduction around the Cooee NR networks. See ap_neural.h. */
+#include "ap_neural.h"
 #include <math.h>
 #include <string.h>
 

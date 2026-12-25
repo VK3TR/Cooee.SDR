@@ -3,7 +3,7 @@
 #include "audio_proc.h"
 #include "noise_blanker.h"
 #include "fft/kiss_fftr.h"
-#include "ap_hamnoise.h"
+#include "ap_neural.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

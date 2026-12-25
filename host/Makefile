@@ -50,7 +50,7 @@ test_rds: test_rds.c ../dsp/rds.c
 test_timesync: test_timesync.c ../decoders/utc_clock.c ../decoders/ft8_timesync.c
 	$(CC) $(CFLAGS) $^ -lm -o $@
 # ap_nr.c is #included by the test (gain hook for shadow filtering)
-HN_SRC  = ../dsp/ap_hamnoise.c ../dsp/ap_cnr.c
+HN_SRC  = ../dsp/ap_neural.c ../dsp/ap_cnr.c
 AP_SRC  = ../dsp/audio_proc.c ../dsp/noise_blanker.c $(HN_SRC) $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
 test_hop_meas: test_hop_meas.c ../dsp/hop_meas.c ../dsp/hop_meas.h
 	$(CC) $(CFLAGS) test_hop_meas.c ../dsp/hop_meas.c -lm -o $@
@@ -147,7 +147,7 @@ deepcw_m7: deepcw_golden.bin
 	$(M7CC) -I../decoders $(DEEPCW_DEF) -T m7bench/bench.ld deepcw_m7/bench.c ../decoders/deepcw_net.c ../decoders/deepcw_model.c --specs=nosys.specs -lm -o deepcw_m7/out/bench.elf
 	arm-none-eabi-objcopy -O binary -R .bss deepcw_m7/out/bench.elf deepcw_m7/out/bench.bin
 	$(PYTHON) deepcw_m7/count.py deepcw_m7/out/bench.elf deepcw_m7/out/bench.bin deepcw_golden.bin
-# Cortex-M7 instruction count of the neural NR (dsp/ap_hamnoise.c) in Unicorn (optional)
+# Cortex-M7 instruction count of the neural NR (dsp/ap_neural.c) in Unicorn (optional)
 hn_m7:
 	mkdir -p hn_m7/out
 	$(M7CC) -I../dsp -I$(FT8) -T m7bench/bench.ld hn_m7/bench.c $(HN_SRC) $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c --specs=nosys.specs -lm -o hn_m7/out/bench.elf
