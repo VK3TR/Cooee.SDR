@@ -9,11 +9,11 @@ These instructions install a ready-built firmware image on the Malahit receiver
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
 - **Alternative:** the repository's `firmware/` directory has an image built from
-  commit `3cc7339` with `arm-none-eabi-gcc` 14.2.1. It can be older than the latest
+  commit `22aec8b` with `arm-none-eabi-gcc` 14.2.1. It can be older than the latest
   release.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v0.1` or `3cc7339`.
+example `v0.1` or `22aec8b`.
 
 | File | Use |
 |---|---|
