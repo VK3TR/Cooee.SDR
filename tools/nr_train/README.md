@@ -9,9 +9,9 @@ band-split RNN at 9.6 kHz:
 - **Output:** a gain per bin.
 
 It is trained on clean speech passed through a simulated SSB path, mixed with real noise
-recorded from the radio. HamNoise v3 serves as a reference and as an optional teacher.
+recorded from the radio. A larger network can serve as an optional teacher.
 
-Needs: a CUDA GPU, PyTorch, numpy, scipy and soundfile, plus node (only to run v3). Run
+Needs: a CUDA GPU, PyTorch, numpy, scipy and soundfile, plus node (only to run the teacher). Run
 the Python with `-I`. The scripts add their own directory to the path.
 
 ## Data
@@ -86,15 +86,15 @@ On real on-air speech (the KiwiSDR voice test set):
 
     python -I kiwi/eval_clips.py KIWI_OUT runs/final_dist/model.pt runs2/X/model.pt
 
-For distillation from HamNoise v3, first label a fixed set with v3, then train with an
-extra v3 target:
+For distillation, first label a fixed set with the teacher, then train with an extra
+teacher target:
 
     python -I gen_distill.py distill 12000 --speech speech_100.i16 --noise noise.f16 \
         --v3run v3batch.mjs --wasm denoise.wasm
     python -I train.py runs/final_dist ... --distill distill --alpha 1
 
-`v3batch.mjs` and `v3run.mjs` (here) run HamNoise v3's `denoise.wasm` under node. The WASM is
-MIT licensed, from e04/HamNoise. It gets no imports beyond its own memory.
+`v3batch.mjs` and `v3run.mjs` (here) run the teacher's `denoise.wasm` under node. The WASM
+gets no imports beyond its own memory.
 
 ## Checks and export
 
@@ -120,7 +120,7 @@ for CW: 100 Hz wide from 133 to 733 Hz, 133 Hz wide up to 1267 Hz, and one band 
   drift, fading, other CW in the passband) over the real noise bank. `--task cw` trains on
   them (the speech file is not used).
 - `cw_eval.py` scores noise reduction by what the radio's two CW decoders can still read
-  (`host/cw_file`: decoders/cw_rx and DeepCW), and by SI-SDR, from -8 to +16 dB SNR in
+  (`host/cw_file`), and by SI-SDR, from -8 to +16 dB SNR in
   500 Hz. `--real DIR` uses strong on-air clips with real noise added instead of simulated
   CW; `kiwi/collect_cw.py` collects them from public KiwiSDRs.
 - The export's shape must match `ap_cnr_cfg.h` (the voice network's); only the band

@@ -293,9 +293,8 @@ GPL v3 (see `LICENSE`).
   - wsprd, from WSJT-X (GPL v3): ported into the WSPR decoder
   - horusdemodlib (LGPL-2.1, used under GPL v3): ported into the Horus decoder
   - DeepCW (MIT): neural Morse model weights, repacked (third_party/deepcw)
-  - HamNoise (MIT): neural noise reduction; HamNoise v3 (its WASM) was a teacher for the Cooee NR
-    voice network, and its v2 CW model ran on the radio until December 2026 (third_party/hamnoise,
-    no longer built)
+  - HamNoise (MIT): third_party/hamnoise (not built); its v3 was a teacher in training the
+    Cooee NR voice network
   - LibriSpeech (CC BY 4.0, V. Panayotov et al.): the speech the Cooee NR voice network
     was trained on (`tools/nr_train`)
   - GALENA SDR (GPL v3, by Selenium2106, a fork of Cooee SDR): the FT8 time sync on slots

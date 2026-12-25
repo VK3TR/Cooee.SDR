@@ -131,8 +131,7 @@ learned as noise. Decision-directed a priori SNR (alpha 0.98), Wiener gain
 Two Cooee NR networks, picked like the spectral NR by the bandwidth: the CW network
 (`bw_hz <= 1000`) and the voice network (wider). They share one engine (`dsp/ap_cnr.c`)
 and its sizes, and differ in their weights and band widths. `dsp/ap_hamnoise.c` wraps
-them (it keeps the name of HamNoise, whose models it ran until December 2026). It
-resamples, mixes the network's output with the dry signal and keeps the delay.
+them. It resamples, mixes the network's output with the dry signal and keeps the delay.
 
 **Memory.** The neural state (`ap_hn_t`, 27 KB) is not part of `audio_proc_t`. The
 firmware allocates it from the heap while NR N is on and attaches it with
@@ -162,7 +161,7 @@ panel says so. It goes off rather than to the spectral NR, so the rail box's cyc
   - Speech: LibriSpeech train-clean-100, through a simulated SSB channel (clipping,
     passband, ±60 Hz mistuning, Rician and two-path fading, the 2.8 kHz filter).
   - Noise: recorded on the radio on 7 bands.
-  - It was then fine-tuned with HamNoise v3 (its WASM) as a teacher.
+  - It was then fine-tuned with a larger network as a teacher.
 - **Execution:** the work of one hop is cut into 10 slices: analysis, 4 × (time,
   band), synthesis. The wrapper starts a hop at each 160-sample block. Its slices run
   in the next audio calls, finishing by 3/4 of the block, and the result plays at the
@@ -177,14 +176,11 @@ panel says so. It goes off rather than to the spectral NR, so the rail box's cyc
   bands made for CW: 100 Hz wide from 133 to 733 Hz, 133 Hz wide up to 1267 Hz, and one
   band for 1.27–4 kHz.
 - **Training:** keyed CW simulated over the radio's and KiwiSDR noise (`sim_cw.py`).
-- **Scores** (`cw_eval.py`, 112 on-air clips from KiwiSDR receivers with real noise added,
-  -8 to +16 dB SNR in 500 Hz): at NR level 5 it removes 3–9 dB more noise (SI-SDR) than
-  HamNoise CW did, and the DeepCW decoder reads it at least as well as the unprocessed
-  audio from +4 dB up, within 4 points below that; HamNoise CW added up to 26 points of
-  errors.
-
-HamNoise v2 ([e04/HamNoise](https://github.com/e04/HamNoise), MIT) ran CW until this
-network replaced it; its code stays in `third_party/hamnoise` but is not built.
+- **Scores** (`cw_eval.py` through the firmware audio path, 112 on-air clips from KiwiSDR
+  receivers with real noise added, -8 to +16 dB SNR in 500 Hz): at NR level 5 it improves
+  SI-SDR by 3–9 dB, and the CW decoder (`decoders/cw_rx`) makes fewer errors at every SNR:
+  81 / 72 / 60 / 40 / 27 / 20 / 16 % of characters wrong from -8 to +16 dB, against
+  98 / 98 / 93 / 63 / 35 / 23 / 17 % without NR.
 
 **Wrapper:**
 
@@ -205,9 +201,7 @@ gain through the whole firmware audio path (`tools/nr_train/fw_eval.py`, input
 | NR | SI-SDR gain |
 |---|---|
 | Neural (Cooee NR), level 10 / 5 | +6.85 / +6.41 dB |
-| Neural (HamNoise voice, before), level 10 / 5 | +2.08 / +2.17 dB |
 | Spectral, level 5 | +1.62 dB |
-| HamNoise v3 in the browser (2.3 M weights, for comparison) | +8.19 dB |
 
 The C engine matches PyTorch on the same set: 15.51 dB for both, with the output
 differing by a median of −53 dB. `test_cnr` checks the engine against a golden vector

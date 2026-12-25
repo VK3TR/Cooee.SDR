@@ -248,22 +248,12 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   (cache misses while the audio runs too), largest slice 0.42 ms. Slices in k cycles:
   81 200 74 200 74 200 74 200 74 99. Time-slice parts in k cycles: t_ih 60, t_hh 61,
   t_fc 24, GRU update 40, layer norm 9.
-- **Neural decoders (CW-DEEP, RTTY-DEEP, nnbench):** only in a firmware built with
+- **Neural decoders (RTTY-DEEP, nnbench):** only in a firmware built with
   `make NN=1`; the default build and the released images leave them out (535 KB
   instead of 957 KB). The host tests always build them.
-- **CW-DEEP** (decoders/deepcw_*.c, DeepCW's narrow neural model with int8 weights, 242 KB
-  of flash, 286 KB of heap while on; console `dec cwdeep` / `dec cw`): searches the passband (CW/USB/LSB,
-  within 200-1500 Hz) for the tone, runs the model on up to 8 s of audio about once a
-  second, and prints a word at a time 1.5-3 s behind (the last word of an over 2-4 s
-  after it ends). Decoder label "CW-DEEP *" while a tone is tracked. Log every 5 s:
-  `CW-DEEP: locked|searching <pitch> Hz, SNR, pending, runs, commits, CPU %`. Bench
-  2026-12-16, locked on a broadcast carrier (8 s pending, the worst case): CPU 53-70 %.
-  Host test: matches the ONNX graph with the int8 matrices (log-prob 2e-5; int8 moves it
-  up to 0.38 from the original, no change of best class), 0 % CER 12-35 WPM to -8 dB SNR
-  in 2500 Hz, and the same CER as float32 weights from -6 to -16 dB (`test_deepcw sweep`).
 - **nnbench** (console): stops the decoder, times one 8 s run of each neural network on
   a fixed input with the cycle counter, per stage, then starts the decoder again. Bench
-  2026-12-16: CW-DEEP 1089 ms (attention 601 ms), largest step 9.3 ms; RTTY-DEEP 980 ms
+  2026-12-16: RTTY-DEEP 980 ms
   (attention 476 ms), largest step 7.3 ms.
 - **RTTY-DEEP** (decoders/rttynn_*.c, our model from tools/rtty_nn, 148 KB of flash,
   277 KB of heap while on; console `dec rttydeep` / `dec rtty`): 45.45 Bd / 170 Hz only
@@ -376,8 +366,8 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   WSPR, SONDE >, APRS, AIS, POCSAG, SSTV, MESH, NAVTEX, WEFAX, M17, ISM; a tap chooses and
   returns to the main screen (the volume knob steps through them there); SONDE > opens
   a second screen: RS41, iMet-4, C50 and HORUS (amateur balloons; the SONDE button is
-  lit for it too), and Back. In an `NN=1` build, a tap on CW while CW is the decoder
-  switches between CW and CW-DEEP, and RTTY the same way between RTTY and RTTY-DEEP.
+  lit for it too), and Back. In an `NN=1` build, a tap on RTTY while RTTY is the decoder
+  switches between RTTY and RTTY-DEEP.
   MENU > Decoders > Min SNR filters FT8/FT4/WSPR lines. `status` shows heap use.
 - **Spot map (FT8/FT4/WSPR):** the info line's SCOPE / MAP / AZIMUTH switches (a long
   press on the scope gives MAP, on a map the scope). AZIMUTH: 284 px azimuthal
