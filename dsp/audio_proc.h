@@ -3,7 +3,7 @@
  * Works on the 16 kHz real demodulator audio from rx_chain (float, full scale +-1):
  *
  *   audio --+-> NR (spectral Wiener for BW > 1 kHz, LMS line enhancer for BW <= 1 kHz;
- *           |       or Neural: HamNoise CW / voice models, ap_hamnoise.h)
+ *           |       or Neural: Cooee NR CW / voice networks, ap_hamnoise.h)
  *           |     -> AGC (look-ahead peak AGC, or manual gain when OFF) -> EQ -> squelch gate
  *           +-> squelch detectors (threshold on the caller's level, adaptive on the raw audio)
  *

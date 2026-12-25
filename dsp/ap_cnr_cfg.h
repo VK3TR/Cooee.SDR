@@ -6,7 +6,6 @@
 #define CNR_BLOCKS  4
 #define CNR_BH      16      /* band GRU hidden size, each direction */
 #define CNR_K       12       /* bands */
-#define CNR_WIDTHS  { 9, 7, 7, 7, 7, 8, 8, 8, 8, 11, 11, 30 }
 #define CNR_SHARED_DEC 1   /* one decoder first layer for all bands */
 #define CNR_MIX_CONV 1     /* band mixing: 3-band convolution (1) or bidirectional GRU (0) */
 #define CNR_NORM_TAU_FRAMES 50

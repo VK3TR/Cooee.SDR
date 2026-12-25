@@ -106,7 +106,7 @@ typedef struct {
     uint8_t  font;                 /* VISUAL "Font": GFX_FONT_* (0 Default, older records; 1 Cooee) */
     uint8_t  invert;               /* 1: the panel shows inverted colours (a long press on MENU toggles) */
     mem_cell_t mem_b[SET_NMEM - SET_NMEM_A];   /* BAND memories 51..64 (older records: unused) */
-    uint8_t  nr_type;              /* NR_TYPE_*: 0 Spectral (spectral / LMS, older records), 1 Neural (HamNoise) */
+    uint8_t  nr_type;              /* NR_TYPE_*: 0 Spectral (spectral / LMS, older records), 1 Neural (Cooee NR networks) */
     /* MENU > Touch > Touch calibration: screen = raw * k / 4096 + o per axis (k < 0: the
      * axis is mirrored). Older records hold 0 here (padding, or past their length with the
      * defaults): settings_sanitize makes that 4096 / 0, no correction. */

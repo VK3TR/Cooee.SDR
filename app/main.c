@@ -355,7 +355,7 @@ static float front_gain_db(void)
            + (s_set.preamp ? 15.0f : 0.0f);
 }
 
-/* Neural NR memory (ap_hn_t, 47 KB): heap, only while NR N is on. Kept in AXI SRAM it left FT8
+/* Neural NR memory (ap_hn_t, 27 KB): heap, only while NR N is on. Kept in AXI SRAM it left FT8
  * (328 KB in one block) no room to start. Attached and detached with the audio interrupt masked:
  * that interrupt is the only user. */
 static ap_hn_t *s_hn;
@@ -396,7 +396,7 @@ static void apply_audio(void)
 {
     ap_config_t c;
     ap_config_default(&c);
-    if (s_set.nr_on && s_set.nr_type == NR_TYPE_NEURAL) { if (!hn_acquire()) hn_give_up("no heap for its 47 KB"); }
+    if (s_set.nr_on && s_set.nr_type == NR_TYPE_NEURAL) { if (!hn_acquire()) hn_give_up("no heap for its 27 KB"); }
     else hn_release();
     c.nr_on = s_set.nr_on; c.nr_thresh = s_set.nr_thresh; c.nr_neural = s_set.nr_type == NR_TYPE_NEURAL;
     c.anf_mode = (s_set.mode == DM_WFM || s_set.mode == DM_CW) ? 0 : s_set.anf_mode;   /* it would eat the CW note / the music */

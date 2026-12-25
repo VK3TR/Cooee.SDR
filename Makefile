@@ -26,16 +26,14 @@ DEFS   += -DFW_GIT_REV='"$(GIT_REV)"'
 # rebuild main.o and usb_cdc.o (they print the label) whenever the revision changes
 REV_STAMP := $(shell mkdir -p build && if [ "$$(cat build/.git_rev 2>/dev/null)" != "$(GIT_REV)" ]; then echo "$(GIT_REV)" > build/.git_rev; fi; echo build/.git_rev)
 INC     = -Iapp -Ihal -Idrivers -Idsp -Idecoders -Iui -I$(FT8) -I$(TUSB) \
-          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include \
-          -I$(TP)/hamnoise/include
+          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include
 CFLAGS  = $(MCU) $(DEFS) $(INC) -std=gnu11 -O2 -g3 -Wall -Wextra -Wno-unused-parameter \
           -ffunction-sections -fdata-sections -fsingle-precision-constant -MMD -MP
 LDFLAGS = $(MCU) -T linker/STM32H743VITx_FLASH.ld -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map \
           -specs=nano.specs -u _printf_float -Wl,--print-memory-usage
 
 SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c dsp/rds.c dsp/audio_out.c dsp/spec_fft.c dsp/wide_iq.c \
-      dsp/audio_proc.c dsp/ap_nr.c dsp/ap_hamnoise.c dsp/ap_hamnoise_net.c dsp/ap_cnr.c dsp/noise_blanker.c dsp/sonde_iq.c dsp/rf_agc.c dsp/hop_meas.c \
-      $(TP)/hamnoise/src/denoise_audio.c $(TP)/hamnoise/src/denoise_gru.c \
+      dsp/audio_proc.c dsp/ap_nr.c dsp/ap_hamnoise.c dsp/ap_cnr.c dsp/noise_blanker.c dsp/sonde_iq.c dsp/rf_agc.c dsp/hop_meas.c \
       $(FT8)/ft8/constants.c $(FT8)/ft8/crc.c $(FT8)/ft8/decode.c $(FT8)/ft8/encode.c \
       $(FT8)/ft8/ldpc.c $(FT8)/ft8/message.c $(FT8)/ft8/text.c \
       $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c \
@@ -50,8 +48,8 @@ DEFS   += -DCOOEE_NN=$(NN)
 ifeq ($(NN),0)
 SRC := $(filter-out decoders/deepcw_% decoders/rttynn_%,$(SRC))
 endif
-# HN=1 builds the neural noise reduction (NR type Neural: the Cooee NR voice network and the
-# HamNoise models, int8; about 185 KB). It is
+# HN=1 builds the neural noise reduction (NR type Neural: the Cooee NR voice and CW networks,
+# int8; about 155 KB). It is
 # on by default and off with NN=1 (both would pass the 1 MB the ROM DFU loader can write);
 # without it the NR type stays Spectral
 ifeq ($(NN),1)
@@ -61,7 +59,7 @@ HN     ?= 1
 endif
 DEFS   += -DCOOEE_HN=$(HN) -DCOOEE_CNR=$(HN)
 ifeq ($(HN),0)
-SRC := $(filter-out dsp/ap_hamnoise_net.c dsp/ap_cnr.c,$(SRC))
+SRC := $(filter-out dsp/ap_cnr.c,$(SRC))
 endif
 OBJ = $(addprefix $(BUILD)/,$(SRC:.c=.o)) $(addprefix $(BUILD)/,$(ASM:.s=.o))
 

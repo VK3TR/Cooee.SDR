@@ -4463,3 +4463,5 @@ static const cnr_lin_t k_dec2[CNR_K] = {
     { k_dec2_10_q, k_dec2_10_s, k_dec2_10_b, 11, 32 },
     { k_dec2_11_q, k_dec2_11_s, k_dec2_11_b, 30, 32 }
 };
+static const cnr_model_t k_model_voice = { "c32b4k12a", { 9, 7, 7, 7, 7, 8, 8, 8, 8, 11, 11, 30 }, 68036,
+    k_enc, k_enc_ln, k_blk, k_dec_ln, k_dec1, k_dec2 };

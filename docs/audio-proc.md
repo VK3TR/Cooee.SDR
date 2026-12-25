@@ -14,7 +14,7 @@ numbers below are our choices and are **unverified against the stock image**.
 SAI int16 IQ (160 kHz) -> nb_process_iq16 (in place) -> rx_process -> 16 kHz audio
   -> audio_proc_run(ap, audio, n, level_db):
        squelch detectors (on the raw audio)
-       -> NR (Spectral: speech Wiener | CW LMS line enhancer;  Neural: Cooee NR voice | HamNoise CW)
+       -> NR (Spectral: speech Wiener | CW LMS line enhancer;  Neural: Cooee NR voice | Cooee NR CW)
        -> AGC (look-ahead peak AGC, or MANUAL GAIN when OFF), limit at LIM
        -> EQ (WFM only: the caller sets AP_EQ_OFF in other modes)
        -> squelch gate (5 ms fade) -> clamp +-1
@@ -128,15 +128,16 @@ learned as noise. Decision-directed a priori SNR (alpha 0.98), Wiener gain
 
 ### Neural (MENU > DSP > Noise > NR type: Neural)
 
-Two networks, picked like the spectral NR by the bandwidth: the HamNoise CW model
-(`bw_hz <= 1000`) and the Cooee NR voice network (wider). `dsp/ap_hamnoise.c` wraps
-both. It resamples, normalises the level, mixes the network's output with the dry
-signal and keeps the delay. Each network has its own block, hop and delay.
+Two Cooee NR networks, picked like the spectral NR by the bandwidth: the CW network
+(`bw_hz <= 1000`) and the voice network (wider). They share one engine (`dsp/ap_cnr.c`)
+and its sizes, and differ in their weights and band widths. `dsp/ap_hamnoise.c` wraps
+them (it keeps the name of HamNoise, whose models it ran until December 2026). It
+resamples, mixes the network's output with the dry signal and keeps the delay.
 
-**Memory.** The neural state (`ap_hn_t`, 47 KB) is not part of `audio_proc_t`. The
+**Memory.** The neural state (`ap_hn_t`, 27 KB) is not part of `audio_proc_t`. The
 firmware allocates it from the heap while NR N is on and attaches it with
 `audio_proc_attach_hn()` (the audio interrupt masked), and frees it when NR N goes off.
-The voice network's scratch (22 KB) is in ITCM. The heap is the rest of AXI SRAM (about
+The networks' scratch (22 KB) is in ITCM. The heap is the rest of AXI SRAM (about
 361 KB), and FT8 takes 328 KB of it in one block, so NR N and FT8/FT4 cannot run
 together. If NR N cannot get its memory, or FT8/FT4 needs it, NR goes off and the decode
 panel says so. It goes off rather than to the spectral NR, so the rail box's cycle
@@ -166,32 +167,29 @@ panel says so. It goes off rather than to the spectral NR, so the rail box's cyc
   band), synthesis. The wrapper starts a hop at each 160-sample block. Its slices run
   in the next audio calls, finishing by 3/4 of the block, and the result plays at the
   next block. The SAI interrupt therefore never carries a whole hop.
-- **Latency:** 719 samples (45 ms). That is the CW path's 559 plus one block, because
-  the network's 192-sample frame delay replaces HamNoise's 144.
-- **Level:** the network normalises its own input, so the wrapper's level normaliser is
-  not used on this path (a fixed gain of 1).
+- **Latency:** 719 samples (45 ms): 559 for the block, the filters and the network's
+  192-sample frame delay, plus one block for the slices.
+- **Level:** the network normalises its own input; the wrapper adds no gain.
 
-**CW: HamNoise v2** ([e04/HamNoise](https://github.com/e04/HamNoise) at 4efe0c5, MIT,
-`third_party/hamnoise`).
+**CW: Cooee NR c12** (`dsp/ap_cnr_cw_q8.h`; `tools/nr_train`, `train.py --task cw`).
 
-- **Signal processing:** per 144-sample hop at 9.6 kHz, a 256-point Hann STFT.
-- **Network:** log1p magnitudes → layer norm → GRU 64 → layer norm → dense 64 (SiLU)
-  → dense 129 → sigmoid × 1.2, giving a gain per bin. Overlap-add follows.
-- **Size:** about 50 k weights, int8 with a scale per row (`tools/hamnoise_q8.py`).
-- **Latency:** 559 samples (35 ms).
+- **The same engine and shape** as the voice network (12 bands, 4 blocks, 66 KB), with
+  bands made for CW: 100 Hz wide from 133 to 733 Hz, 133 Hz wide up to 1267 Hz, and one
+  band for 1.27–4 kHz.
+- **Training:** keyed CW simulated over the radio's and KiwiSDR noise (`sim_cw.py`).
+- **Scores** (`cw_eval.py`, 112 on-air clips from KiwiSDR receivers with real noise added,
+  -8 to +16 dB SNR in 500 Hz): at NR level 5 it removes 3–9 dB more noise (SI-SDR) than
+  HamNoise CW did, and the DeepCW decoder reads it at least as well as the unprocessed
+  audio from +4 dB up, within 4 points below that; HamNoise CW added up to 26 points of
+  errors.
 
-Only the CW model is in the build. HamNoise's voice model was dropped from
-`ap_hamnoise_q8.h` (`tools/hamnoise_q8.py` writes the CW model alone), which saved 50 KB of
-flash; a build with HamNoise but without the Cooee NR network (`COOEE_CNR=0`) stops with an
-error. The float voice weights stay in `third_party/hamnoise` as HamNoise ships them.
+HamNoise v2 ([e04/HamNoise](https://github.com/e04/HamNoise), MIT) ran CW until this
+network replaced it; its code stays in `third_party/hamnoise` but is not built.
 
 **Wrapper:**
 
 - **16 → 9.6 kHz and back:** polyphase 3/5 and 5/3, with one 238-tap Kaiser (beta 6)
   low-pass at 48 kHz, cut-off 4.2 kHz. Bypass (gains 1) gives the input back at 72 dB.
-- **Level (CW):** the model is not gain-invariant. A slow normaliser (power time
-  constant 1 s, gain time constant 50 ms) brings the audio to -46 dBFS RMS before it,
-  and undoes the same per-sample gain after it.
 - **NR level** sets a floor under the network's gain by mixing in the dry audio, which
   is delayed to match: out = (1 − w + w·g)·X.
   - Levels 1–9 are spaced in dB: level t gives a floor of −(3 + (t − 1) · 27 / 8) dB.
@@ -269,7 +267,7 @@ The stock curves are unknown (names only).
 | NR speech (per hop 128: 2 x real FFT 256 ~13k, bins ~11k, window/OLA ~3k) | ~210 cycles | ~0.7 % |
 | NR CW (LMS 64 taps, 3 MAC/tap) | ~450 cycles | ~1.5 % |
 | NR Neural, voice (Cooee NR; `nrbench` on the radio: 1.28 M cycles per 10 ms hop) | ~8000 cycles | 26.7 % |
-| NR Neural, CW (HamNoise; `make -C host hn_m7`: Unicorn instruction count, 26 M/s) | ~1630 instructions | ~5.4 % at 1 IPC |
+| NR Neural, CW (Cooee NR, the same engine and size as voice) | ~8000 cycles | 26.7 % |
 | AGC | ~25 cycles | 0.1 % |
 | EQ (up to 5 sections) | ~40 cycles | 0.15 % |
 | Squelch detectors + gate | ~30 cycles | 0.1 % |
@@ -277,18 +275,15 @@ The stock curves are unknown (names only).
 Worst case (NB + CW NR + AGC + EQ + squelch) about 3 % on top of today's ~23 %.
 Neural NR instead of spectral:
 
-- **CW (HamNoise):** about 5 % more. It works in bursts: one 240-sample block per model
-  hop, at most 0.39 M instructions in one I/Q interrupt (6.4 ms apart). The M7 output
-  matches the host build's to 5e-6 (`hn_m7`, the bench output line).
-- **Voice (Cooee NR):** 26.7 % more. On the radio the bench's DSP load goes from about
+- **Voice and CW (Cooee NR):** 26.7 % more. On the radio the bench's DSP load goes from about
   29 % to 55.8 % with no underruns. The largest slice is 0.42 ms, in a 2.56 ms SAI
   block.
 
 RAM: `audio_proc_t` is 66.5 KB (host build), in AXI SRAM on the radio:
 
 - the spectral/LMS NR's buffers and two FFT states;
-- 46.9 KB for the neural NR (`ap_hn_t`): the HamNoise stream (16 KB), the Cooee NR
-  state (`ap_cnr_t`, 20.3 KB) and the resampler banks and buffers.
+- 26.1 KB for the neural NR (`ap_hn_t`): the Cooee NR state (`ap_cnr_t`, 19.9 KB) and the
+  resampler banks and buffers.
 
 Cooee NR also has about 30 KB of scratch in AXI SRAM, and its tanh table and packed
 activations in DTCM.

@@ -46,7 +46,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Neural NR (2026-12-23): Cooee NR, our own voice network (`tools/nr_train`: 57 k
   parameters, trained on LibriSpeech and noise recorded on the radio, with HamNoise v3 as
   a teacher), +6.85 dB SI-SDR against +2.1 for HamNoise voice; 26.7 % of the CPU in
-  slices over the audio interrupts; HamNoise for CW
+  slices over the audio interrupts
+- ✅ Neural NR for CW (2026-12-25): Cooee NR c12, the same engine with bands made for CW, in
+  place of HamNoise CW (no longer built). On 112 on-air clips with real noise it removes
+  3-9 dB more noise, and the DeepCW decoder reads it as well as the raw audio from +4 dB up
+  (HamNoise CW added up to 26 points of errors)
 - ✅ Back-ports from GALENA SDR (Selenium2106's fork, 2026-12-23): FT8 time sync steers on
   slots with 1-2 decodes (half the correction, locks after 2 agreeing slots), `__WFI()`
   idle sleep in the main loop (DSP load 29.5 → 27.7 %), RDS one-bit repair of C/D blocks

@@ -3,10 +3,7 @@
 #include "audio_proc.h"
 #include "noise_blanker.h"
 #include "fft/kiss_fftr.h"
-#include "ap_hamnoise_net.h"
-#include "denoise_audio.h"
-#include "cw_model_weights.h"            /* HamNoise float models: reference for the int8 port */
-#include "voice_model_weights.h"
+#include "ap_hamnoise.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -464,11 +461,11 @@ static double hn_run(ap_hn_t *h, ap_hn_model_t m, float wet, const float *s, con
 
 static void test_neural(void)
 {
-    printf("Neural NR (HamNoise v2)\n");
+    printf("Neural NR (Cooee NR networks: CW and voice)\n");
     enum { N = 8 * AP_FS };
     static float x[N], y[N], s[N], nz[N];
     static ap_hn_t h;
-    CHECK(ap_hn_init(&h) == 0, "neural NR init (stream memory / model validation)");
+    CHECK(ap_hn_init(&h) == 0, "neural NR init (FFT configs, band widths)");
 
     /* bypass (model gains 1): the resamplers and the dry path give back the input, delayed */
     {
@@ -497,39 +494,6 @@ static void test_neural(void)
         CHECK(ob > 30.0, "wet 0 waveform SNR %.1f dB < 30", ob);
     }
 
-    /* int8 network against the float original (denoise_gru_step) on the same frames:
-     * keyed CW at 9.6 kHz with noise, through the HamNoise STFT (the CW model only: voice is
-     * the Cooee NR network, tested in test_cnr) */
-    for (int which = 0; which < 1; ++which) {
-        static denoise_stream_t st;
-        static denoise_gru_state_t gf, gq;
-        denoise_stream_init(&st); denoise_gru_reset(&gf); denoise_gru_reset(&gq);
-        const int n96 = 4 * 9600;
-        static float a[4 * 9600];
-        g_rng = 21;
-        for (int i = 0; i < n96; ++i) {
-            double t = i / 9600.0;
-            double sig = which ? 0.3 * sin(2 * M_PI * 180 * t) * (sin(2 * M_PI * 4 * t) > 0) + 0.2 * sin(2 * M_PI * 540 * t) * (sin(2 * M_PI * 4 * t) > 0)
-                               : 0.3 * sin(2 * M_PI * 700 * t) * (fmod(t, 0.24) < 0.06 || fmod(t, 0.72) < 0.18);
-            a[i] = (float)(0.01 * (sig + 0.2 * gauss()));
-        }
-        float gfl[DENOISE_INPUT_BINS], gq8[DENOISE_INPUT_BINS];
-        double dmax = 0, dsum = 0; int cnt = 0;
-        for (int f = 0; f + DENOISE_FFT_LENGTH <= n96; f += DENOISE_HOP_LENGTH) {
-            denoise_analyze_frame(&st, a + f, st.magnitude, st.features);
-            denoise_gru_step(which ? &k_voice_reduction_model : &k_denoise_model, &gf, st.features, gfl);
-            ap_hn_net_step(ap_hn_q8_cw, &gq, st.features, gq8);
-            for (int k = 0; k < DENOISE_INPUT_BINS; ++k) {
-                double d = fabs(gfl[k] - gq8[k]);
-                if (d > dmax) dmax = d;
-                dsum += d; cnt++;
-            }
-        }
-        printf("  int8 %s model vs float: gain difference mean %.4f, max %.4f (gains 0..1.2)\n",
-               which ? "voice" : "CW", dsum / cnt, dmax);
-        CHECK(dsum / cnt < 0.01 && dmax < 0.1, "int8 %s model departs from float", which ? "voice" : "CW");
-    }
-
     /* noise for the SNR tests: white, band-limited to 3 kHz (SSB filter) */
     g_rng = 12;
     {
@@ -539,7 +503,7 @@ static void test_neural(void)
     double pn = 0;
     for (int i = 0; i < N; ++i) pn += nz[i] * nz[i];
 
-    /* CW model on keyed CW, at three SNRs and at levels 40 dB apart (the normaliser) */
+    /* CW network on keyed CW, at three SNRs and at levels 40 dB apart (its normaliser) */
     make_cw(s, N, 700.0, 1.0, 5);
     double ps = 0;
     for (int i = 0; i < N; ++i) ps += s[i] * s[i];

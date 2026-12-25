@@ -1,7 +1,7 @@
 # Host-side tests: build the firmware DSP/decoder sources natively and run them.
 FT8 = ../third_party/ft8_lib
 CC ?= cc
-CFLAGS = -O2 -g -std=gnu11 -DCOOEE_NN=1 -DCOOEE_HN=1 -Wall -Wextra -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) $(HN_INC)
+CFLAGS = -O2 -g -std=gnu11 -DCOOEE_NN=1 -DCOOEE_HN=1 -Wall -Wextra -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8)
 FT8_SRC = $(FT8)/ft8/constants.c $(FT8)/ft8/crc.c $(FT8)/ft8/decode.c $(FT8)/ft8/encode.c \
           $(FT8)/ft8/ldpc.c $(FT8)/ft8/message.c $(FT8)/ft8/text.c \
           $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
@@ -50,8 +50,7 @@ test_rds: test_rds.c ../dsp/rds.c
 test_timesync: test_timesync.c ../decoders/utc_clock.c ../decoders/ft8_timesync.c
 	$(CC) $(CFLAGS) $^ -lm -o $@
 # ap_nr.c is #included by the test (gain hook for shadow filtering)
-HN_INC  = -I../third_party/hamnoise/include -I../third_party/hamnoise/generated
-HN_SRC  = ../dsp/ap_hamnoise.c ../dsp/ap_hamnoise_net.c ../dsp/ap_cnr.c ../third_party/hamnoise/src/denoise_audio.c ../third_party/hamnoise/src/denoise_gru.c
+HN_SRC  = ../dsp/ap_hamnoise.c ../dsp/ap_cnr.c
 AP_SRC  = ../dsp/audio_proc.c ../dsp/noise_blanker.c $(HN_SRC) $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
 test_hop_meas: test_hop_meas.c ../dsp/hop_meas.c ../dsp/hop_meas.h
 	$(CC) $(CFLAGS) test_hop_meas.c ../dsp/hop_meas.c -lm -o $@
@@ -151,7 +150,7 @@ deepcw_m7: deepcw_golden.bin
 # Cortex-M7 instruction count of the neural NR (dsp/ap_hamnoise.c) in Unicorn (optional)
 hn_m7:
 	mkdir -p hn_m7/out
-	$(M7CC) -I../dsp $(HN_INC) -T m7bench/bench.ld hn_m7/bench.c $(HN_SRC) --specs=nosys.specs -lm -o hn_m7/out/bench.elf
+	$(M7CC) -I../dsp -I$(FT8) -T m7bench/bench.ld hn_m7/bench.c $(HN_SRC) $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c --specs=nosys.specs -lm -o hn_m7/out/bench.elf
 	arm-none-eabi-objcopy -O binary -R .bss hn_m7/out/bench.elf hn_m7/out/bench.bin
 	$(PYTHON) hn_m7/count.py hn_m7/out/bench.elf hn_m7/out/bench.bin 0
 	$(PYTHON) hn_m7/count.py hn_m7/out/bench.elf hn_m7/out/bench.bin 1

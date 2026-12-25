@@ -1,17 +1,16 @@
 /* ap_hamnoise.h — neural noise reduction ("NR type: Neural") for the 16 kHz audio.
  *
- * Wraps HamNoise v2 (third_party/hamnoise, MIT, e04): a 64-unit GRU that predicts a
- * gain per bin of a 256-point STFT at 9.6 kHz (144-sample hop). Two models: CW (BW <=
- * 1 kHz) and voice, with int8 weights (ap_hamnoise_net.c, tools/hamnoise_q8.py; 103 KB).
- * Around the model:
+ * Runs the Cooee NR networks (dsp/ap_cnr.c, tools/nr_train): the CW network for filters up to
+ * 1 kHz, the voice network otherwise. (The file keeps the name of HamNoise, whose models it
+ * ran before; none of HamNoise is linked any more.) Around the network:
  *
  *   16 kHz --(3/5 polyphase, 238-tap 48 kHz low-pass, 4.2 kHz)--> 9.6 kHz
- *     -> level normaliser (slow RMS to AP_HN_TARGET; the model has no gain invariance)
- *     -> model -> wet/dry mix with the dry signal delayed the model's 144 samples
- *     -> undo the normaliser gain -> (5/3 polyphase, same low-pass) -> 16 kHz
+ *     -> network (its own level normaliser) -> wet/dry mix with the dry signal delayed the
+ *     network's latency -> (5/3 polyphase, same low-pass) -> 16 kHz
  *
- * Works in blocks of 240 input samples (one model hop); latency AP_HN_DELAY samples
- * at 16 kHz (35 ms). No allocation, fixed state, plain C.
+ * Works in blocks of 160 input samples (one 96-sample hop at 9.6 kHz). A hop is computed in
+ * slices during the next block, so the whole latency is ap_hn_delay() = AP_HN_DELAY + one block
+ * (45 ms); bypass, AP_HN_DELAY. No allocation, fixed state, plain C.
  */
 #ifndef AP_HAMNOISE_H
 #define AP_HAMNOISE_H
@@ -22,60 +21,42 @@
 #ifndef COOEE_HN
 #define COOEE_HN 1                  /* 0: no network linked (make HN=0, NN=1): Neural = bypass */
 #endif
-
 #ifndef COOEE_CNR
-#define COOEE_CNR COOEE_HN          /* voice: the Cooee NR network (dsp/ap_cnr.c) in place of HamNoise's */
+#define COOEE_CNR COOEE_HN
 #endif
-#if COOEE_HN && !COOEE_CNR
-#error "HamNoise's voice model is no longer linked: voice needs the Cooee NR network (COOEE_CNR=1)"
-#endif
-#if COOEE_CNR
-#include "ap_cnr.h"
-#endif
+#include "ap_cnr.h"                 /* sizes (the engine is linked only with COOEE_CNR) */
 
-#define AP_HN_BLK        240        /* 16 kHz samples per HamNoise hop (the CW model) */
-#define AP_HN_HOP        144        /* 9.6 kHz samples per HamNoise hop */
-#define AP_HN_BLK_MAX    240        /* largest block of any model (the voice network: 160 / 96) */
-#define AP_HN_HOP_MAX    144
-#define AP_HN_MDLY_MAX   192        /* largest model latency (the voice network: CNR_DELAY) */
+#define AP_HN_BLK        160        /* 16 kHz samples per hop */
+#define AP_HN_HOP        CNR_HOP    /* 9.6 kHz samples per hop (96) */
+#define AP_HN_MDLY       CNR_DELAY  /* network latency, 9.6 kHz samples (192) */
 #define AP_HN_TAPS       238        /* 48 kHz prototype low-pass (TAPS - 1 a multiple of 3: the
                                      * whole delay comes to a whole number of 16 kHz samples) */
 #define AP_HN_HD         80         /* down-path history, 16 kHz samples (ceil(TAPS / 3)) */
 #define AP_HN_HU         48         /* up-path history, 9.6 kHz samples (ceil(TAPS / 5)) */
-#define AP_HN_MDLY       144        /* model latency, 9.6 kHz samples (the stream frames the
-                                     * oldest 256 of 288 buffered: one hop) */
-#define AP_HN_DELAY      559        /* whole latency of the CW model, 16 kHz samples: (720 + 237 + 720) / 3
-                                     * at 48 kHz; the voice network comes to the same plus one block
-                                     * (its hops are computed in slices during the next block):
-                                     * ap_hn_delay() */
-#define AP_HN_STREAM_MEM 16384      /* bytes for the HamNoise stream state (checked at init) */
+#define AP_HN_DELAY      559        /* (160 x 3 + 237 + 192 x 5) / 3: block, filters and network
+                                     * at 48 kHz, in 16 kHz samples; ap_hn_delay() */
 
 typedef enum { AP_HN_CW = 0, AP_HN_VOICE, AP_HN_BYPASS } ap_hn_model_t;
 
 typedef struct {
-    _Alignas(8) uint8_t stream[AP_HN_STREAM_MEM];   /* denoise_stream_t */
 #if COOEE_CNR
-    ap_cnr_t cnr;                   /* the voice network */
+    ap_cnr_t cnr;
 #endif
-    int   blk, hop, mdly;           /* this model's block (16 kHz), hop and latency (9.6 kHz) */
-    int   pending;                  /* a voice hop is being computed in slices */
-    float inq[AP_HN_BLK_MAX], outq[AP_HN_BLK_MAX];   /* 16 kHz block in / finished block out */
+    int   pending;                  /* a hop is being computed in slices */
+    float inq[AP_HN_BLK], outq[AP_HN_BLK];   /* 16 kHz block in / finished block out */
     int   k;                        /* position in the current block */
     float hd[AP_HN_HD];             /* down-path input history */
     float hu[AP_HN_HU];             /* up-path input history */
-    float dry[AP_HN_MDLY_MAX + AP_HN_HOP_MAX];  /* normalised dry signal, delayed mdly */
-    float gd[AP_HN_MDLY_MAX + AP_HN_HOP_MAX];   /* normaliser gain per sample, same delay */
+    float dry[AP_HN_MDLY + AP_HN_HOP];   /* dry signal at 9.6 kHz, delayed AP_HN_MDLY */
     float dn[3][AP_HN_HD];          /* down polyphase banks, taps reversed, x3 */
     float up[5][AP_HN_HU];          /* up polyphase banks, taps reversed, x5 */
-    float buf[AP_HN_HD + AP_HN_BLK_MAX];    /* scratch (kept off the interrupt stack) */
-    float ub[AP_HN_HU + AP_HN_HOP_MAX];
-    float fo[256];                  /* synthesised frame */
-    float pw, g;                    /* normaliser: smoothed power, gain */
-    float wet;                      /* 0..1: share of the model output */
+    float buf[AP_HN_HD + AP_HN_BLK];    /* scratch (kept off the interrupt stack) */
+    float ub[AP_HN_HU + AP_HN_HOP];
+    float wet;                      /* 0..1: share of the network output */
     ap_hn_model_t model;
 } ap_hn_t;
 
-/* Returns 0, or -1 if the stream state does not fit AP_HN_STREAM_MEM. */
+/* Returns 0, or -1 if the network's FFT configs do not fit. */
 int  ap_hn_init(ap_hn_t *h);
 void ap_hn_reset(ap_hn_t *h);                    /* clear the signal state */
 void ap_hn_set(ap_hn_t *h, ap_hn_model_t model, float wet);  /* resets on a model change */

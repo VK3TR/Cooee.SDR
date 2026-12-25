@@ -1,5 +1,6 @@
-/* ap_cnr.h — Cooee NR: the voice noise-reduction network (a small causal band-split RNN)
- * trained by tools/nr_train for SSB voice at 9.6 kHz.
+/* ap_cnr.h — Cooee NR: the noise-reduction networks (small causal band-split RNNs) trained
+ * by tools/nr_train at 9.6 kHz: one for voice (SSB, AM) and one for CW (filters up to 1 kHz).
+ * Both have the engine's sizes (ap_cnr_cfg.h) and differ in their weights and band widths.
  *
  * Streaming: ap_cnr_hop takes 96 new samples (10 ms) and returns 96 finished ones,
  * CNR_DELAY samples late. Inside: 288-sample sqrt-Hann frames every hop, a level
@@ -22,7 +23,10 @@
                                           * block the time and the band pass, decoders +
                                           * synthesis */
 
+typedef enum { CNR_VOICE = 0, CNR_CW, CNR_NETS } cnr_net_t;
+
 typedef struct {
+    const struct cnr_model *m;           /* the network in use (ap_cnr_set_net) */
     float inbuf[CNR_NFFT];               /* last NFFT input samples */
     float ola[CNR_NFFT];                 /* overlap-add accumulator */
     float ht[CNR_BLOCKS][CNR_K][CNR_N];  /* time GRU states, per block and band */
@@ -36,8 +40,10 @@ typedef struct {
     void *fwd, *inv;
 } ap_cnr_t;
 
-int  ap_cnr_init(ap_cnr_t *c);           /* 0, or -1 if the FFT configs do not fit */
+int  ap_cnr_init(ap_cnr_t *c);           /* 0, or -1 if the FFT configs do not fit; the voice network */
 void ap_cnr_reset(ap_cnr_t *c);
+void ap_cnr_set_net(ap_cnr_t *c, cnr_net_t net);   /* resets on a change */
+const char *ap_cnr_name(cnr_net_t net);  /* the exported model's name */
 
 /* One hop in slices, so the work can be spread over several audio interrupts:
  * ap_cnr_begin (CNR_HOP new samples), then ap_cnr_work until it returns 0, then the

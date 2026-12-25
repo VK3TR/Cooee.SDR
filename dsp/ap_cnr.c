@@ -18,10 +18,20 @@ typedef struct {
     cnr_lin_t b_ih[2], b_hh[2], b_fc;                   /* band GRU, forward and reverse */
 #endif
 } cnr_block_t;
+/* one network's weights (tools/nr_train/export_c.py): the voice and the CW network share the
+ * engine's sizes (ap_cnr_cfg.h) and differ in their weights and band widths */
+struct cnr_model {
+    const char *name;
+    int widths[CNR_K];                                  /* bins per band, from 0 Hz; sum CNR_NBIN */
+    int bytes;
+    const cnr_lin_t *enc; const cnr_ln_t *enc_ln; const cnr_block_t *blk;
+    const cnr_ln_t *dec_ln; const cnr_lin_t *dec1, *dec2;
+};
+typedef struct cnr_model cnr_model_t;
 
-#include "ap_cnr_q8.h"
-
-static const int k_widths[CNR_K] = CNR_WIDTHS;
+#include "ap_cnr_q8.h"                    /* k_model_voice */
+#include "ap_cnr_cw_q8.h"                 /* k_model_cw */
+static const cnr_model_t *const k_models[CNR_NETS] = { &k_model_voice, &k_model_cw };
 
 /* scratch (about 22 KB) in ITCM on the radio: DTCM is full, and AXI SRAM is the heap the
  * big decoders need (FT8 takes 328 KB of it in one piece) */
@@ -30,7 +40,8 @@ static const int k_widths[CNR_K] = CNR_WIDTHS;
 #else
 #define CNR_RAM
 #endif
-#define XMAX 128                          /* longest matrix input */
+#define XMAX 128                          /* longest input of the layers shared by the bands (linear_k) */
+#define EMAX 168                          /* longest input of linear(): the CW network's top band encoder, 2 x 83 bins */
 #define GMAX (3 * (CNR_N > CNR_BH ? CNR_N : CNR_BH))
 _Static_assert(3 * CNR_N <= XMAX && 2 * CNR_BH <= XMAX, "XMAX");
 _Static_assert(CNR_N % 4 == 0 && CNR_BH % 2 == 0, "linear_k and layer_norm take multiples of 4");
@@ -76,11 +87,11 @@ static void layer_norm(const float *restrict x, const cnr_ln_t *p, int n, float 
 }
 
 /* y = W x + b: W int8 with a scale per row; x quantised to int16 with one scale; exact
- * int32 sums (on the M7 two multiply-adds per SMLAD). As ap_hamnoise_net.c. */
+ * int32 sums (on the M7 two multiply-adds per SMLAD). */
 static void linear(const cnr_lin_t *L, const float *x, float *y)
 {
     const int rows = L->rows, cols = L->cols;
-    int16_t xq[XMAX];
+    int16_t xq[EMAX];
     float mx = 0.0f;
     for (int c = 0; c < cols; ++c) { float a = fabsf(x[c]); if (a > mx) mx = a; }
     if (!(mx > 0.0f)) { for (int r = 0; r < rows; ++r) y[r] = L->b[r]; return; }
@@ -88,7 +99,7 @@ static void linear(const cnr_lin_t *L, const float *x, float *y)
     for (int c = 0; c < cols; ++c) xq[c] = q16(x[c] * inv);
     const int n4 = cols & ~3;
 #if defined(__ARM_FEATURE_DSP)
-    uint32_t P[XMAX / 2];
+    uint32_t P[EMAX / 2];
     for (int g = 0; g < n4 / 4; ++g) {
         P[2 * g]     = (uint16_t)xq[4 * g]     | (uint32_t)(uint16_t)xq[4 * g + 2] << 16;
         P[2 * g + 1] = (uint16_t)xq[4 * g + 1] | (uint32_t)(uint16_t)xq[4 * g + 3] << 16;
@@ -229,11 +240,25 @@ int ap_cnr_init(ap_cnr_t *c)
     len = sizeof c->fft_mem[1];
     c->inv = kiss_fftr_alloc(CNR_NFFT, 1, c->fft_mem[1], &len);
     if (!c->fwd || !c->inv) return -1;
+    for (int m = 0; m < CNR_NETS; ++m) {                         /* the scratch holds every band */
+        int sum = 0;
+        for (int k = 0; k < CNR_K; ++k) { if (2 * k_models[m]->widths[k] > EMAX) return -1; sum += k_models[m]->widths[k]; }
+        if (sum != CNR_NBIN) return -1;
+    }
     th_init();
     for (int n = 0; n < CNR_NFFT; ++n) win[n] = sinf((float)M_PI * (float)n / CNR_NFFT);   /* sqrt-Hann */
+    c->m = k_models[CNR_VOICE];
     ap_cnr_reset(c);
     return 0;
 }
+
+void ap_cnr_set_net(ap_cnr_t *c, cnr_net_t net)
+{
+    const cnr_model_t *m = k_models[net == CNR_CW ? CNR_CW : CNR_VOICE];
+    if (m != c->m) { c->m = m; ap_cnr_reset(c); }
+}
+
+const char *ap_cnr_name(cnr_net_t net) { return k_models[net == CNR_CW ? CNR_CW : CNR_VOICE]->name; }
 
 void ap_cnr_reset(ap_cnr_t *c)
 {
@@ -248,7 +273,7 @@ void ap_cnr_reset(ap_cnr_t *c)
 /* slice 0: the frame's spectrum, the level normaliser, the band encoders */
 static void s_analyse(ap_cnr_t *c)
 {
-    CNR_RAM static float f[XMAX], t[XMAX];       /* scratch kept off the interrupt stack */
+    CNR_RAM static float f[EMAX], t[EMAX];       /* scratch kept off the interrupt stack */
     CNR_RAM static float fr[CNR_NFFT];
     for (int n = 0; n < CNR_NFFT; ++n) fr[n] = c->inbuf[n] * win[n];
     kiss_fftr((kiss_fftr_cfg)c->fwd, fr, (kiss_fft_cpx *)c->X);
@@ -263,15 +288,16 @@ static void s_analyse(ap_cnr_t *c)
     const float kn = 1.0f / sqrtf(c->num / c->den + 1e-10f);
 
     /* band encoders on the compressed spectrum Xn / sqrt(|Xn|), re then im */
-    for (int k = 0, o = 0; k < CNR_K; o += k_widths[k], ++k) {
-        const int w = k_widths[k];
+    const cnr_model_t *M = c->m;
+    for (int k = 0, o = 0; k < CNR_K; o += M->widths[k], ++k) {
+        const int w = M->widths[k];
         for (int i = 0; i < w; ++i) {
             float re = X[2 * (o + i)] * kn, im = X[2 * (o + i) + 1] * kn;
             float m = 1.0f / sqrtf(sqrtf(re * re + im * im) + 1e-8f);
             f[i] = re * m; f[w + i] = im * m;
         }
-        linear(&k_enc[k], f, t);
-        layer_norm(t, &k_enc_ln[k], CNR_N, c->z[k]);
+        linear(&M->enc[k], f, t);
+        layer_norm(t, &M->enc_ln[k], CNR_N, c->z[k]);
     }
 }
 
@@ -280,7 +306,7 @@ CNR_RAM static float s_y[CNR_K][CNR_N];
 
 static void s_time(ap_cnr_t *c, int b)
 {
-    const cnr_block_t *B = &k_blk[b];
+    const cnr_block_t *B = &c->m->blk[b];
     for (int k = 0; k < CNR_K; ++k) layer_norm(c->z[k], &B->t_ln, CNR_N, s_y[k]);
     linear_k(&B->t_ih, &s_y[0][0], CNR_N, &s_gi[0][0][0], GMAX, CNR_K);
     linear_k(&B->t_hh, &c->ht[b][0][0], CNR_N, &s_gh[0][0], GMAX, CNR_K);
@@ -293,7 +319,7 @@ static void s_time(ap_cnr_t *c, int b)
 static void s_band(ap_cnr_t *c, int b)
 {
     CNR_RAM static float cat[CNR_K][3 * CNR_N];
-    const cnr_block_t *B = &k_blk[b];
+    const cnr_block_t *B = &c->m->blk[b];
     for (int k = 0; k < CNR_K; ++k) layer_norm(c->z[k], &B->b_ln, CNR_N, s_y[k]);
     for (int k = 0; k < CNR_K; ++k) {
         if (k > 0) memcpy(cat[k], s_y[k - 1], sizeof s_y[0]); else memset(cat[k], 0, sizeof s_y[0]);
@@ -307,7 +333,7 @@ static void s_band(ap_cnr_t *c, int b)
 static void s_band(ap_cnr_t *c, int b)
 {
     CNR_RAM static float hb[CNR_K][2 * CNR_BH], gh[GMAX];   /* forward | reverse states per band */
-    const cnr_block_t *B = &k_blk[b];
+    const cnr_block_t *B = &c->m->blk[b];
     for (int k = 0; k < CNR_K; ++k) layer_norm(c->z[k], &B->b_ln, CNR_N, s_y[k]);
     linear_k(&B->b_ih[0], &s_y[0][0], CNR_N, &s_gi[0][0][0], GMAX, CNR_K);
     linear_k(&B->b_ih[1], &s_y[0][0], CNR_N, &s_gi[1][0][0], GMAX, CNR_K);
@@ -328,21 +354,22 @@ static void s_band(ap_cnr_t *c, int b)
 /* last slice: decoders (gains), masked spectrum, inverse FFT, overlap-add */
 static void s_synth(ap_cnr_t *c)
 {
-    CNR_RAM static float f[XMAX], t[XMAX], fr[CNR_NFFT];
+    CNR_RAM static float f[EMAX], t[EMAX], fr[CNR_NFFT];
+    const cnr_model_t *M = c->m;
 #if CNR_SHARED_DEC
-    for (int k = 0; k < CNR_K; ++k) layer_norm(c->z[k], &k_dec_ln[k], CNR_N, s_y[k]);
-    linear_k(&k_dec1[0], &s_y[0][0], CNR_N, &s_gi[0][0][0], CNR_N, CNR_K);   /* one layer, all bands */
+    for (int k = 0; k < CNR_K; ++k) layer_norm(c->z[k], &M->dec_ln[k], CNR_N, s_y[k]);
+    linear_k(&M->dec1[0], &s_y[0][0], CNR_N, &s_gi[0][0][0], CNR_N, CNR_K);   /* one layer, all bands */
 #endif
-    for (int k = 0, o = 0; k < CNR_K; o += k_widths[k], ++k) {
+    for (int k = 0, o = 0; k < CNR_K; o += M->widths[k], ++k) {
 #if CNR_SHARED_DEC
         for (int i = 0; i < CNR_N; ++i) t[i] = th((&s_gi[0][0][0])[k * CNR_N + i]);
 #else
-        layer_norm(c->z[k], &k_dec_ln[k], CNR_N, f);
-        linear(&k_dec1[k], f, t);
+        layer_norm(c->z[k], &M->dec_ln[k], CNR_N, f);
+        linear(&M->dec1[k], f, t);
         for (int i = 0; i < CNR_N; ++i) t[i] = th(t[i]);
 #endif
-        linear(&k_dec2[k], t, f);
-        for (int i = 0; i < k_widths[k]; ++i) c->g[o + i] = sg(f[i]);
+        linear(&M->dec2[k], t, f);
+        for (int i = 0; i < M->widths[k]; ++i) c->g[o + i] = sg(f[i]);
     }
     for (int i = CNR_NBIN; i <= CNR_NFFT / 2; ++i) c->g[i] = c->g[CNR_NBIN - 1];
     for (int i = 0; i <= CNR_NFFT / 2; ++i) { c->X[2 * i] *= c->g[i]; c->X[2 * i + 1] *= c->g[i]; }
@@ -386,7 +413,7 @@ void ap_cnr_hop(ap_cnr_t *c, const float *in, float *out)
  * [5] t_ih again with its input already packed (the matrix loop alone) */
 void ap_cnr_bench_parts(ap_cnr_t *c, uint32_t (*cyc)(void), uint32_t out[6])
 {
-    const cnr_block_t *B = &k_blk[0];
+    const cnr_block_t *B = &c->m->blk[0];
     for (int i = 0; i < 6; ++i) out[i] = 0xFFFFFFFFu;
     for (int it = 0; it < 20; ++it) {
         uint32_t t[7];
