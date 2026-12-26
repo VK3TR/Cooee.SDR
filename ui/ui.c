@@ -221,6 +221,7 @@ static const row_t R_TOUCH[] = {
 static const row_t R_SPECTRUM[] = {
     ROW("Averaging", T_INT, 1, fft_ave, 0, 10, 1, NULL, "", 0),
     ROW("Range", T_INT, 1, fft_scale, 20, 120, 5, NULL, "dB", 0),
+    ROW("Auto level", T_ENUM, 1, wtf_auto_off, 0, 1, 1, DCN, NULL, 0),  /* wtf_auto_off 0 = on */
     ROW("Colours", T_ENUM, 1, fft_color, 0, SPEC_NPAL - 1, 1, COLN, NULL, 0),
     ROW("Panorama share", T_INT, 1, pan_percent, 10, 90, 5, NULL, "%", 0),
     ROW("Waterfall delay", T_INT, 1, wtf_delay, 0, 10, 1, NULL, "", 0),
@@ -229,7 +230,6 @@ static const row_t R_SPECTRUM[] = {
     ROW("DC reject", T_ENUM, 1, dc_show, 0, 1, 1, DCN, NULL, 0),   /* dc_show 0 = on */
     ROW("Stations", T_ENUM, 1, stn_mode, 0, 2, 1, STNN, NULL, 0),  /* the EiBi schedule */
     TOG("Station knob", stn_jump),                                 /* the tuning knob: station to station */
-    ROW("Auto level", T_ENUM, 1, wtf_auto_off, 0, 1, 1, DCN, NULL, 0),  /* wtf_auto_off 0 = on */
 };
 static const row_t R_DECODERS[] = {
     ROW("Min SNR", T_INT, 2, min_snr, -30, 30, 1, NULL, "dB", 0),
@@ -400,8 +400,9 @@ static void row_value(const row_t *t, char *b, size_t n)
         if (t->unit && t->unit[0]) snprintf(b, n, "%ld %s", (long)v, t->unit); else snprintf(b, n, "%ld", (long)v);
         if ((t->off == F(reduce_time) || t->off == F(sleep_time)) && v == 0) snprintf(b, n, "Off");
         if (t->off == F(rf_gain) && v >= 60) snprintf(b, n, "AGC");
-        if (t->off == F(fft_scale) && !S->wtf_auto_off) snprintf(b, n, "Auto");
-        if (t->off == F(wtf_gamma)) snprintf(b, n, "%ld.%ld", (long)v / 10, (long)v % 10);
+        if ((t->off == F(fft_scale) || t->off == F(wtf_gain) || t->off == F(wtf_gamma)) && !S->wtf_auto_off)
+            snprintf(b, n, "Auto");
+        if (t->off == F(wtf_gamma) && S->wtf_auto_off) snprintf(b, n, "%ld.%ld", (long)v / 10, (long)v % 10);
         if (t->off == F(fcorr_hz))       /* stored as Hz at 100 MHz = 0.01 ppm: shown as ppm */
             snprintf(b, n, "%s%ld.%02ld ppm", v < 0 ? "-" : "", (long)(v < 0 ? -v : v) / 100, (long)(v < 0 ? -v : v) % 100);
         break;

@@ -29,6 +29,7 @@ typedef struct {
      * the strongest signals; au_c0..au_c1 are the columns the floor is taken from (c1 <= c0: all) */
     bool    auto_on, au_valid;
     float   au_floor, au_head;        /* smoothed noise floor (dB) and the peaks above it */
+    float   au_spread;                /* how far the noise reaches above the floor (dB) */
     int     au_c0, au_c1;
     /* names over the trace (the schedule, ui/stations.c): text from column x, in label row
      * `row` (0 = the top, font_tiny's 14 px each), a tick under it at the station's column

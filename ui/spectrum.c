@@ -32,6 +32,13 @@ static uint8_t level(const spec_t *s, float db)
 #define AU_MIN    35.0f
 #define AU_MAX    70.0f
 #define AU_JUMP   12.0f
+/* waterfall colours in automatic mode (instead of "Waterfall gain" and "gamma"): 0 from
+ * AU_DARK under the floor, AU_NOISE_LV at the top of the noise, 255 at the strong signals */
+#define AU_DARK     3.0f
+#define AU_NOISE_LV 40.0f
+#define AU_COL_MIN  25.0f             /* noise only: the colours still span this much */
+#define AU_COL_MAX  50.0f             /* stronger signals saturate, the weak keep their colour */
+#define AU_GAMMA    0.7f
 
 static int au_nth(const uint16_t *h, int nth)        /* the bin of the nth smallest, from 0 */
 {
@@ -54,15 +61,30 @@ static void auto_scale(spec_t *s, const float *col_db)
     if (n_all < 8 || n_part < 8) return;
     const float nf = (float)(AU_LO + au_nth(part, n_part * 2 / 5)) + 0.5f;
     const float head = (float)(AU_LO + au_nth(all, n_all - 4)) + 0.5f - nf;
+    float spread = 2.0f * (nf - 0.5f - (float)(AU_LO + au_nth(part, n_part / 10)));
+    if (spread < 2.0f) spread = 2.0f; else if (spread > 8.0f) spread = 8.0f;
     if (!s->au_valid || fabsf(nf - s->au_floor) > AU_JUMP) {
-        s->au_floor = nf; s->au_head = head; s->au_valid = true;
+        s->au_floor = nf; s->au_head = head; s->au_spread = spread; s->au_valid = true;
     } else {
         s->au_floor += 0.1f * (nf - s->au_floor);
+        s->au_spread += 0.1f * (spread - s->au_spread);
         s->au_head += (head > s->au_head ? 0.3f : 0.03f) * (head - s->au_head);
     }
     float range = AU_BELOW + s->au_head + AU_ABOVE;
     if (range < AU_MIN) range = AU_MIN; else if (range > AU_MAX) range = AU_MAX;
     s->range_db = range; s->ref_db = s->au_floor - AU_BELOW + range;
+}
+
+static uint8_t auto_level(const spec_t *s, float db)
+{
+    const float lo = s->au_floor - AU_DARK, nt = s->au_floor + s->au_spread;
+    float head = s->au_head;
+    if (head < AU_COL_MIN) head = AU_COL_MIN; else if (head > AU_COL_MAX) head = AU_COL_MAX;
+    if (db <= lo) return 0;
+    if (db <= nt) return (uint8_t)(AU_NOISE_LV * (db - lo) / (nt - lo));
+    float v = (db - nt) / (s->au_floor + head - nt);
+    if (v > 1) v = 1;
+    return (uint8_t)(AU_NOISE_LV + (255.0f - AU_NOISE_LV) * powf(v, AU_GAMMA));
 }
 
 void spec_push(spec_t *s, const float *col_db)
@@ -77,7 +99,8 @@ void spec_push(spec_t *s, const float *col_db)
      * sandpaper. (From GALENA SDR by Selenium2106.) */
     for (int i = 0; i < SPEC_W; ++i) {
         const float l = s->avg_db[i > 0 ? i - 1 : i], c = s->avg_db[i], r = s->avg_db[i < SPEC_W - 1 ? i + 1 : i];
-        s->wf[s->wf_head][i] = s->wf_lut[level(s, 0.25f * l + 0.5f * c + 0.25f * r + s->wf_gain_db)];
+        const float db = 0.25f * l + 0.5f * c + 0.25f * r;
+        s->wf[s->wf_head][i] = s->auto_on && s->au_valid ? auto_level(s, db) : s->wf_lut[level(s, db + s->wf_gain_db)];
     }
 }
 

@@ -127,6 +127,14 @@ int main(void)
         for (int i = 0; i < SPEC_W; ++i) c[i] = i < 200 ? -140.0f : -100.0f;    /* half without data */
         spec_push(&A, c);
         CHECK(fabsf(A.au_floor - (-99.5f)) < 0.1f, "auto, columns without data do not count: floor %.1f", A.au_floor);
+        /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
+        spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
+        for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;
+        for (int i = 100; i < 110; ++i) c[i] = -100.0f;
+        for (int i = 200; i < 210; ++i) c[i] = -50.0f;
+        spec_push(&A, c);
+        const uint8_t *w = A.wf[A.wf_head];
+        CHECK(w[50] < 40 && w[105] > 90 && w[105] < 200 && w[205] == 255, "auto colours: noise %d, weak %d, strong %d", w[50], w[105], w[205]);
     }
     float col[SPEC_W];
     for (int r = 0; r < 140; ++r) {
@@ -294,7 +302,7 @@ int main(void)
     NAV(5); CAT(MENU_SPECTRUM); ppm("menu_spectrum");
     {   /* Colours: a tap steps Inferno -> Turbo -> Rainbow -> Magma -> Okabe-Ito -> Inferno */
         uint8_t c0 = S.fft_color;
-        for (int i = 1; i <= 5; ++i) { ROWT(2); CHECK(S.fft_color == (c0 + i) % 5, "Colours step %d: %d", i, S.fft_color); }
+        for (int i = 1; i <= 5; ++i) { ROWT(3); CHECK(S.fft_color == (c0 + i) % 5, "Colours step %d: %d", i, S.fft_color); }
     }
     CAT(MENU_DISPLAY);
     {   /* Font: a tap toggles Default <-> Cooee; the main screen redraws in it */
@@ -311,19 +319,23 @@ int main(void)
         S.font = f0; ui_draw(); ui_splash_show(); ppm("splash"); ui_splash_end(); ui_draw();
         CHECK(gfx_font_get() == f0, "font back to %d", f0);
     }
-    {   /* MENU > Spectrum: 10 rows, more than the 8 that fit: page 1 = rows 0-6 + More, page 2 = Back + rows 7-9 */
+    {   /* MENU > Spectrum: 11 rows, more than the 8 that fit: page 1 = rows 0-6 + More, page 2 = Back + rows 7-10 */
         CAT(MENU_SPECTRUM); ppm("menu_spectrum_p1");
         const uint8_t j0 = S.stn_jump;
         ROWT(7); CHECK(S.stn_jump == j0, "slot 7 is More, not a setting");
         ppm("menu_spectrum_p2");
-        ROWT(3); CHECK(S.stn_jump == !j0, "page 2, slot 3: Station knob toggles (%d)", S.stn_jump);
-        ROWT(3); CHECK(S.stn_jump == j0, "and back");
-        ROWT(0);                                         /* Back: page 1 again */
+        ROWT(4); CHECK(S.stn_jump == !j0, "page 2, slot 4: Station knob toggles (%d)", S.stn_jump);
+        ROWT(4); CHECK(S.stn_jump == j0, "and back");
         const int g0 = S.wtf_gamma;
-        ROWT(6); ui_encoders(0, 2); CHECK(S.wtf_gamma == g0 + 2, "page 1, row 6: Waterfall gamma +2 by the knob (%d)", S.wtf_gamma);
+        ROWT(1); ui_encoders(0, 2); CHECK(S.wtf_gamma == g0 + 2, "page 2, slot 1: Waterfall gamma +2 by the knob (%d)", S.wtf_gamma);
+        ROWT(0);                                         /* Back: page 1 again */
+        const uint8_t a0 = S.wtf_auto_off;
+        ROWT(2); CHECK(S.wtf_auto_off == !a0, "row 2, under Range: Auto level toggles (%d)", S.wtf_auto_off);
+        ROWT(2); CHECK(S.wtf_auto_off == a0, "and back");
+        ROWT(6);                                         /* row 6: Waterfall gain */
         S.stn_jump = 0;
-        ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_draw(); ppm("menu_spectrum_knob");
-        ui_encoders(0, 1); CHECK(S.stn_jump == 1, "the knob to row 9 turns the page: Station knob set (%d)", S.stn_jump);
+        ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_draw(); ppm("menu_spectrum_knob");
+        ui_encoders(0, 1); CHECK(S.stn_jump == 1, "the knob to row 10 turns the page: Station knob set (%d)", S.stn_jump);
         S.wtf_gamma = (uint8_t)g0; S.stn_jump = j0;
     }
     {   /* MENU > Touch > Touch filter (row 0): Low (default), Mid, High, Off, Low */
