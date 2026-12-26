@@ -115,7 +115,9 @@ on air. `docs/ROADMAP.md` has the full status.
 - Backlight brightness, dimming and sleep timers. Battery percentage; tap the battery
   to see the voltage for 2 s.
 - Power button: a short press turns the display off and on; hold it to save the
-  settings and power off.
+  settings and power off. The speaker then sends AR (·−·−·, end of message) in Morse at
+  20 wpm, 700 Hz, before the radio goes off: at the volume set, but never below 40 (about
+  −17 dB), so you hear it at volume 0 too. Console `ar` plays it without powering off.
 
 ### Decoders
 Select a decoder with **DECODE** on the left: it opens a screen with one button per

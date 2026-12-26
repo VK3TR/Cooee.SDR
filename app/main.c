@@ -64,6 +64,7 @@
 #include "gfx.h"
 #include "spectrum.h"
 #include "spec_fft.h"
+#include "cw_beep.h"
 #include "console.h"
 #include "settings.h"
 #include "ui.h"
@@ -132,6 +133,9 @@ typedef struct { int32_t mn[2], mx[2]; int64_t sum[2]; uint64_t sq[2]; uint32_t 
 static iqstat_t s_iqs = { { 32767, 32767 }, { -32768, -32768 }, { 0, 0 }, { 0, 0 }, 0, 0 };
 static volatile int32_t s_out_peak;
 static volatile bool    s_tone;
+/* the AR prosign on the speaker at power-off (power_off_ar); played by the SAI ISR in place of
+ * the receiver audio. D3: DTCM is full, AXI is the decoders' heap. */
+__attribute__((section(".d3_ram"))) static cw_beep_t s_beep;
 static int16_t  s_tone_tab[160];
 static uint32_t s_tone_ph;
 /* HARD > Haptic, audio: a "tap" added to the output, 2.5 kHz decaying in ~3 ms (160 kHz) */
@@ -305,6 +309,7 @@ void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
         s_click_i = k + 1;
     }
     if (s_wide_mute) memset(out, 0, frames * 2 * sizeof out[0]);
+    if (s_beep.active) cw_beep_render(&s_beep, out, frames);   /* after the wide view's mute: it plays there too */
     int32_t op = s_out_peak;
     for (uint32_t i = 0; i < frames * 2; i += 4) { int32_t v = out[i] < 0 ? -out[i] : out[i]; if (v > op) op = v; }
     s_out_peak = op;
@@ -2066,6 +2071,24 @@ static void do_action(ui_action_t a)
 }
 
 /* SNR: strongest column in the receive passband over the median of the whole panorama */
+/* Power-off: AR (end of message, .-.-. as one character) at 20 wpm, 700 Hz, on the speaker,
+ * whatever the output setting; at the volume set, but not below 40 (-17 dB) so that it is
+ * heard at volume 0. Returns when it has played (~0.84 s). */
+#define AR_WPM      20.0f
+#define AR_PITCH_HZ 700.0f
+#define AR_MIN_VOL  40
+static void power_off_ar(void)
+{
+    codec_set_output(CODEC_OUT_SPK);
+    codec_set_volume(s_set.volume > AR_MIN_VOL ? s_set.volume : AR_MIN_VOL);
+    board_speaker(true);                              /* also when the screen page muted it */
+    board_delay_ms(20);                               /* the amplifier wakes */
+    if (!cw_beep_start(&s_beep, ".-.-.", AR_WPM, AR_PITCH_HZ, (float)HAL_SAI_FS_HZ, 8192.0f)) return;   /* -12 dBFS */
+    const uint32_t limit = cw_beep_ms(&s_beep, (float)HAL_SAI_FS_HZ) + 300u;
+    for (uint32_t t = 0; s_beep.active && t < limit; ++t) board_delay_ms(1);
+    s_beep.active = false;
+}
+
 static float snr_from_columns(const float *cols)
 {
     __attribute__((section(".d3_ram"))) static float tmp[SPEC_COLS];   /* scratch (DTCM full; AXI is the decoders' heap) */
@@ -2195,6 +2218,12 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
 #endif
 #if COOEE_CNR
     case CMD_NRBENCH: nr_bench(); rtt_printf("> "); return;
+    case CMD_AR:                                      /* the power-off prosign, then the audio as set */
+        power_off_ar();
+        codec_set_output((codec_out_t)s_set.out); codec_set_volume(s_set.volume);
+        board_speaker(!mirror_speaker_muted());
+        rtt_printf("AR played (%.0f wpm, %.0f Hz)\n> ", (double)AR_WPM, (double)AR_PITCH_HZ);
+        return;
 #endif
     case CMD_HOPTEST: hop_test((int)ra); rtt_printf("> "); return;
     case CMD_IQSHAPE: iq_shape(); rtt_printf("> "); return;
@@ -2764,6 +2793,7 @@ int main(void)
                 rtt_printf("power: off (settings saved first)\n");
                 save_settings("power off");
                 lcd_backlight(0); ili9488_sleep(true);
+                power_off_ar();                       /* AR on the speaker, then off */
                 board_delay_ms(50);
                 board_power_off();
             }

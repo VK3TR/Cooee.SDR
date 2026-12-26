@@ -74,6 +74,7 @@ int main(void)
     CHECK(feed(&c, "dfu now\r") == CMD_UNKNOWN, "dfu with junk still refused");
     CHECK(feed(&c, "tone on\r") == CMD_TONE && c.arg == 1, "tone on");
     CHECK(feed(&c, "spk off\r") == CMD_SPK && c.arg == 0, "spk off");
+    CHECK(feed(&c, "ar\r") == CMD_AR, "ar");
     CHECK(feed(&c, "codec 52 0x1bf\r") == CMD_CODEC && c.arg == 52 && c.arg2 == 0x1bf, "codec hex");
     CHECK(feed(&c, "codec 0x34 447\r") == CMD_CODEC && c.arg == 52 && c.arg2 == 447, "codec dec");
     CHECK(feed(&c, "codec 52\r") == CMD_BADARG, "codec one arg");

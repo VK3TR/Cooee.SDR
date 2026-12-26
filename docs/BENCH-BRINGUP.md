@@ -163,7 +163,7 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | Spectrum trace | One green line, 2 px thick, no fill: each column draws from its level to its left neighbour's, so steep slopes stay joined (since 1da93e7) |
 | MENU > DSP > Noise > NR type Neural | Voice (filter wider than 1 kHz): the Cooee NR network (docs/audio-proc.md), rail box "NR N". Bench 2026-12-23: DSP load 55.8 % with it on (about 29 % with NR off), no underruns over minutes of reception. Its 47 KB come from the heap while it is on: with FT8/FT4 running there is no room, and NR goes off with "NR N: no room next to this decoder (NR off)" on the decode panel |
 | BAND | AMATEUR and BROADCAST tabs (a tap tunes there; with a decoder on, an amateur band goes to its usual frequency), MEMORIES: tap / long press a cell to recall / store (64 cells, 4 pages of 16) |
-| Power button short / hold 1.5 s | Display off-on / save settings and power off |
+| Power button short / hold 1.5 s | Display off-on / save settings, AR (.-.-.) at 20 wpm on the speaker, power off |
 | Volume-knob button held at power-on | USB DFU bootloader (as stock) |
 
 Settings are saved to the FRAM 4 s after the last change (orange dot under the
@@ -172,7 +172,7 @@ output = unsaved, green flash = saved) and at power-off.
 ### Console commands (USB serial port if00, `make dfu`/`make settime` use it)
 `help`, `ver`, `status` (boot report, last reset cause, stack use), `save`,
 `tune kHz`, `mode am|usb|lsb|nfm|wfm|cw|sam`, `dec off|cw|rtty|ft8|ft4|wspr|…|ism`, `mycall CALL`,
-`gain`, `lna`, `mixer`, `preamp`, `att`, `out`, `tone`, `spk`, `codec`, `presel`,
+`gain`, `lna`, `mixer`, `preamp`, `att`, `out`, `tone`, `spk`, `ar` (the power-off prosign, no power-off), `codec`, `presel`,
 `utc MS [DAY]` (`make settime` sends both: ms since midnight, days since 1970), `fram ADDR`, `framscan` (read only), `usbaudio`
 (one boot with USB audio), `dfu`.
 

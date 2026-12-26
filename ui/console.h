@@ -40,6 +40,7 @@ typedef enum {
     CMD_NRBENCH,                                /* time the voice NR network */
     CMD_HOPTEST,                                /* retune timing: arg = hop in kHz */
     CMD_IQSHAPE,                                /* noise floor across the I/Q band */
+    CMD_AR,                                     /* play the power-off AR prosign (no power-off) */
 } cmd_t;
 
 typedef struct {

@@ -15,6 +15,7 @@ const char CONSOLE_HELP[] =
     "  tune N   tune to N kHz (100..2000000)\r\n"
     "  tone on|off   1 kHz test tone to the codec instead of the receiver audio\r\n"
     "  spk on|off    speaker amplifier enable (PE1)\r\n"
+    "  ar            play the power-off AR prosign on the speaker (no power-off)\r\n"
     "  codec R V     write codec register R (0..79) = V (0..0x1ff); 0x.. accepted\r\n"
     "  out hp|spk|both  audio output (as the stock output selector)\r\n"
     "  preamp on|off RF preamp (PE0, stock HARD menu PREAMP)\r\n"
@@ -212,6 +213,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "nnbench")) return CMD_NNBENCH;
 #endif
         if (eq(w, "nrbench")) return CMD_NRBENCH;
+        if (eq(w, "ar")) return CMD_AR;
         if (eq(w, "hoptest")) { c->arg = 160; return CMD_HOPTEST; }
         if (eq(w, "iqshape")) return CMD_IQSHAPE;
         if (eq(w, "save")) return CMD_SAVE;
