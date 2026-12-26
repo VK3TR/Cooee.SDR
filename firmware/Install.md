@@ -8,17 +8,17 @@ These instructions install a ready-built firmware image on the Malahit receiver
 - **Recommended:** download the files from the latest release on the repository's
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
-- **Alternative:** the repository's `firmware/` directory usually has an image built
-  with `arm-none-eabi-gcc` 14.2.1. It can be older than the latest release.
+- **Alternative:** the repository's `firmware/` directory has an image built from
+  commit `a8b2de1` with `arm-none-eabi-gcc` 14.2.1. It can be older than the latest
+  release.
 
-> **Image withdrawn (2026-12-26).** The images built from commit `6698478` up to
-> `2748282` start once after flashing and then loop at the splash screen from every
-> power-on (issue #21). There is no image here until the fix is tested. If your radio
-> loops: hold the volume knob while you power it on to start it in DFU mode, then
-> flash a working image.
+> **Boot loop in images `6698478` to `2748282` (issue #21).** Those images start once
+> after flashing, then loop at the splash screen from every power-on. `a8b2de1` fixes
+> it. If your radio loops: hold the volume knob while you power it on to start it in
+> DFU mode (the screen stays dark), then flash this image.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v0.1` or `2748282`.
+example `v0.1` or `a8b2de1`.
 
 | File | Use |
 |---|---|
