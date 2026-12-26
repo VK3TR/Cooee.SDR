@@ -29,12 +29,14 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   18 bpp, DMA1 S2 strips; frame-buffer-less gfx with anti-aliased DejaVu fonts
 - ✅ Touch: FocalTech FT6236/FT6336U @0x38 identified from stock; init, rotation mapping,
   jitter filter as stock; bench: coordinates correct
-- ✅ Backlight TIM4 CH3 62.5 kHz as stock; MENU > Display brightness min/max, dim/sleep timers
+- ✅ Backlight TIM4 CH3 (62.5 kHz as stock, 1 kHz since 2026-12-26, issue #18); MENU > Display
+  brightness min/max, dim/sleep timers
 - ✅ Encoders + knob buttons (ADC ladder on PA1, bench-verified), encoder reverse from settings
 - ✅ Power button: short = display off/on, hold = save settings + power off as stock: MCU Standby,
   woken by the button (bench 2026-12-14; releasing PC6 alone left the CPU running on the battery)
-- 🔶 S-meter in dBm: gain-compensated passband level with a bench offset; **not calibrated
-  against a generator** (stock's band-dependent LNA GR correction −24/−7/−4.5 dB is applied)
+- ✅ S-meter in dBm: gain-compensated passband level (stock's band-dependent LNA GR correction
+  −24/−7/−4.5 dB applied), calibrated 2026-12-25 with a tinySA through fixed pads: linear S1 to
+  S9+40 on 20 m, S9 the same on 80/40/20 m, 10 m 2 dB low; 🔶 not checked above 30 MHz
 
 ## M4 — receiver feature parity
 - ✅ NFM, WFM mono/stereo + RDS (PS on the info strip), SAM/SAM-U/SAM-L, variable filters
@@ -73,7 +75,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   15-17/s I/Q, 59-71/s audio); 0 under / 0 over on the bench (2026-12-24)
 - ✅ MENU > Radio / System: LNA/MIX GR, RF gain, preamp, ATT, antenna, F-correct, encoder reverse, Vbat
 - ✅ Overload protection (ours): IF gain backs off while the codec clips (bench: local AM)
-- 🔶 ATT/preselector: protocol as stock; needs the optional HF board, not fitted on the owner's radio (untested). SW antenna (50 Ω / Hi-Z relay) not implemented: pins not found yet
+- 🔶 ATT/preselector and the SW antenna relay (50 Ω / Hi-Z, Hi-Z only up to 50 MHz): driven as
+  stock; they need the optional HF board, not fitted on the owner's radio. A tester with the
+  board confirmed reception (issue #7); the attenuator, preselector and Hi-Z path are unchecked
 - ✅ Stock's LO offset (tune struct +0x30) investigated: 0 at boot, no writer found, so stock
   tunes LO = dial. We keep a fixed 12 kHz shift (0 for WFM) to stay off the DC spike
 
@@ -113,13 +117,13 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ USB: console + TS-480 CAT (replies as stock) + UAC1 audio (16 kHz audio, 160 kHz I/Q;
   MENU > System or one-shot `usbaudio`), bench: both streams record cleanly. Stock's audio-OUT
   stream and RNDIS/ECM are not offered
-- 🔶 Screen mirror: third CDC port + `web/index.html` (Web Serial) shows the screen on a PC
+- ✅ Screen mirror: third CDC port + `web/index.html` (Web Serial) shows the screen on a PC
   and sends touch, knob turns and knob presses back. RLE RGB565 of every strip drawn, the
   waterfall scrolled on the PC (one new row per update, ~5 kB per spectrum update), whole
   screen resent for the PC only on connect or after a loss. `host/test_mirror` +
   `web/test_proto.js` check the decoded copy equals the panel. Bench 2026-12-14: port
   enumerates as if04, a 6 s capture decodes to the full screen (1119 frames, 0 errors);
-  touch/knob input from the browser not yet tried
+  touches, long presses and knob turns sent to the radio work (bench 2026-12-27)
 - ✅ Screen page audio: Listen plays the UAC1 audio input (voice processing off; from a file
   page, the default input), Mute radio speaker ('M' frame, PE1 off while the page is
   connected). Bench 2026-12-14: audio heard, mute on/off/close-unmutes in the log

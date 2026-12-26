@@ -28,16 +28,17 @@ on air. `docs/ROADMAP.md` has the full status.
 
 ### Receiver
 - 160 kHz I/Q sample rate, as stock, which gives a 160 kHz span and WFM stereo.
-- Modes: AM, SAM (synchronous AM), LSB, USB, CW, NFM, WFM mono/stereo with RDS
-  (station name on screen).
+- Modes: AM, SAM (synchronous AM: both sidebands, or one with SAM-U / SAM-L), LSB, USB,
+  CW, NFM, WFM mono/stereo with RDS (station name on screen; the RDS clock time sets an
+  unset clock).
 - Variable filters. The FILTER screen draws the passband: the knobs set the low and high
   edges (50 Hz a step), a tap on the axis moves the nearer edge, and presets set a
   common width.
 - AGC (off, fast, medium, slow, long), noise blanker on the I/Q, noise reduction
   (spectral, or neural: the Cooee NR voice and CW networks), squelch and adaptive
-  squelch, EQ presets, manual notch.
+  squelch, EQ presets, manual notch and auto notch.
 - Gain controls: RF/IF gain, LNA and mixer gain reduction, preamplifier, attenuator,
-  frequency correction (ppm; type it on the keypad with a second tap on the row). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
+  frequency correction (ppm; see the wiki for how to calibrate it). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
   (160 and 80 m). Without the optional HF board's band filters, strong medium-wave
   stations mix in the tuner at night into false AM "stations" on 80 m; the gain
   reduction removes them. On the bench.
@@ -51,16 +52,27 @@ on air. `docs/ROADMAP.md` has the full status.
   clock, battery and a noise-reduction box: a tap steps NR OFF, NR, NR N), and between them the frequency (orange, the step
   digit underlined), an S-meter to S9+60 with SNR, chips for the mode, filter, AGC and
   whatever else is on, the spectrum (a green line) with frequency scale, the waterfall and
-  the decoder lines. MENU > Spectrum > Auto level (on by default, by DL8LDN) sets the scale and
-  the waterfall colours from the noise floor and the signals. Text is white for legibility.
+  the decoder lines. Text is white for legibility.
+- S-meter in dBm with S units (IARU HF scale, S9 = −73 dBm) and SNR, calibrated against a
+  signal generator (tinySA) on 80, 40, 20 and 10 m; the panorama's dBm scale and the
+  squelch threshold use the same calibration.
+- MENU and DSP: categories on the left, their settings on the right. A tap on a switch or
+  a choice changes it; a tap on a number selects it for the volume knob, and a second tap
+  opens the keypad to type the value. On wide settings such as Freq correction a fast knob
+  turn moves 10 or 100 steps a click. A category with more than 8 settings has pages
+  (**More** / **Back**).
 - Screens: BAND (amateur and broadcast bands, and 64 memories on 4 pages of 16; pages
   3 and 4 preset for NAVTEX and radiofax), MODE with the tuning step (10 Hz to 100 kHz,
   including 9, 12.5 and 25 kHz), FILTER, DSP and MENU (categories on the left, their
-  settings on the right), DECODE, a keypad for direct frequency entry, Set clock (arrows to set UTC), My locator (arrows to set your
+  settings on the right), DECODE, a keypad for direct frequency (and menu value) entry, Set clock (arrows to set UTC), My locator (arrows to set your
   6-character Maidenhead locator), HW status (the hardware, with DSP load, memory,
   battery and uptime, updated every second) and Credits. MENU > Radio > RF gain one
   step past 59 is **AGC**: the tuner's IF gain then follows the signals, high on a
   quiet band and down at once when a strong signal would clip (console `gain 60`).
+- MENU > Spectrum > Auto level (on by default, by DL8LDN) sets the scale and the waterfall
+  colours from the noise floor and the signals, and follows band, zoom and gain changes.
+  Off, Range, Waterfall gain and Waterfall gamma (0.5–2.0) set them by hand; changing one of
+  them turns Auto level off.
 - MENU > Spectrum > DC reject (on by default) removes the tuner's noise hump at the
   centre of the scope at 1x (the LO); a signal there still shows. The scope only: the
   audio is unaffected.
@@ -93,7 +105,8 @@ on air. `docs/ROADMAP.md` has the full status.
   one on each half, go back to 160 kHz. The 20, 10 and 5 kHz views come from the 32 kHz
   I/Q around the dial with finer FFT bins (15.6 Hz, 15.6 Hz, 7.8 Hz; 53, 26 and 13 Hz a
   column): CW keying, an SSB voice's shape and carriers a few Hz apart show; decoders keep
-  running; the waterfall scrolls at ~15 rows/s (5 kHz: ~8). Hold DSP (0.8 s) to switch noise
+  running; the waterfall scrolls at ~15 rows/s (5 kHz: ~8). The 480 and 960 kHz views
+  sweep the tuner across 4 or 8 segments: the audio is muted, decoders pause and the S-meter holds. Hold DSP (0.8 s) to switch noise
   reduction, hold MENU to invert the screen's colours. Hold both knob buttons to reset
   the settings. With a decoder on, the band buttons go to its usual frequency in the
   band.
@@ -113,11 +126,16 @@ on air. `docs/ROADMAP.md` has the full status.
   one on the screen, then the next on the schedule. The names need the clock. A schedule is a plan, not what is on the air. The list is
   for one season (B26, to 28 March 2027); after that, the strip shows "(old list)".
 - Haptic feedback (MENU > System): an audio click, a screen flash, or both, for each
-  tap.
-- Backlight brightness, dimming and sleep timers. Battery percentage; tap the battery
-  to see the voltage for 2 s.
-- Power button: a short press turns the display off and on; hold it to save the
-  settings and power off. The speaker then sends AR (·−·−·, end of message) in Morse at
+  tap. MENU > Touch: a touch filter against false touches (40, 60 or 80 ms) and touch
+  calibration.
+- Backlight brightness, dimming and sleep timers. The backlight dims at 1 kHz (stock:
+  62.5 kHz, which put lines and spurs into the receiver on LF and 160 m); at brightness 100
+  it is on steadily, the quietest setting. Battery percentage; tap the battery to see the
+  voltage for 2 s.
+- Power button: a short press turns the display off and on. Off, the panel sleeps and the
+  touch chip hibernates, so the display adds no noise; the radio keeps receiving, the
+  knobs still work, and a touch does not wake it (the power button does). Hold the button
+  to save the settings and power off. The speaker then sends AR (·−·−·, end of message) in Morse at
   20 wpm, 700 Hz, before the radio goes off: at the volume set, but never below 40 (about
   −17 dB), so you hear it at volume 0 too. Console `ar` plays it without powering off.
 
@@ -204,6 +222,8 @@ Controls:
   presses the tuning knob and Space the volume knob; hold either for 1 s for a long press.
 - The buttons under the screen do the same, and **Reset settings** is the same as holding
   both knobs (it asks first). **Screenshot** saves the screen as a PNG.
+- **Sync time** sets the radio's clock and RTC to the computer's time (UTC); needs mirror
+  version 3.
 
 Band plan (the page's **Band plan** box, by DL8LDN; needs mirror version 3):
 - **Load from radio** reads the standard frequencies the decoders go to when you pick one
@@ -239,8 +259,9 @@ Audio:
 
 On Linux, Chrome needs permission to open the port: if it cannot, add yourself to the
 `dialout` group and log in again. With USB audio on, the screen port moves to `-if07`.
-On the bench: the screen copy arrives complete and without errors, Listen plays the radio's
-audio, and the speaker mute works. Touch and knob input from the browser is host-tested only.
+On the bench: the screen copy arrives complete and without errors, touches, long presses
+and knob turns from the page work, Sync time sets the clock, Listen plays the radio's
+audio, and the speaker mute works.
 
 ### Storage and reliability
 - Settings and 64 memory channels are kept in the FRAM. They save 4 s after a change
@@ -248,7 +269,8 @@ audio, and the speaker mute works. Touch and knob input from the browser is host
   have their own record (0x4400, next to the settings at 0x4000). The firmware uses its own
   area of the FRAM and never overwrites data that is not its own.
 - The real-time clock runs on the 32 kHz crystal and keeps the time across reboots.
-  Set it once with `make settime`, or with the WWV decoder.
+  Set it once with `make settime`, the browser page's **Sync time**, MENU > System > Set
+  clock, or the WWV decoder; an RDS station's clock time sets it if it is not set.
 - The radio learns how fast the real-time clock's crystal runs. While the radio is on,
   it compares the clock with the TCXO for 2 hours. If the clock is more than 0.7 ppm
   out, the radio trims it (RTC calibration, steps of 0.95 ppm) and keeps the trim in
@@ -263,7 +285,7 @@ audio, and the speaker mute works. Touch and knob input from the browser is host
   show the `oscillator:` line.
 
 ## Known limitations
-- The S-meter is not calibrated against a signal generator.
+- The S-meter reads about 2 dB low on 10 m, and was calibrated on 80 to 10 m only.
 - The attenuator, LF preselector and SW antenna select need the optional HF board
   (manual §6.4/§6.6), which the owner's radio does not have. The firmware drives the
   board like stock: its power (PD9), the shift register, and the SW antenna relay
@@ -282,7 +304,8 @@ To install without building, download the image from the latest GitHub Release (
 the one in `firmware/`) and follow `firmware/Install.md`. CI builds and tests every
 push; pushing a `v*` tag publishes a Release with the images.
 
-You need `arm-none-eabi-gcc` 13, GNU make, `dfu-util` 0.9 or newer, and a C compiler
+You need `arm-none-eabi-gcc` 13 or newer (CI and the images in `firmware/` use 14.2),
+GNU make, `dfu-util` 0.9 or newer, and a C compiler
 for the host tests.
 
 ```bash
