@@ -37,7 +37,7 @@ on air. `docs/ROADMAP.md` has the full status.
   (spectral, or neural: the Cooee NR voice and CW networks), squelch and adaptive
   squelch, EQ presets, manual notch.
 - Gain controls: RF/IF gain, LNA and mixer gain reduction, preamplifier, attenuator,
-  frequency correction. LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
+  frequency correction (ppm). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
   (160 and 80 m). Without the optional HF board's band filters, strong medium-wave
   stations mix in the tuner at night into false AM "stations" on 80 m; the gain
   reduction removes them. On the bench.

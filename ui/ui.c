@@ -203,7 +203,7 @@ static const row_t R_RADIO[] = {
     ROW("RF gain", T_INT, 1, rf_gain, 0, 60, 1, NULL, "dB", 0),          /* 60 = AGC */
     ROW("LNA gain red.", T_ENUM, 1, lna_gr, 0, 2, 1, REVN, NULL, 0),    /* Auto: on 1.8-4.5 MHz */
     TOG("Mixer gain red.", mix_gr),
-    ROW("Freq correction", T_INT, 4, fcorr_hz, -20000, 20000, 1, NULL, "Hz", 0),
+    ROW("Freq correction", T_INT, 4, fcorr_hz, -20000, 20000, 1, NULL, "ppm", 0),
 };
 static const row_t R_DISPLAY[] = {
     ROW("Brightness min", T_INT, 1, bright_min, 1, 100, 1, NULL, "", 0),
@@ -398,6 +398,8 @@ static void row_value(const row_t *t, char *b, size_t n)
         if (t->unit && t->unit[0]) snprintf(b, n, "%ld %s", (long)v, t->unit); else snprintf(b, n, "%ld", (long)v);
         if ((t->off == F(reduce_time) || t->off == F(sleep_time)) && v == 0) snprintf(b, n, "Off");
         if (t->off == F(rf_gain) && v >= 60) snprintf(b, n, "AGC");
+        if (t->off == F(fcorr_hz))       /* stored as Hz at 100 MHz = 0.01 ppm: shown as ppm */
+            snprintf(b, n, "%s%ld.%02ld ppm", v < 0 ? "-" : "", (long)(v < 0 ? -v : v) / 100, (long)(v < 0 ? -v : v) % 100);
         break;
     case T_ACTION:
         if (t->act == ACT_GRID) snprintf(b, n, "%s >", S->qth[0] ? S->qth : "not set");

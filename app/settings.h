@@ -71,7 +71,7 @@ typedef struct {
     uint8_t  att_db;                         /* 0..30 */
     uint8_t  rf_gain;                        /* MSI001 IF gain 0..59 (manual: RF GAIN), 60 = AGC (dsp/rf_agc.c) */
     uint8_t  lna_gr, mix_gr;                 /* lna_gr: 0 off, 1 on, 2 Auto (on 1.8-4.5 MHz) */
-    int32_t  fcorr_hz;                       /* F correct, Hz at 100 MHz (scaled with frequency) */
+    int32_t  fcorr_hz;                       /* F correct, Hz at 100 MHz = 0.01 ppm (scaled with frequency; MENU shows ppm) */
     /* AUDIO menu */
     uint8_t  agc_mode;                       /* AGC_* */
     uint8_t  agc_lim;                        /* max output, % of full scale */
