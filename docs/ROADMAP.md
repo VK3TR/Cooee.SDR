@@ -156,6 +156,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   Spectrum's Stations and Station knob had been off the screen
 - ✅ MENU > Spectrum > Waterfall gamma (0.5-2.0, a lookup table; idea from GALENA SDR) and the
   browser page's Sync time (mirror frame 'U'; from GALENA's web console)
+- ✅ Number rows in MENU / DSP: a second tap on a selected row opens the keypad (OK, +/-; Freq
+  correction typed in ppm); a fast knob turn moves 10 or 100 steps on wide rows (Freq correction
+  was 0.01 ppm a click; issue #22)
 - ✅ Freq correction shown in ppm (stored as before, Hz at 100 MHz = 0.01 ppm); measured on
   the bench (issue #22): it moves the tuner and scales with frequency, within 1 Hz from 5 to
   506 MHz; calibration in the wiki

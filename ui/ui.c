@@ -522,6 +522,7 @@ static void list_select(int i)                   /* move the selection, redraw b
 }
 
 static void go(view_t v);
+static void kp_open(const row_t *t);
 static void tcal_start(void);                      /* touch calibration (before ui_touch) */
 static void draw_tcal(void);
 static bool s_tc_full;
@@ -558,6 +559,9 @@ static ui_action_t tap_list(int x, int y)
         if (t->act == ACT_TCAL) { tcal_start(); return a; }
         go(t->act == ACT_CLOCK ? V_CLOCK : t->act == ACT_GRID ? V_GRID : V_HW);
         return a;
+    case T_INT:
+        if (i == s_sel) { kp_open(t); return a; }     /* a second tap: type the value */
+        break;
     default: break;
     }
     list_select(i);
@@ -772,13 +776,34 @@ static ui_action_t tap_band(int x, int y)
 
 /* ---------------------------------------------------------------- keypad */
 static const char *const KEYS[16] = { "1", "2", "3", "MHz", "4", "5", "6", "kHz", "7", "8", "9", "CLR", ".", "0", "<", "X" };
+/* A second tap on a selected number row in MENU or DSP opens the keypad for that row's
+ * value: MHz becomes OK, kHz the sign. s_kp_row is the row (NULL: a frequency), and the
+ * list to go back to is remembered. Rows shown with decimals (Freq correction in ppm,
+ * Waterfall gamma) take them; the value is clamped to the row's range. */
+static const row_t *s_kp_row;
+static view_t s_kp_view;
+static int    s_kp_sel, s_kp_top;
+static int32_t kp_scale(const row_t *t)        /* stored units per shown unit */
+{
+    if (t->off == F(fcorr_hz)) return 100;
+    if (t->off == F(wtf_gamma)) return 10;
+    return 1;
+}
+static const char *key_label(int i)
+{
+    if (s_kp_row && i == 3) return "OK";
+    if (s_kp_row && i == 7) return "+/-";
+    return KEYS[i];
+}
 #define KP_Y0  (CONT_Y + 26)
 #define KP_H   46
 #define KP_DY  52
 static void key_rect(int i, int *x, int *y) { *x = GB_X(i % 4); *y = KP_Y0 + (i / 4) * KP_DY; }
 static void draw_keys_line(void)
 {
-    char t[40]; snprintf(t, sizeof t, "Frequency: %s_", s_keys);
+    char t[64];
+    if (s_kp_row) snprintf(t, sizeof t, "%s: %s_ %s", s_kp_row->label, s_keys, s_kp_row->unit ? s_kp_row->unit : "");
+    else snprintf(t, sizeof t, "Frequency: %s_", s_keys);
     gfx_fill(CX, CONT_Y + 2, CW, font_small.h + 2, BG);
     gfx_text(52, CONT_Y + 3, &font_small, t, FG, BG);
 }
@@ -789,7 +814,7 @@ static void draw_keypad(void)
     for (int i = 0; i < 16; ++i) {
         int x, y; key_rect(i, &x, &y);
         gfx_fill(x, y, GB_W, KP_H, SURF); gfx_rect(x, y, GB_W, KP_H, LINE);
-        gfx_text(x + (GB_W - gfx_text_width(&font_med, KEYS[i])) / 2, y + (KP_H - font_med.h) / 2, &font_med, KEYS[i],
+        gfx_text(x + (GB_W - gfx_text_width(&font_med, key_label(i))) / 2, y + (KP_H - font_med.h) / 2, &font_med, key_label(i),
                  (i % 4 == 3) ? ACC : FG, SURF);
     }
 }
@@ -2324,7 +2349,19 @@ static void go(view_t v)
     }
     if (s_view == V_GRID) { grid_from_qth(); s_grid_f = 0; }
     if (s_view == V_BAND) { s_band_tab = band_of(S->freq_hz) || S->freq_hz >= 144000000u ? 0 : 1; s_band_page = 0; }
-    if (s_view == V_KEYPAD) s_keys[0] = 0;
+    if (s_view == V_KEYPAD) { s_keys[0] = 0; s_kp_row = NULL; }
+}
+
+static void kp_open(const row_t *t)              /* the keypad for a MENU/DSP number row */
+{
+    s_kp_view = s_view; s_kp_sel = s_sel; s_kp_top = s_lst_top;
+    s_view = V_KEYPAD; s_kp_row = t; s_keys[0] = 0;
+    s_content_dirty = true;
+}
+static void kp_close(void)                       /* back to the list, the row still selected */
+{
+    s_view = s_kp_view; s_sel = s_kp_sel; s_lst_top = s_kp_top; s_kp_row = NULL;
+    s_content_dirty = true;
 }
 
 static void to_main(void)                        /* a mode, band, decoder or memory chosen: back to the main screen */
@@ -2341,6 +2378,24 @@ static ui_action_t tap_keypad(int x, int y)
         s_haptic = true;
         size_t n = strlen(s_keys);
         const char *k = KEYS[i];
+        if (s_kp_row) {                                    /* a menu value */
+            if (i == 15) { kp_close(); return a; }         /* X */
+            if (i == 3) {                                  /* OK */
+                if (n && strcmp(s_keys, "-") && strcmp(s_keys, ".") && strcmp(s_keys, "-.")) {
+                    const double v = atof(s_keys) * kp_scale(s_kp_row);
+                    tset(s_kp_row, (int32_t)lround(v < -2e9 ? -2e9 : v > 2e9 ? 2e9 : v));
+                }
+                kp_close();
+                return a;
+            }
+            if (i == 7) {                                  /* the sign */
+                if (s_keys[0] == '-') memmove(s_keys, s_keys + 1, n);
+                else if (n < 11) { memmove(s_keys + 1, s_keys, n + 1); s_keys[0] = '-'; }
+                draw_keys_line();
+                return a;
+            }
+            if (i == 12 && (kp_scale(s_kp_row) == 1 || strchr(s_keys, '.'))) return a;   /* no (second) point */
+        }
         if (!strcmp(k, "X")) { go(V_KEYPAD); return a; }
         if (!strcmp(k, "CLR")) s_keys[0] = 0;
         else if (!strcmp(k, "<")) { if (n) s_keys[n - 1] = 0; }
@@ -2835,7 +2890,11 @@ ui_action_t ui_encoders(int dt, int dv)
             if (s_sel < 0 || s_sel >= c->n) { volume(dv); return a; }
             const row_t *t = &c->rows[s_sel];
             if (t->kind == T_ACTION) return a;
-            int32_t v = tget(t) + dv * t->step;
+            /* acceleration on rows with a wide range (Freq correction: 40,000 steps): a fast
+             * turn moves 10 or 100 steps a click */
+            int32_t mult = 1;
+            if ((t->mx - t->mn) / t->step >= 1000) mult = (dv > 6 || dv < -6) ? 100 : (dv > 2 || dv < -2) ? 10 : 1;
+            int32_t v = tget(t) + dv * t->step * mult;
             if (t->kind == T_ENUM) { int32_t span = t->mx - t->mn + 1; v = t->mn + ((v - t->mn) % span + span) % span; }
             tset(t, v);
             draw_row(s_sel);

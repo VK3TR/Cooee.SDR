@@ -198,6 +198,28 @@ int main(void)
     ui_encoders(1, 0); ui_encoders(0, 1); CHECK(S.rf_gain == 31, "tuning knob: next row (RF gain) (%d)", S.rf_gain);
     ui_encoders(0, -1);
     ppm("menu2");
+    {   /* Freq correction: knob acceleration, and a second tap opens the keypad (ppm) */
+        int32_t f0 = S.fcorr_hz;
+        ROWT(6); ui_encoders(0, 1); CHECK(S.fcorr_hz == f0 + 1, "Freq correction: a slow click is 0.01 ppm (%ld)", (long)S.fcorr_hz);
+        ui_encoders(0, 3); CHECK(S.fcorr_hz == f0 + 31, "a fast turn: 10 steps a click (%ld)", (long)S.fcorr_hz);
+        ui_encoders(0, -7); CHECK(S.fcorr_hz == f0 + 31 - 700, "a faster turn: 100 steps a click (%ld)", (long)S.fcorr_hz);
+        ROWT(2); ui_encoders(0, -40); ui_encoders(0, 9); CHECK(S.att_db == 9, "narrow rows: no acceleration (%d)", S.att_db);
+        ROWT(6); ROWT(6); CHECK(ui_in_menu(), "second tap on Freq correction: the keypad");
+        ui_draw(); ppm("keypad_fcorr");
+        KEY(0); KEY(8); KEY(12); KEY(4); KEY(7); KEY(3);           /* 1 7 . 4 +/- OK */
+        CHECK(S.fcorr_hz == -1740, "keypad: -17.4 ppm stored as -1740 (%ld)", (long)S.fcorr_hz);
+        CHECK(ui_in_menu(), "OK goes back to the menu");
+        ui_encoders(0, 1); CHECK(S.fcorr_hz == -1739, "the row is still selected for the knob (%ld)", (long)S.fcorr_hz);
+        ROWT(6); KEY(1); KEY(12); KEY(12); KEY(5); KEY(13); KEY(3);  /* 2 . . 5 0 OK: one point only */
+        CHECK(S.fcorr_hz == 250, "keypad: 2.50 ppm (%ld)", (long)S.fcorr_hz);
+        ROWT(6); KEY(0); KEY(13); KEY(13); KEY(13); KEY(3);         /* 1000 ppm: clamps */
+        CHECK(S.fcorr_hz == 20000, "keypad: clamps at 200 ppm (%ld)", (long)S.fcorr_hz);
+        ROWT(6); KEY(4); KEY(15); CHECK(S.fcorr_hz == 20000 && ui_in_menu(), "X: no change, back to the menu");
+        ROWT(6); KEY(3); CHECK(S.fcorr_hz == 20000, "OK with nothing typed: no change");
+        ROWT(2); ROWT(2); KEY(1); KEY(12); KEY(5); KEY(3);         /* Attenuator: 2 . 5 -> 25, no decimals */
+        CHECK(S.att_db == 25, "Attenuator by keypad, the point ignored (%d)", S.att_db);
+        S.fcorr_hz = f0; S.att_db = 7;
+    }
     NAV(5); CHECK(!ui_in_menu(), "MENU closes");
     NAV(3); CHECK(ui_in_menu(), "DSP opens"); ppm("dsp");
     CAT(1); ppm("dsp_noise");
