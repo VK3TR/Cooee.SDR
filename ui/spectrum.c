@@ -21,11 +21,57 @@ static uint8_t level(const spec_t *s, float db)
     return (uint8_t)(v * 255.0f);
 }
 
+/* Automatic scale: the noise floor (40th percentile of the columns with data) sits AU_BELOW
+ * above the bottom, the 4th strongest column (a single birdie does not count) AU_ABOVE under the
+ * top. A floor jump (band, attenuator) is taken at once; the span opens fast and closes slowly. */
+#define AU_LO     (-200)
+#define AU_BINS   256                 /* 1 dB each */
+#define AU_NODATA (-139.5f)           /* above SPEC_NO_DATA_DB (dsp/spec_fft.h) */
+#define AU_BELOW  6.0f
+#define AU_ABOVE  4.0f
+#define AU_MIN    35.0f
+#define AU_MAX    70.0f
+#define AU_JUMP   12.0f
+
+static int au_nth(const uint16_t *h, int nth)        /* the bin of the nth smallest, from 0 */
+{
+    int b = 0, sum = 0;
+    for (; b < AU_BINS - 1; ++b) if ((sum += h[b]) > nth) break;
+    return b;
+}
+
+static void auto_scale(spec_t *s, const float *col_db)
+{
+    uint16_t all[AU_BINS] = { 0 }, part[AU_BINS] = { 0 };
+    int n_all = 0, n_part = 0;
+    for (int i = 0; i < SPEC_W; ++i) {
+        if (col_db[i] <= AU_NODATA) continue;
+        int b = (int)(s->avg_db[i] - (float)AU_LO);
+        b = b < 0 ? 0 : b >= AU_BINS ? AU_BINS - 1 : b;
+        all[b]++; n_all++;
+        if (s->au_c1 <= s->au_c0 || (i >= s->au_c0 && i <= s->au_c1)) { part[b]++; n_part++; }
+    }
+    if (n_all < 8 || n_part < 8) return;
+    const float nf = (float)(AU_LO + au_nth(part, n_part * 2 / 5)) + 0.5f;
+    const float head = (float)(AU_LO + au_nth(all, n_all - 4)) + 0.5f - nf;
+    if (!s->au_valid || fabsf(nf - s->au_floor) > AU_JUMP) {
+        s->au_floor = nf; s->au_head = head; s->au_valid = true;
+    } else {
+        s->au_floor += 0.1f * (nf - s->au_floor);
+        s->au_head += (head > s->au_head ? 0.3f : 0.03f) * (head - s->au_head);
+    }
+    float range = AU_BELOW + s->au_head + AU_ABOVE;
+    if (range < AU_MIN) range = AU_MIN; else if (range > AU_MAX) range = AU_MAX;
+    s->range_db = range; s->ref_db = s->au_floor - AU_BELOW + range;
+}
+
 void spec_push(spec_t *s, const float *col_db)
 {
     s->wf_head = (s->wf_head + WF_ROWS - 1) % WF_ROWS;    /* newest row on top */
     s->wf_seq++;
     for (int i = 0; i < SPEC_W; ++i) s->avg_db[i] += s->avg_k * (col_db[i] - s->avg_db[i]);
+    if (s->auto_on) auto_scale(s, col_db);
+    else s->au_valid = false;
     /* waterfall: the time-averaged level (FFT ave sets how much), softened 1-2-1 across the frequency. The raw FFT of
      * noise swings by several dB from bin to bin and frame to frame, and drawn as it is the picture looks like
      * sandpaper. (From GALENA SDR by Selenium2106.) */

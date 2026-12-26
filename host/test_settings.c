@@ -31,6 +31,7 @@ int main(void)
     }
     settings_t d; settings_defaults(&d); t = d; settings_sanitize(&t);
     CHECK(memcmp(&d, &t, sizeof d) == 0, "defaults survive sanitize");
+    CHECK(d.wtf_auto_off == 0, "auto level on by default");
 
     s.freq_hz = 14074000u; s.mode = DM_USB; settings_mem(&s, 3)->used = 1; settings_mem(&s, 3)->freq_hz = 7074000u;
     strcpy(s.mycall, "VK3TR");
@@ -47,6 +48,8 @@ int main(void)
     s.mode = 99; s.volume = 200; s.zoom = 3; s.bw_lo[DM_USB] = 3000; s.bw_hi[DM_USB] = 100;
     settings_sanitize(&s);
     CHECK(s.mode == DM_AM && s.volume == 63 && s.zoom == 1 && s.bw_hi[DM_USB] > s.bw_lo[DM_USB], "sanitize");
+    s.wtf_auto_off = 3; settings_sanitize(&s); CHECK(s.wtf_auto_off == 1, "sanitize: auto level off stays 1");
+    s.wtf_auto_off = 0;
     for (int z = 0; z < 3; ++z) {                     /* the narrow widths are kept */
         static const uint8_t ZN[3] = { ZOOM_N20, ZOOM_N10, ZOOM_N5 };
         s.zoom = ZN[z]; settings_sanitize(&s);

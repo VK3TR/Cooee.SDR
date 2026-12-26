@@ -509,6 +509,7 @@ static void rtty_guides(void)
  * floor stays where it is at 40 kHz and a carrier still reads its true dBm */
 static void spec_scale(void)
 {
+    if (!s_set.wtf_auto_off && s_spec.au_valid) return;   /* spec_push() keeps the scale */
     float bottom = SPEC_BOTTOM_DBM;
     if (narrow_view()) bottom -= s_set.zoom == ZOOM_N5 ? 10.0f : 7.0f;
     s_spec.range_db = s_set.fft_scale; s_spec.ref_db = bottom + s_set.fft_scale;
@@ -1941,7 +1942,8 @@ static void apply_settings(void)
     if (CH(volume)) codec_set_volume(s_set.volume);
     if (CH(out)) codec_set_output((codec_out_t)s_set.out);
     if (CH(fft_ave)) s_spec.avg_k = 1.0f / (1.0f + s_set.fft_ave);
-    if (CH(fft_scale)) spec_scale();
+    if (CH(fft_scale) || CH(wtf_auto_off)) spec_scale();
+    if (CH(wtf_auto_off)) s_spec.auto_on = !s_set.wtf_auto_off;
     if (CH(fft_color)) s_spec.pal_id = s_set.fft_color;
     if (CH(invert) && !s_flash_until) ili9488_invert(s_set.invert);   /* a long press on VISUAL; a flash ends in it */
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
@@ -2147,6 +2149,7 @@ static void audio_to_scale(float *cols)
     if (s_spec.band_x0 >= 0 && s_spec.band_x1 - s_spec.band_x0 >= 12 && s_spec.band_x1 - s_spec.band_x0 < SPEC_COLS * 3 / 4) {
         c0 = s_spec.band_x0; c1 = s_spec.band_x1 < SPEC_COLS ? s_spec.band_x1 : SPEC_COLS - 1;
     }
+    s_spec.au_c0 = c0; s_spec.au_c1 = c1;
     const int cn = c1 - c0 + 1;
     memcpy(tmp, cols + c0, (size_t)cn * sizeof tmp[0]);
     const int q = cn * 3 / 10;
@@ -2684,10 +2687,12 @@ int main(void)
             spec_fft_dc_reject(!s_set.dc_show);
             wide_columns(cols);
             spec_to_dbm(cols);
+            s_spec.au_c0 = s_spec.au_c1 = 0;
             s_wsw_stage = WS_IDLE;
             if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
         }   /* the SNR is held too, like the S-meter */
         if (!wide && s_snap_ready) {
+            s_spec.au_c0 = s_spec.au_c1 = 0;      /* all columns; audio_to_scale narrows it */
             if (audio_scope()) {
                 /* the newest SPEC_AUD_N samples of the decoder ring (it holds 2 s) */
                 uint32_t seq, w;

@@ -160,6 +160,9 @@ typedef struct {
     /* MENU > Spectrum > Waterfall gamma, x10: 5..20, 10 = linear (shown 0.5..2.0). Older records
      * hold 0 here (padding or short): settings_sanitize makes that 10. */
     uint8_t  wtf_gamma;
+    /* MENU > Spectrum > Auto level. 0 = on (the default; older records hold 0 here):
+     * the scale of trace and waterfall follows the noise floor and the signals; 1 = off (Range) */
+    uint8_t  wtf_auto_off;
 } settings_t;
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };
 #define TC_K_MIN  2867             /* |k|: 0.7 .. 1.4 */
