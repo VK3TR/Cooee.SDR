@@ -350,7 +350,7 @@ GPL v3 (see `LICENSE`).
   - GALENA SDR (GPL v3, by Selenium2106, a fork of Cooee SDR): the FT8 time sync on slots
     with 1-2 decodes, the idle sleep in the main loop, the RDS one-bit repair, the smoothed
     waterfall, the auto notch, the touch filter, the RDS clock time and the cubic noise-blanker fill are
-    ported from it
+    ported from it; the waterfall gamma and the browser page's Sync time follow its ideas
   - DL8LDN's patches (GPL v3, issue #16): the ISM decoder (protocol layouts after rtl_433,
     GPL-2.0-or-later), USB audio buffers on the heap only while USB audio is on, the USB audio
     fill control, the audio scope's noise floor inside the filter, and the `__ror` fix for

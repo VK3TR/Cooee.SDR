@@ -157,6 +157,9 @@ typedef struct {
     /* MENU > Decoders > Map centre: the world spot map's middle. 0 Pacific (180 E, as before; zero in
      * older records is right), 1 Europe (15 E), 2 Americas (80 W), 3 Oceania (150 E). */
     uint8_t  map_centre;
+    /* MENU > Spectrum > Waterfall gamma, x10: 5..20, 10 = linear (shown 0.5..2.0). Older records
+     * hold 0 here (padding or short): settings_sanitize makes that 10. */
+    uint8_t  wtf_gamma;
 } settings_t;
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };
 #define TC_K_MIN  2867             /* |k|: 0.7 .. 1.4 */

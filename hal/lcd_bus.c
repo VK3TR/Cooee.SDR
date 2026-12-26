@@ -43,7 +43,9 @@ void lcd_bus_init(void)
 
     /* backlight PWM */
     gpio_af(GPIOB, 8, 2);
-    TIM4->PSC = 2; TIM4->ARR = 1279; TIM4->CCR3 = 639;
+    /* 1.0 kHz (PSC 187; stock: 2 = 62.5 kHz). The stock rate put lines 28 dB over the noise floor
+     * at 62.5 kHz and spurs across LF and 160 m; at 1 kHz they are gone (bench, issue #18) */
+    TIM4->PSC = 187; TIM4->ARR = 1279; TIM4->CCR3 = 639;
     TIM4->CCMR2 = (TIM4->CCMR2 & ~0xffu) | 0x68u;                          /* PWM1, preload */
     TIM4->CCER |= TIM_CCER_CC3E;
     TIM4->EGR = TIM_EGR_UG;
@@ -53,7 +55,9 @@ void lcd_bus_init(void)
 void lcd_backlight(uint8_t percent)
 {
     if (percent > 100) percent = 100;
-    TIM4->CCR3 = 1279u * percent / 100u;            /* stock: 50 % -> 639 */
+    /* stock: 50 % -> 639. At 100 % the compare is past the period (ARR 1279), so the output stays
+     * high: no 62.5 kHz switching at all (at 1279 it still dropped for one count a period) */
+    TIM4->CCR3 = percent >= 100 ? 1280u : 1279u * percent / 100u;
 }
 
 static void spi_wait_txc(void)
@@ -115,3 +119,16 @@ void lcd_bus_pixels_end(void)
     spi_wait_txc();
     CS(1);
 }
+
+/* the SPI clock divider (MBR: 0 = /2, 60 MHz as stock; 1 = /4; 2 = /8; 3 = /16), between transfers */
+void lcd_bus_set_div(uint8_t mbr)
+{
+    dma_wait();
+    spi_wait_txc();
+    SPI3->CR1 = 0;                                                         /* MBR may change only with SPE off */
+    SPI3->CFG1 = (7u << SPI_CFG1_DSIZE_Pos) | SPI_CFG1_TXDMAEN | ((uint32_t)(mbr & 7u) << SPI_CFG1_MBR_Pos);
+    SPI3->CR1 = SPI_CR1_SPE;
+}
+
+/* the backlight PWM's prescaler (console emi): 2 = 62.5 kHz (stock); 187 = 1.0 kHz (ours); 749 = 250 Hz */
+void lcd_backlight_psc(uint16_t psc) { TIM4->PSC = psc; TIM4->EGR = TIM_EGR_UG; }

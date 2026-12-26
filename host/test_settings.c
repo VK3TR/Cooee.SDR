@@ -201,6 +201,13 @@ int main(void)
         o.map_centre = 3; settings_sanitize(&o); CHECK(o.map_centre == 3, "map centre 3 kept");
         o.map_centre = 9; settings_sanitize(&o); CHECK(o.map_centre == 0, "map centre 9 -> 0");
     }
+    {   /* waterfall gamma: 10 (linear) by default; 0 (an older record) -> 10; 5..20 */
+        settings_t o; settings_defaults(&o);
+        CHECK(o.wtf_gamma == 10, "waterfall gamma defaults to 1.0");
+        o.wtf_gamma = 0; settings_sanitize(&o); CHECK(o.wtf_gamma == 10, "gamma 0 (older record) -> 10");
+        o.wtf_gamma = 3; settings_sanitize(&o); CHECK(o.wtf_gamma == 5, "gamma 3 -> 5");
+        o.wtf_gamma = 99; settings_sanitize(&o); CHECK(o.wtf_gamma == 20, "gamma 99 -> 20");
+    }
     {   /* the memories as a blob for the browser page */
         static settings_t a, b; static uint8_t bl[SET_MEM_BLOB_LEN], bad[SET_MEM_BLOB_LEN];
         settings_defaults(&a); settings_defaults(&b);

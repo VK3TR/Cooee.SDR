@@ -225,6 +225,7 @@ static const row_t R_SPECTRUM[] = {
     ROW("Panorama share", T_INT, 1, pan_percent, 10, 90, 5, NULL, "%", 0),
     ROW("Waterfall delay", T_INT, 1, wtf_delay, 0, 10, 1, NULL, "", 0),
     ROW("Waterfall gain", T_INT, 1, wtf_gain, 0, 100, 5, NULL, "", 0),
+    ROW("Waterfall gamma", T_INT, 1, wtf_gamma, 5, 20, 1, NULL, "", 0),   /* x10: 1.0 = linear */
     ROW("DC reject", T_ENUM, 1, dc_show, 0, 1, 1, DCN, NULL, 0),   /* dc_show 0 = on */
     ROW("Stations", T_ENUM, 1, stn_mode, 0, 2, 1, STNN, NULL, 0),  /* the EiBi schedule */
     TOG("Station knob", stn_jump),                                 /* the tuning knob: station to station */
@@ -398,6 +399,7 @@ static void row_value(const row_t *t, char *b, size_t n)
         if (t->unit && t->unit[0]) snprintf(b, n, "%ld %s", (long)v, t->unit); else snprintf(b, n, "%ld", (long)v);
         if ((t->off == F(reduce_time) || t->off == F(sleep_time)) && v == 0) snprintf(b, n, "Off");
         if (t->off == F(rf_gain) && v >= 60) snprintf(b, n, "AGC");
+        if (t->off == F(wtf_gamma)) snprintf(b, n, "%ld.%ld", (long)v / 10, (long)v % 10);
         if (t->off == F(fcorr_hz))       /* stored as Hz at 100 MHz = 0.01 ppm: shown as ppm */
             snprintf(b, n, "%s%ld.%02ld ppm", v < 0 ? "-" : "", (long)(v < 0 ? -v : v) / 100, (long)(v < 0 ? -v : v) % 100);
         break;
@@ -423,12 +425,58 @@ static void draw_cat(int i)
     gfx_text(CAT_X + 6, y + (CAT_H - font_small.h) / 2, &font_small, c[i].name, on ? ACC : FG, on ? ACC_BG : BG);
 }
 
+/* A category with more rows than fit (LST_NVIS) pages: the first page shows LST_NVIS - 1 rows and a
+ * "More" row, a later page a "Back" row first, then its rows (and "More" again if still more).
+ * s_lst_top is the first row of the page shown. The tuning knob's selection turns the page too. */
+#define LST_NVIS ((CONT_Y + CONT_H - LST_Y0) / LST_DY)
+static int s_lst_top;
+typedef struct { int top, first_slot, n; bool up, down; } lpage_t;
+static lpage_t lst_page_at(int top, int n)       /* the page starting at row top */
+{
+    lpage_t p = { top, 0, 0, false, false };
+    if (n <= LST_NVIS) { p.top = 0; p.n = n; return p; }
+    p.up = top > 0; p.first_slot = p.up ? 1 : 0;
+    int cap = LST_NVIS - p.first_slot;
+    if (n - top > cap) { p.down = true; cap--; }
+    p.n = n - top < cap ? n - top : cap;
+    return p;
+}
+static int lst_top_for(int i, int n)              /* the first row of the page holding row i */
+{
+    int top = 0;
+    for (;;) {
+        lpage_t p = lst_page_at(top, n);
+        if (i < p.top + p.n || !p.down) return p.top;
+        top = p.top + p.n;
+    }
+}
+static int lst_prev_top(int top, int n)           /* the page before the one at top */
+{
+    int t = 0, prev = 0;
+    while (t < top) { prev = t; lpage_t p = lst_page_at(t, n); if (!p.down) break; t = p.top + p.n; }
+    return prev;
+}
+static void draw_pager(int slot, bool down)       /* the "More" (next page) or "Back" row */
+{
+    int y = LST_Y0 + slot * LST_DY;
+    gfx_fill(LST_X, y, LST_W, LST_DY - 1, BG);
+    gfx_fill(LST_X, y + LST_DY - 1, LST_W, 1, LINE2);
+    gfx_text(LST_X + 6, y + (LST_DY - 1 - font_small.h) / 2, &font_small, down ? "More" : "Back", ACC, BG);
+    const int cx = LST_X + LST_W - 16, cy = y + (LST_DY - 1) / 2;   /* a triangle: down or up */
+    for (int k = 0; k < 6; ++k) {
+        int w = down ? 12 - 2 * k : 2 + 2 * k;
+        gfx_fill(cx - w / 2, cy - 3 + k, w, 1, ACC);
+    }
+}
+
 static void draw_row(int i)
 {
     const cat_t *c = cur_cat();
     if (i < 0 || i >= c->n) return;
     const row_t *t = &c->rows[i];
-    int y = LST_Y0 + i * LST_DY;
+    lpage_t pg = lst_page_at(s_lst_top, c->n);
+    if (i < pg.top || i >= pg.top + pg.n) return;               /* not on this page */
+    int y = LST_Y0 + (pg.first_slot + i - pg.top) * LST_DY;
     bool sel = i == s_sel;
     gfx_color_t bg = sel ? RAISE : BG;
     gfx_fill(LST_X, y, LST_W, LST_DY - 1, bg);
@@ -455,11 +503,19 @@ static void draw_list(void)
     for (int i = 0; i < n; ++i) draw_cat(i);
     const cat_t *c = cur_cat();
     if (!c->rows) { draw_credits(); return; }         /* Credits */
-    for (int i = 0; i < c->n; ++i) draw_row(i);
+    if (s_lst_top >= c->n) s_lst_top = 0;
+    lpage_t pg = lst_page_at(s_lst_top, c->n);
+    s_lst_top = pg.top;
+    if (pg.up) draw_pager(0, false);
+    for (int i = pg.top; i < pg.top + pg.n; ++i) draw_row(i);
+    if (pg.down) draw_pager(pg.first_slot + pg.n, true);
 }
 
 static void list_select(int i)                   /* move the selection, redraw both rows */
 {
+    const cat_t *c = cur_cat();
+    int top = lst_top_for(i, c->n);
+    if (top != s_lst_top) { s_lst_top = top; s_sel = i; draw_list(); return; }   /* another page */
     int old = s_sel; s_sel = i;
     if (old != i) draw_row(old);
     draw_row(i);
@@ -477,13 +533,22 @@ static ui_action_t tap_list(int x, int y)
         int i = (y - CAT_Y0) / CAT_DY;
         if (y < CAT_Y0 || i >= n || (y - CAT_Y0) % CAT_DY >= CAT_H) return a;
         s_haptic = true;
-        if (i != *cat_i()) { *cat_i() = i; s_sel = -1; s_cred_top = 0; s_content_dirty = true; }
+        if (i != *cat_i()) { *cat_i() = i; s_sel = -1; s_cred_top = 0; s_lst_top = 0; s_content_dirty = true; }
         return a;
     }
     if (x < LST_X || x >= LST_X + LST_W || y < LST_Y0) return a;
     const cat_t *c = cur_cat();
-    int i = (y - LST_Y0) / LST_DY;
-    if (i >= c->n) return a;
+    lpage_t pg = lst_page_at(s_lst_top, c->n);
+    int slot = (y - LST_Y0) / LST_DY;
+    if (slot >= LST_NVIS) return a;
+    if (pg.up && slot == 0) {                                     /* Back: the page before */
+        s_haptic = true; s_sel = -1; s_lst_top = lst_prev_top(pg.top, c->n); draw_list(); return a;
+    }
+    if (pg.down && slot == pg.first_slot + pg.n) {                /* More: the next page */
+        s_haptic = true; s_sel = -1; s_lst_top = pg.top + pg.n; draw_list(); return a;
+    }
+    int i = pg.top + slot - pg.first_slot;
+    if (slot < pg.first_slot || i >= pg.top + pg.n) return a;
     s_haptic = true;
     const row_t *t = &c->rows[i];
     switch (t->kind) {
@@ -2250,7 +2315,7 @@ static void go(view_t v)
 {
     if (s_view == V_SSTV) { s_view = V_MAIN; s_need_full = true; }
     s_view = (s_view == v) ? V_MAIN : v;
-    s_sel = -1;
+    s_sel = -1; s_lst_top = 0;
     s_content_dirty = true;
     if (s_view == V_CLOCK) {
         int64_t t = ST->utc_ms / 1000;

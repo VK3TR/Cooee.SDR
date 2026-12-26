@@ -2,6 +2,7 @@
 #include "spectrum.h"
 #include "mirror.h"
 #include <string.h>
+#include <math.h>
 
 void spec_init(spec_t *s)
 {
@@ -10,6 +11,7 @@ void spec_init(spec_t *s)
     s->ref_db = -20.0f; s->range_db = 90.0f; s->marker_x = -1; s->avg_k = 0.35f;
     s->band_x0 = s->band_x1 = -1;
     s->guide_x[0] = s->guide_x[1] = -1;
+    spec_set_wf_gamma(s, 1.0f);
 }
 
 static uint8_t level(const spec_t *s, float db)
@@ -29,8 +31,14 @@ void spec_push(spec_t *s, const float *col_db)
      * sandpaper. (From GALENA SDR by Selenium2106.) */
     for (int i = 0; i < SPEC_W; ++i) {
         const float l = s->avg_db[i > 0 ? i - 1 : i], c = s->avg_db[i], r = s->avg_db[i < SPEC_W - 1 ? i + 1 : i];
-        s->wf[s->wf_head][i] = level(s, 0.25f * l + 0.5f * c + 0.25f * r + s->wf_gain_db);
+        s->wf[s->wf_head][i] = s->wf_lut[level(s, 0.25f * l + 0.5f * c + 0.25f * r + s->wf_gain_db)];
     }
+}
+
+void spec_set_wf_gamma(spec_t *s, float gamma)
+{
+    for (int v = 0; v < 256; ++v)
+        s->wf_lut[v] = (uint8_t)lroundf(255.0f * powf((float)v / 255.0f, gamma));
 }
 
 static int s_pal_id;

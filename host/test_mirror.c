@@ -306,6 +306,17 @@ int main(void)
         send('G', NULL, 0); send('Z', NULL, 0);
         rq = mirror_plan_request(pb, &pn); CHECK(rq == 1, "one request at a time: the first stands");
         CHECK(mirror_plan_request(pb, &pn) == 0, "and the second was dropped");
+        {   /* 'U': the PC's clock, i64 ms LE; taken once; a short frame is ignored */
+            int64_t t = 0;
+            CHECK(!mirror_take_clock(&t), "no clock before a U frame");
+            const int64_t want = 1798279200123LL;                          /* 2026-12-26 10:40:00.123 */
+            uint8_t u[8]; for (int i = 0; i < 8; ++i) u[i] = (uint8_t)((uint64_t)want >> (8 * i));
+            send('U', u, 8);
+            CHECK(mirror_take_clock(&t) && t == want, "U hands over the clock");
+            CHECK(!mirror_take_clock(&t), "the clock is taken once");
+            send('U', u, 7);
+            CHECK(!mirror_take_clock(&t), "a short U frame is ignored");
+        }
         /* the memories: J reads, K writes (a blob of 642 bytes), the reply is k */
         send('J', NULL, 0);
         rq = mirror_plan_request(pb, &pn); CHECK(rq == 4, "J is a memory read request (%d)", rq);

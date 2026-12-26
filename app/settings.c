@@ -100,7 +100,7 @@ void settings_defaults(settings_t *s)
     s->bright_min = 20; s->bright_max = 50;           /* stock power-on 50 % */
     s->reduce_time = 0; s->sleep_time = 0; s->lcd_sleep = 0;
     s->fft_ave = 3; s->fft_scale = 60; s->fft_color = 0;
-    s->pan_percent = 50; s->wtf_delay = 1; s->wtf_gain = 50;
+    s->pan_percent = 50; s->wtf_delay = 1; s->wtf_gain = 50; s->wtf_gamma = 10;
     s->zoom = 1;
     s->decoder = DEC_OFF; s->min_snr = -20;
     s->rtty_baud_i = 3; s->rtty_shift_i = 5; s->rtty_rev = 2;   /* Auto: found from the signal */
@@ -189,6 +189,8 @@ void settings_sanitize(settings_t *s)
     if (abs(s->tc_kx) < TC_K_MIN || abs(s->tc_kx) > TC_K_MAX || abs(s->tc_ox) > TC_O_MAX) { s->tc_kx = 4096; s->tc_ox = 0; }
     if (abs(s->tc_ky) < TC_K_MIN || abs(s->tc_ky) > TC_K_MAX || abs(s->tc_oy) > TC_O_MAX) { s->tc_ky = 4096; s->tc_oy = 0; }
     CLAMP(s->pan_percent, 10, 90); CLAMP(s->wtf_delay, 0, 10); CLAMP(s->wtf_gain, 0, 100);
+    if (s->wtf_gamma == 0) s->wtf_gamma = 10;                 /* older records: linear */
+    CLAMP(s->wtf_gamma, 5, 20);
     if (!zoom_wide(s->zoom) && !zoom_narrow(s->zoom) && s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
     if (s->decoder >= DEC_COUNT) s->decoder = DEC_OFF;
     CLAMP(s->rtc_trim_dppm, -2000, 2000);

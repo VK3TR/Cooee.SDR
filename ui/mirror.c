@@ -88,6 +88,9 @@ void mirror_close(void)
     if (s_last_q.down) { touch_ev_t up = s_last_q; up.down = 0; queue_touch(up); }   /* never leave a press held */
 }
 
+static volatile int64_t s_clock_ms;             /* 'U': the PC's UTC, taken by the main loop */
+static volatile bool s_clock_req;
+
 static void handle(uint8_t type, const uint8_t *p, uint32_t n)
 {
     switch (type) {
@@ -119,6 +122,13 @@ static void handle(uint8_t type, const uint8_t *p, uint32_t n)
         break;
     case 'M':
         if (n >= 1) s_spk_mute = p[0] != 0;
+        break;
+    case 'U':
+        if (n >= 8 && !s_clock_req) {
+            uint64_t v = 0;
+            for (int i = 7; i >= 0; --i) v = v << 8 | p[i];
+            s_clock_ms = (int64_t)v; barrier(); s_clock_req = true;
+        }
         break;
     case 'G': if (!s_plan_req) s_plan_req = 1; break;
     case 'J': if (!s_plan_req) s_plan_req = 4; break;
@@ -360,6 +370,13 @@ bool mirror_wheel(int *x, int *y, int *detents)
 bool mirror_speaker_muted(void) { return s_active && s_spk_mute; }
 
 bool mirror_plan_pending(void) { return s_plan_req != 0; }
+
+bool mirror_take_clock(int64_t *utc_ms)
+{
+    if (!s_clock_req) return false;
+    *utc_ms = s_clock_ms; barrier(); s_clock_req = false;
+    return true;
+}
 
 int mirror_plan_request(uint8_t *blob, int *n)
 {

@@ -271,6 +271,17 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   overruns; band noise gave ~1 character a minute after the 0.5 confidence cut ("unsure"
   counts the dropped ones; 15-20 a minute without it). Host test: the C port matches
   Python (same text on 2960 clips), and a minute of text streams exactly at +10 dB.
+- **Display and touch noise (issue #18, 2026-12-26):** console `emi N` switches each possible
+  source off (1 touch chip hibernated, 2/4/6 display SPI /4 /8 /16, 8 nothing drawn, 16 panel
+  asleep, 32 backlight off, 64 the stock 62.5 kHz backlight PWM, 128 250 Hz PWM). 160 kHz I/Q
+  over USB audio, 3 s per case, each case twice interleaved, at 150 kHz, 600 kHz, 1.85, 3.6
+  and 7.15 MHz, outdoor antenna. Only the backlight's PWM mattered: at the stock 62.5 kHz
+  (50 % brightness) a line 28 dB over the floor at 62.53 kHz and spurs on 1.3-2 % of the band
+  at 1.85 MHz (0.2-0.3 % with it off). Solid at 100 % (compare past the period) and PWM at
+  1 kHz both match "off"; 250 Hz is no better than 1 kHz. Touch, SPI clock, drawing and panel
+  sleep: no change beyond the band's drift (a telescopic antenna next to the panel may still
+  pick the touch panel up). Now: PWM 1 kHz, 100 % solid, and the power button's screen-off
+  puts the panel to sleep, stops drawing and hibernates the touch chip.
 - **Flash bank 2:** the ROM DFU bootloader hangs erasing 0x08100000 and up (2026-12-15,
   a 1.19 MB image: 70 min at 1 USB transfer/s, then stuck; `usbreset 0483:df11` frees
   the bootloader). Erasing only sector 8 hangs the same way. The bank itself is sound:

@@ -34,7 +34,9 @@
  *   'Z' reset   (no payload, version 3) back to the built-in lists; answered by 'g'
  *   'W' wheel   u16 x, y, i8 detents (version 2): the mouse wheel at a screen
  *               point. Over a frequency digit it steps that digit; elsewhere it
- *               turns the tuning knob. Pages seeing version 1 send 'E' instead. */
+ *               turns the tuning knob. Pages seeing version 1 send 'E' instead.
+ *   'U' clock   i64 UTC, ms since 1970-01-01 (version 3): set the radio's clock and
+ *               RTC from the PC. Firmware before it ignores the frame. */
 #ifndef MIRROR_H
 #define MIRROR_H
 #include <stdint.h>
@@ -79,6 +81,7 @@ bool mirror_speaker_muted(void);                     /* the page asked for the r
 /* band plan and memory requests from the page: 0 none, 1 plan read, 2 plan write (*blob, *n), 3 plan reset,
  * 4 memories read, 5 memories write (*blob, *n); one at a time */
 bool mirror_plan_pending(void);                      /* a request waits (take it with mirror_plan_request) */
+bool mirror_take_clock(int64_t *utc_ms);             /* the PC sent its clock ('U'): true once, with the time */
 int  mirror_plan_request(uint8_t *blob, int *n);
 void mirror_plan_reply(bool ok, const uint8_t *blob, int n);     /* the 'g' frame */
 void mirror_mem_reply(bool ok, const uint8_t *blob, int n);      /* the 'k' frame */

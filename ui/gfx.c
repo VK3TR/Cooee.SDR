@@ -14,6 +14,8 @@ static bool s_tap_only;
 
 void gfx_init(void) {}
 void gfx_mirror_only(bool on) { s_tap_only = on; }
+static bool s_panel_off;
+void gfx_panel_off(bool on) { s_panel_off = on; }
 
 void gfx_rows(int x, int y, int w, int h, gfx_row_fn fn, void *ctx)
 {
@@ -23,7 +25,7 @@ void gfx_rows(int x, int y, int w, int h, gfx_row_fn fn, void *ctx)
     if (y + h > LCD_H) h = LCD_H - y;
     if (w <= 0 || h <= 0) return;
     const gfx_tap_fn tap = gfx_tap;
-    if (s_tap_only) {                                  /* the PC only: nothing to the panel */
+    if (s_tap_only || s_panel_off) {                   /* the PC only: nothing to the panel */
         if (!tap) return;
         const int rows_per = STRIP_PIXELS / w;
         for (int r = 0; r < h; ) {

@@ -1945,6 +1945,7 @@ static void apply_settings(void)
     if (CH(fft_color)) s_spec.pal_id = s_set.fft_color;
     if (CH(invert) && !s_flash_until) ili9488_invert(s_set.invert);   /* a long press on VISUAL; a flash ends in it */
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
+    if (CH(wtf_gamma)) spec_set_wf_gamma(&s_spec, (float)s_set.wtf_gamma / 10.0f);
     if (CH(mycall)) ftx_rx_set_mycall(s_set.mycall);
     if (CH(zoom) && !zoom_wide(s_set.zoom)) wide_mem(false);   /* before a decoder starts again */
     if (CH(decoder) || (s_set.decoder == DEC_SONDE && CH(sonde_type)) || (s_set.decoder == DEC_ISM && CH(ism_bw)) || (s_set.decoder == DEC_CW && CH(cw_deep)) || (s_set.decoder == DEC_RTTY && CH(rtty_deep)) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
@@ -2165,6 +2166,43 @@ static void audio_to_scale(float *cols)
     for (int i = 0; i < SPEC_COLS; ++i) cols[i] += g;
 }
 
+/* console "emi N" (bench, issue #18): switch the display's and the touch panel's possible noise
+ * sources off one by one. Bits: 1 touch chip hibernated (not polled), 2-6 the display SPI clock
+ * divided by 4 / 8 / 16 (bits 1-2 = MBR), 8 nothing drawn to the panel (the mirror still gets it),
+ * 16 the panel in sleep, 32 the backlight off. The main loop applies it (s_emi_req). */
+/* set the UTC clock and the RTC to t (ms since 1970) from the console or the browser page */
+static void set_clock_from(int64_t t, const char *src)
+{
+    const int64_t DAY = 86400000, now = utc_now_ms();
+    utc_set_ms(t); s_clock_set = true;         /* applied at the next 1 kHz tick: write t, not utc_now_ms() */
+    bool r = rtc_write_ms(t);
+    const int64_t off = now - t;               /* newlib-nano printf: no %lld; a date change is days off */
+    if (off > DAY || off < -DAY) rtt_printf("clock and date set from %s (was %+ld days off)%s\n", src, (long)(off / DAY), r ? ", RTC updated" : ", no RTC");
+    else rtt_printf("clock set from %s (was %+ld ms off)%s\n", src, (long)off, r ? ", RTC updated" : ", no RTC");
+}
+
+/* Screen off (a short press of the power button), quiet (issue #18): the backlight off, nothing sent
+ * to the panel (the screen mirror still gets it), the panel asleep and the touch chip hibernated (only
+ * a reset wakes it, so a touch does not wake the screen: the power button does). On waking, the panel
+ * first, then the touch chip (its reset and 300 ms boot: the splash covers it). */
+static void screen_quiet(bool dark, bool *tid, ft6x36_info_t *ti)
+{
+    if (dark) {
+        lcd_backlight(0);
+        gfx_panel_off(true);
+        ili9488_sleep(true);
+        if (*tid) touch_i2c_write(0xA5, 0x03);
+    } else {
+        ili9488_sleep(false);
+        gfx_panel_off(false);
+        *tid = ft6x36_init(ti);
+    }
+    rtt_printf("screen %s\n", dark ? "off (panel asleep, touch hibernated)" : "on");
+}
+
+static volatile uint16_t s_emi_req;
+static uint8_t s_emi;
+
 static void console_request(int rc, int32_t ra, int32_t ra2)
 {
     switch (rc) {
@@ -2191,11 +2229,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
             if (now - t >  DAY / 2) t += DAY;
             if (t < 0) t += DAY;
         }
-        utc_set_ms(t); s_clock_set = true;     /* applied at the next 1 kHz tick: write t, not utc_now_ms() */
-        bool r = rtc_write_ms(t);
-        const int64_t off = now - t;           /* newlib-nano printf: no %lld; a date change is days off */
-        if (off > DAY || off < -DAY) rtt_printf("clock and date set from host (was %+ld days off)%s\n", (long)(off / DAY), r ? ", RTC updated" : ", no RTC");
-        else rtt_printf("clock set from host (was %+ld ms off)%s\n", (long)off, r ? ", RTC updated" : ", no RTC");
+        set_clock_from(t, "host");
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
@@ -2219,13 +2253,14 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
 #endif
 #if COOEE_CNR
     case CMD_NRBENCH: nr_bench(); rtt_printf("> "); return;
+#endif
     case CMD_AR:                                      /* the power-off prosign, then the audio as set */
         power_off_ar();
         codec_set_output((codec_out_t)s_set.out); codec_set_volume(s_set.volume);
         board_speaker(!mirror_speaker_muted());
         rtt_printf("AR played (%.0f wpm, %.0f Hz)\n> ", (double)AR_WPM, (double)AR_PITCH_HZ);
         return;
-#endif
+    case CMD_EMI: s_emi_req = (uint16_t)(0x100u | (uint32_t)ra); return;   /* the main loop applies it */
     case CMD_HOPTEST: hop_test((int)ra); rtt_printf("> "); return;
     case CMD_IQSHAPE: iq_shape(); rtt_printf("> "); return;
     case CMD_FLASHINFO: {                            /* registers only: nothing is erased or written */
@@ -2807,10 +2842,37 @@ int main(void)
             }
             if (!pwr && pwr_prev && pwr_down) {
                 lcd_off = !lcd_off; pwr_down = false;
+                screen_quiet(lcd_off, &tid, &ti);
                 if (!lcd_off) { ui_splash_show(); splash = true; splash_at = now_ms; last_activity = now_ms; }
                 lcd_backlight(lcd_off ? 0 : s_set.bright_max);
             }
             pwr_prev = pwr;
+        }
+
+        {   /* the browser page's "Sync time": its UTC, if it is a plausible date (2024..2100) */
+            int64_t t;
+            if (mirror_take_clock(&t)) {
+                if (t >= 1704067200000LL && t < 4102444800000LL) set_clock_from(t, "the browser page");
+                else rtt_printf("clock from the browser page refused: out of range\n");
+            }
+        }
+        if (s_emi_req) {                               /* console "emi N" */
+            const uint8_t n = (uint8_t)(s_emi_req & 0xffu), ch = (uint8_t)(n ^ s_emi);
+            s_emi_req = 0; s_emi = n;
+            if (ch & 6u) lcd_bus_set_div((uint8_t)((n >> 1) & 3u));
+            if (ch & 1u) {
+                if (n & 1u) { if (tid) touch_i2c_write(0xA5, 0x03); }         /* hibernate: only a reset wakes it */
+                else tid = ft6x36_init(&ti);                                   /* reset pin, then the stock writes */
+            }
+            if (ch & 16u) ili9488_sleep((n & 16u) != 0);
+            if (ch & 8u) gfx_panel_off((n & 8u) != 0);
+            if ((ch & 24u) && !(n & 24u)) ui_full_redraw();
+            if (ch & 32u) lcd_backlight((n & 32u) ? 0 : s_set.bright_max);
+            if (ch & 192u) lcd_backlight_psc((n & 128u) ? 749u : (n & 64u) ? 2u : 187u);
+            rtt_printf("emi %u: touch %s, SPI /%u, panel drawing %s, panel %s, backlight %s, PWM %s\n> ", n,
+                       (n & 1u) ? "hibernated" : "on", 2u << ((n >> 1) & 3u), (n & 8u) ? "off" : "on",
+                       (n & 16u) ? "asleep" : "awake", (n & 32u) ? "off" : "on",
+                       (n & 128u) ? "250 Hz" : (n & 64u) ? "62.5 kHz (stock)" : "1 kHz");
         }
 
         /* touch (20 ms) */
@@ -2821,12 +2883,13 @@ int main(void)
                 if (vdown) last_activity = now_ms;
                 if (lcd_off && vdown) {
                     lcd_off = false;
+                    screen_quiet(false, &tid, &ti);
                     ui_splash_show(); splash = true; splash_at = now_ms;
                     lcd_backlight(s_set.bright_max);
                 }
                 else { ui_touch_second(false, 0, 0); do_action(ui_touch(vx, vy, vdown)); }
             }
-            else if (tid) {
+            else if (tid && !(s_emi & 1u) && !lcd_off) {   /* screen off: the chip hibernates */
                 static int up_polls, held; static bool was_down;
                 bool raw = ft6x36_poll(&tp);
                 int tx = tp.x, ty = tp.y;                 /* MENU > Touch > Touch calibration */
@@ -2868,7 +2931,7 @@ int main(void)
         if (s_flash_until && (int32_t)(now_ms - s_flash_until) >= 0) { ili9488_invert(s_set.invert); s_flash_until = 0; }
 
         /* backlight: dim after REDUCE TIME, off after SLEEP TIME if LCD SLEEP (stock VISUAL) */
-        if (!lcd_off) {
+        if (!lcd_off && !(s_emi & 32u)) {
             uint32_t idle_s = (now_ms - last_activity) / 1000u;
             uint8_t b = s_set.bright_max;
             if (s_set.reduce_time && idle_s >= s_set.reduce_time) b = s_set.bright_min;

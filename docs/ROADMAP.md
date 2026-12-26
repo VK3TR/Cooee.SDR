@@ -148,6 +148,14 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   G/Q/Z/g and J/K/k; band plan FRAM record at 0x4400, labelled lists, format 2, his format 1
   still read); MENU > Decoders > Map centre (Pacific, Europe, Americas, Oceania). Host-tested;
   the page's blob code checked byte for byte against the C export
+- ✅ Display noise (issue #18): backlight PWM 62.5 kHz -> 1 kHz and solid at 100 % (its lines
+  and spurs at LF and 160 m gone, bench); screen off with the power button: panel asleep, no
+  drawing, touch chip hibernated (the power button wakes it); console `emi` for the bench.
+  GALENA's slower display SPI ("EMI bus") measured: no difference, not taken
+- ✅ MENU / DSP lists page when they hold more than 8 rows (More / Back, the knob turns the page);
+  Spectrum's Stations and Station knob had been off the screen
+- ✅ MENU > Spectrum > Waterfall gamma (0.5-2.0, a lookup table; idea from GALENA SDR) and the
+  browser page's Sync time (mirror frame 'U'; from GALENA's web console)
 - ✅ Freq correction shown in ppm (stored as before, Hz at 100 MHz = 0.01 ppm); measured on
   the bench (issue #22): it moves the tuner and scales with frequency, within 1 Hz from 5 to
   506 MHz; calibration in the wiki

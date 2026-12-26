@@ -23,6 +23,7 @@ typedef struct {
     int     guide_x[2];               /* RTTY tuning guides on the audio scope: mark, space columns, -1 none */
     int     pal_id;                   /* waterfall palette (stock "FFT color") */
     float   wf_gain_db;               /* waterfall brightness offset (stock "WTF Gain") */
+    uint8_t wf_lut[256];              /* waterfall level -> level after the gamma curve (spec_set_wf_gamma) */
     /* names over the trace (the schedule, ui/stations.c): text from column x, in label row
      * `row` (0 = the top, font_tiny's 14 px each), a tick under it at the station's column
      * col; bright when a signal is there */
@@ -32,6 +33,9 @@ typedef struct {
 
 void spec_init(spec_t *s);
 void spec_push(spec_t *s, const float *col_db);
+/* waterfall contrast: level = x^gamma (x 0..1; 1.0 linear, below brightens weak signals, above
+ * darkens the noise). Rows already drawn keep their look. (Idea from GALENA SDR by Selenium2106.) */
+void spec_set_wf_gamma(spec_t *s, float gamma);
 void spec_draw(spec_t *s, int x, int y, int h_spec, int h_wf);
 void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf);
 #define SPEC_NPAL 5                   /* Inferno, Turbo, Rainbow, Magma, Okabe-Ito */

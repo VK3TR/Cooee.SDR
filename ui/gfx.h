@@ -37,6 +37,8 @@ extern gfx_tap_fn gfx_tap;
 /* true: render and hand strips to the tap only, leave the panel as it is
  * (used to resend the whole screen to the PC without the panel flashing) */
 void gfx_mirror_only(bool on);
+/* the panel gets nothing (screen dark: no SPI traffic); the screen mirror still does */
+void gfx_panel_off(bool on);
 void gfx_rows(int x, int y, int w, int h, gfx_row_fn fn, void *ctx);
 void gfx_fill(int x, int y, int w, int h, gfx_color_t c);
 int  gfx_text(int x, int y, const gfx_font_t *f, const char *s, gfx_color_t fg, gfx_color_t bg);

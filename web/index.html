@@ -74,6 +74,7 @@
   <span id="status">Not connected</span>
   <label>Size <select id="scale"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2" selected>2×</option><option value="fit">Fit</option></select></label>
   <button id="shot" disabled title="Save the screen as a PNG">Screenshot</button>
+  <button id="clock" disabled title="Set the radio's clock to this computer's time (UTC). Needs firmware from 2026-12-26 on.">Sync time</button>
 </header>
 <main>
   <div id="screen-wrap">
@@ -351,6 +352,11 @@
     planPut: (blob) => frame('Q', blob),
     planReset: () => frame('Z', []),
     wheel: (x, y, detents) => frame('W', [x & 255, x >> 8, y & 255, y >> 8, clamp8(detents)]),
+    /* 'U': UTC in ms since 1970 as i64 LE (below 2^53, so plain numbers do) */
+    clock: (ms) => { const b = []; let lo = ms % 4294967296, hi = Math.floor(ms / 4294967296);
+      for (let i = 0; i < 4; ++i) { b.push(lo & 255); lo = Math.floor(lo / 256); }
+      for (let i = 0; i < 4; ++i) { b.push(hi & 255); hi = Math.floor(hi / 256); }
+      return frame('U', b); },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Proto;
   else root.CooeeProto = Proto;
@@ -576,6 +582,7 @@ dec.onhello = (h) => {
   status(`Connected · firmware ${h.rev || '?'}`, 'ok');
   overlay(null); $('shot').disabled = false;
   $('mute').disabled = false;
+  $('clock').disabled = h.version < 3;
   if (h.version >= 3) { memBtns(true); if (!mems) memMsg('Press Load from radio.'); planBtns(true); $('plansave').disabled = $('planopen').disabled = false; if (!plan) planMsg('Press Load from radio.'); }
   else { memMsg('This firmware has no memory transfer.', 'bad'); planMsg('This firmware has no band plan transfer (screen mirror version ' + h.version + ').', 'bad'); }
   if (spkMuted) send(P.mute(true));                /* the radio unmutes on every new session */
@@ -634,7 +641,7 @@ async function disconnect(msg) {
     try { await p.close(); } catch (e) {}
   }
   writer = null;
-  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('mute').disabled = true; planBtns(false); memBtns(false);
+  $('connect').textContent = 'Connect'; $('shot').disabled = true; $('clock').disabled = true; $('mute').disabled = true; planBtns(false); memBtns(false);
   status(msg || 'Not connected');
   if (msg !== 'Not connected') overlay('Disconnected. Press <b>&nbsp;Connect&nbsp;</b> to start again.');
 }
@@ -883,6 +890,15 @@ $('indev').onchange = async () => {
 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
   $('listen').disabled = true; audioMsg('This browser cannot open audio inputs here.', true);
 }
+
+/* ---------------------------------------------------------------- clock */
+$('clock').onclick = () => {
+  const now = Date.now();
+  send(P.clock(now));
+  const was = [$('status').textContent, $('status').className];
+  status('Sent this computer\'s time to the radio: ' + new Date(now).toISOString().slice(11, 19) + ' UTC', 'ok');
+  setTimeout(() => { if ($('status').textContent.startsWith('Sent this')) status(was[0], was[1]); }, 4000);
+};
 
 /* ---------------------------------------------------------------- screenshot */
 $('shot').onclick = () => {

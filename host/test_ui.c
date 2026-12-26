@@ -97,6 +97,17 @@ int main(void)
     ST.batt_pct = 70; ST.agc_gain_db = 20; ST.centre_hz = 7095300; ST.hz_per_col = 160000.0f / SPEC_W / 2;
     ST.now_ms = 1000;
     spec_init(&SP);
+    {   /* waterfall gamma: 1.0 linear; 0.5 brightens a weak level, 2.0 darkens it; ends fixed */
+        CHECK(SP.wf_lut[0] == 0 && SP.wf_lut[64] == 64 && SP.wf_lut[255] == 255, "gamma 1.0 is linear");
+        spec_set_wf_gamma(&SP, 0.5f);
+        CHECK(SP.wf_lut[0] == 0 && SP.wf_lut[64] == 128 && SP.wf_lut[255] == 255, "gamma 0.5: 64 -> %d (128)", SP.wf_lut[64]);
+        spec_set_wf_gamma(&SP, 2.0f);
+        CHECK(SP.wf_lut[64] == 16 && SP.wf_lut[255] == 255, "gamma 2.0: 64 -> %d (16)", SP.wf_lut[64]);
+        float flat[SPEC_W]; for (int i = 0; i < SPEC_W; ++i) flat[i] = SP.ref_db - SP.range_db * 0.75f;   /* level 0.25 */
+        for (int k = 0; k < 40; ++k) spec_push(&SP, flat);
+        CHECK(abs(SP.wf[SP.wf_head][100] - 16) <= 1, "gamma 2.0 applied to a waterfall row: %d (16)", SP.wf[SP.wf_head][100]);
+        spec_set_wf_gamma(&SP, 1.0f);
+    }
     float col[SPEC_W];
     for (int r = 0; r < 140; ++r) {
         for (int i = 0; i < SPEC_W; ++i) col[i] = -100 + 8 * sinf(i * 0.3f + r) + ((i % 97) == 0 ? 50 : 0) + (abs(i - 300) < 3 ? 40 : 0);
@@ -257,6 +268,21 @@ int main(void)
         S.font = GFX_FONT_COOEE; ui_draw(); ui_splash_show(); ppm("splash_cooee"); ui_splash_end();
         S.font = f0; ui_draw(); ui_splash_show(); ppm("splash"); ui_splash_end(); ui_draw();
         CHECK(gfx_font_get() == f0, "font back to %d", f0);
+    }
+    {   /* MENU > Spectrum: 10 rows, more than the 8 that fit: page 1 = rows 0-6 + More, page 2 = Back + rows 7-9 */
+        CAT(MENU_SPECTRUM); ppm("menu_spectrum_p1");
+        const uint8_t j0 = S.stn_jump;
+        ROWT(7); CHECK(S.stn_jump == j0, "slot 7 is More, not a setting");
+        ppm("menu_spectrum_p2");
+        ROWT(3); CHECK(S.stn_jump == !j0, "page 2, slot 3: Station knob toggles (%d)", S.stn_jump);
+        ROWT(3); CHECK(S.stn_jump == j0, "and back");
+        ROWT(0);                                         /* Back: page 1 again */
+        const int g0 = S.wtf_gamma;
+        ROWT(6); ui_encoders(0, 2); CHECK(S.wtf_gamma == g0 + 2, "page 1, row 6: Waterfall gamma +2 by the knob (%d)", S.wtf_gamma);
+        S.stn_jump = 0;
+        ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_draw(); ppm("menu_spectrum_knob");
+        ui_encoders(0, 1); CHECK(S.stn_jump == 1, "the knob to row 9 turns the page: Station knob set (%d)", S.stn_jump);
+        S.wtf_gamma = (uint8_t)g0; S.stn_jump = j0;
     }
     {   /* MENU > Touch > Touch filter (row 0): Low (default), Mid, High, Off, Low */
         CAT(MENU_TOUCH); CHECK(S.touch_filter == 1, "Touch filter default Low (%d)", S.touch_filter);
