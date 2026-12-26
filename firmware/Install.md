@@ -14,8 +14,20 @@ These instructions install a ready-built firmware image on the Malahit receiver
 
 > **Boot loop in images `6698478` to `2748282` (issue #21).** Those images start once
 > after flashing, then loop at the splash screen from every power-on. `a8b2de1` fixes
-> it. If your radio loops: hold the volume knob while you power it on to start it in
-> DFU mode (the screen stays dark), then flash this image.
+> it. To recover a radio that loops:
+>
+> 1. If the radio does not respond to the power button, it must lose all power before
+>    it can start in DFU mode. Do one of these:
+>    - **Let the battery go flat.** Unplug the USB cable and leave the radio until the
+>      screen goes dark. This needs no tools, but it can take some hours. Then hold the
+>      volume knob button while you connect the USB cable, because the radio can start
+>      as soon as it gets power.
+>    - **Disconnect the battery** and unplug the USB cable, then wait about 10 seconds.
+>      This is faster, but it requires you to open the case and de-solder the battery
+>      wire. A switch in the battery wire makes this easier.
+> 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
+>    mode. The screen stays dark; this is correct.
+> 3. Flash `cooee-sdr-a8b2de1.bin` as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
 example `v0.1` or `a8b2de1`.
