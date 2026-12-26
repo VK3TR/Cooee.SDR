@@ -277,7 +277,8 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   option bytes protect nothing (`flashinfo`: RDP 0xAA, all nWRP set, no PCROP or secure
   area), the stock image left it blank, and a test command in the firmware (since
   removed) erased sector 8 in ~0.9 s and wrote and verified 1 KB without errors. The fault is the ROM bootloader's
-  bank 2 erase. The linker script refuses an image over 1 MB until there is another loader.
+  bank 2 erase. The linker script refuses an image over 1 MB until there is another loader;
+  CI shows the image size in each run's summary and warns past 950 KB.
 - **SONDE, iMet-4 and SRS-C50:** the SONDE button on the decoder screen opens SELECT
   RADIOSONDE (RS41, iMet-4, C50; console `dec rs41|imet|c50`). Both are AFSK on FM,
   8N1 bytes (decoders/afsk_uart.c on the same 32 kHz tap): iMet-4 Bell 202 1200 Bd,

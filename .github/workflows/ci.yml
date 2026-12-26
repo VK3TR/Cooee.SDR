@@ -41,6 +41,18 @@ jobs:
         run: |
           arm-none-eabi-gcc --version | head -1
           make -j"$(nproc)" all
+      - name: Image size against the 1 MB ROM DFU limit (warn past 950 KB)
+        run: |
+          # the ROM DFU loader cannot write flash bank 2 (docs/BENCH-BRINGUP.md), so the image must
+          # stay under 1 MB; the linker refuses more. Past 950 KB: a warning, time to make room.
+          size=$(stat -c%s build/malahit.bin)
+          limit=1048576; warn=972800
+          line="Image $size bytes ($((size / 1024)) KB), $(( (limit - size) / 1024 )) KB under the 1 MB ROM DFU limit"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt "$warn" ]; then
+            echo "::warning title=Firmware image past 950 KB::$line. Make room before it reaches 1 MB (compress the big tables, or move data to flash bank 2)."
+          fi
       - name: make smoke
         run: make smoke
       - name: make NN=1 (the neural decoders, not in the image, still build)

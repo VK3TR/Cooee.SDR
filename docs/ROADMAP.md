@@ -148,6 +148,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   G/Q/Z/g and J/K/k; band plan FRAM record at 0x4400, labelled lists, format 2, his format 1
   still read); MENU > Decoders > Map centre (Pacific, Europe, Americas, Oceania). Host-tested;
   the page's blob code checked byte for byte against the C export
+- ✅ CI: the image size against the 1 MB ROM DFU limit in each run's summary, a warning past
+  950 KB (895 KB on 2026-12-26)
 - ✅ CI: the `NN=1` build had passed 1 MB since the station-name schedule (613089e); `NN=1`
   now leaves the schedule out too (1036 KB)
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
