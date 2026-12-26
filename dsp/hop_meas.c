@@ -63,7 +63,7 @@ void hop_meas_arm(hop_meas_t *h, float f_hz, float fs, int iq_swap, int q_invert
 
 void hop_meas_block(hop_meas_t *h, const int16_t *iq, uint32_t frames, uint32_t cyc)
 {
-    if (!h->armed || h->nblk >= HOP_BLKS || frames != HOP_BLK_N) return;
+    if (!h->armed || h->nblk < 0 || h->nblk >= HOP_BLKS || frames != HOP_BLK_N) return;
     int b = h->nblk;
     float pr = h->ph_re, pi = h->ph_im;
     const float cr = h->rot_re, ci = h->rot_im;

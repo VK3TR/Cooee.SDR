@@ -109,7 +109,7 @@ __attribute__((section(".axisram"))) static spec_t s_spec;
 /* stats */
 static volatile uint32_t s_isr_cycles, s_isr_blocks;
 /* HARD > HW Status: the lines on show and what they are computed from (AXI SRAM:
- * DTCM is full; NOLOAD, so cleared at boot) */
+ * DTCM is full; NOLOAD, zeroed by main() at boot) */
 typedef struct {
     ui_hw_t  hw;
     uint32_t blk, cyc, at;           /* ISR counters and time at the last fill */
@@ -2139,9 +2139,26 @@ static void hw_fill(uint32_t now)
 
 int main(void)
 {
+    {   /* our vector table. After a reset the core takes it from the boot address, but when the ROM
+         * DFU bootloader leaves after a flash it jumps here without a reset, VTOR still on its own
+         * table: our interrupts then reach our handlers only through the ROM's, which work from its
+         * data in AXI SRAM. Zeroing that (below) left the radio hanging at its first SysTick after a
+         * flash (issue #21 fix, bench 2026-12-26: VTOR 0x1FFxxxxx at entry after a flash). */
+        extern uint32_t g_pfnVectors[];
+        SCB->VTOR = (uint32_t)g_pfnVectors;
+        __DSB(); __ISB();
+    }
     {   /* ITCM working buffers (linker .itcm_bss, NOLOAD): zero them like .bss */
         extern uint32_t _sitcm[], _eitcm[];
         for (volatile uint32_t *p = _sitcm; p < _eitcm; ++p) *p = 0;
+    }
+    {   /* AXI SRAM statics (linker .axisram, NOLOAD): zero them like .bss too. The startup code
+         * clears only .bss; after a power-on AXI SRAM holds random bits, after a reset whatever
+         * was there. Issue #21: from 6698478 a random s_hop.armed/nblk made the I/Q interrupt
+         * write outside s_hop, so the radio started once after flashing and then looped from
+         * power-on. Flags that must outlive a reset are in the RTC backup registers. */
+        extern uint32_t _saxisram[], _heap_start[];
+        for (volatile uint32_t *p = _saxisram; p < _heap_start; ++p) *p = 0;
     }
     dfu_boot_check();                 /* stock: volume-encoder button held at power-on -> USB DFU */
     clock_init();

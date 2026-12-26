@@ -60,7 +60,7 @@ SECTIONS
   .itcm_bss (NOLOAD) : { . = . + 64; . = ALIGN(8); _sitcm = .; *(.itcm_bss) *(.itcm_bss*) . = ALIGN(8); _eitcm = .; } >ITCM
 
   /* decoder working buffers (ft8_lib waterfall, rings) */
-  .axisram (NOLOAD) : { . = ALIGN(4); *(.axisram) *(.axisram*) . = ALIGN(8); _heap_start = .; } >AXISRAM
+  .axisram (NOLOAD) : { . = ALIGN(4); _saxisram = .; *(.axisram) *(.axisram*) . = ALIGN(8); _heap_start = .; } >AXISRAM   /* main() zeroes _saxisram.._heap_start */
   _heap_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
 
   /* DMA-reachable sample buffers (SAI IQ-in / audio-out) — keep MPU non-cacheable */
