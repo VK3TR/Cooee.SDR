@@ -148,6 +148,7 @@ static volatile bool s_iq_log = true;
 /* settings: what the UI edits, what the hardware has, what FRAM has */
 static settings_t s_set, s_hw, s_saved;
 static bool s_hw_valid, s_save_ok, s_plan_save_ok;
+_Static_assert(BP_BLOB_MAX <= MIRROR_PLAN_MAX && SET_MEM_BLOB_LEN <= MIRROR_PLAN_MAX, "the browser page's blobs must fit a mirror frame");
 static uint32_t s_changed_at;
 static ui_status_t s_st = { .smeter_dbm = -127.0f };   /* the floor until measured (a wide view at boot holds it) */
 static uint32_t s_real_lo;
@@ -2881,8 +2882,8 @@ int main(void)
         if (s_changed_at && (int32_t)(board_millis() - s_changed_at) >= (int32_t)SAVE_DELAY_MS) { s_changed_at = 0; if (memcmp(&s_set, &s_saved, sizeof s_set)) save_settings("auto"); }
         if (splash && board_millis() - splash_at >= SPLASH_MS) { splash = false; ui_splash_end(); }
         {   /* band plan from the browser page: read, write (kept in the FRAM) or reset */
-            BULK_RAM_SECTION static uint8_t pb[MIRROR_PLAN_MAX];
-            int pn = 0, rq = mirror_plan_request(pb, &pn);
+            uint8_t *pb = mirror_plan_pending() ? malloc(MIRROR_PLAN_MAX) : NULL;   /* for the moment (D2 is nearly full) */
+            int pn = 0, rq = pb ? mirror_plan_request(pb, &pn) : 0;
             if (rq) {
                 bool ok = true;
                 if (rq == 4 || rq == 5) {       /* the BAND memories: changed in s_set, saved with the settings */
@@ -2906,6 +2907,7 @@ int main(void)
                 pn = band_plan_export(pb);
                 mirror_plan_reply(ok, pb, pn);
             }
+            free(pb);                     /* no heap: the request waits for the next pass */
         }
         if (mirror_poll()) {              /* the PC needs the whole screen: bring the panel up to date, */
             ui_draw();                    /* then redraw for the PC only (the panel does not flash) */

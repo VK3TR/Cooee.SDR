@@ -36,7 +36,7 @@
   #indev { max-width: 260px; }
   #planbox { width: 100%; max-width: 1320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
   #planbox > summary { cursor: pointer; font-weight: 600; color: var(--dim); }
-  #planbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  .planbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
   #planmsg { color: var(--dim); font-size: 12.5px; }
   #planmsg.ok { color: var(--ok); } #planmsg.bad { color: var(--bad); }
   #plangrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
@@ -103,7 +103,7 @@
   <div id="audiomsg"></div>
   <details id="planbox">
     <summary>Band plan: the decoders’ standard frequencies (needs firmware with screen mirror version 3)</summary>
-    <div id="planbar">
+    <div class="planbar">
       <button id="planget" disabled>Load from radio</button>
       <button id="planput" class="primary" disabled>Send to radio</button>
       <button id="planreset" disabled title="Put the radio's built-in lists back">Reset radio to defaults</button>
@@ -120,7 +120,7 @@
   </details>
   <details id="membox">
     <summary>Memories: the 64 BAND memories (needs firmware with screen mirror version 3)</summary>
-    <div id="planbar">
+    <div class="planbar">
       <button id="memget" disabled>Load from radio</button>
       <button id="memput" class="primary" disabled>Send to radio</button>
       <button id="memsave" disabled title="Save the memories on this computer as a file">Save file…</button>
@@ -257,33 +257,50 @@
   }
   const clamp8 = (v) => Math.max(-127, Math.min(127, v | 0)) & 255;
 
-  /* the band plan blob (app/band_plan.c): format 1; 13 lists of (Hz u32, mode u8), then NAVTEX and WEFAX lists of Hz */
+  /* the band plan blob (app/band_plan.c): format 2, labelled lists: u8 2, u8 count, then per list
+     u8 decoder (DEC_* in app/settings.h), u8 kind (0: u32 Hz + u8 mode; 1: u32 Hz), u8 n, entries.
+     Format 1 (no labels, the 15 lists in this order) is still read. */
   const MODES = ['AM', 'LSB', 'USB', 'NFM', 'WFM', 'CW', 'SAM'];
   const PLAN_GROUPS = [
-    { id: 'FT8', cap: 12 }, { id: 'FT4', cap: 12 }, { id: 'WSPR', cap: 12 }, { id: 'CW', cap: 12 }, { id: 'RTTY', cap: 12 }, { id: 'SSTV', cap: 12 },
-    { id: 'APRS', cap: 1 }, { id: 'AIS', cap: 1 }, { id: 'MESH', cap: 1 }, { id: 'HORUS', cap: 1 }, { id: 'SONDE', cap: 1 }, { id: 'POCSAG', cap: 1 }, { id: 'ISM', cap: 1 },
-    { id: 'NAVTEX', cap: 10, nomode: true }, { id: 'WEFAX', cap: 10, nomode: true },
+    { id: 'FT8', dec: 3, cap: 12 }, { id: 'FT4', dec: 4, cap: 12 }, { id: 'WSPR', dec: 5, cap: 12 }, { id: 'CW', dec: 1, cap: 12 }, { id: 'RTTY', dec: 2, cap: 12 }, { id: 'SSTV', dec: 11, cap: 12 },
+    { id: 'APRS', dec: 8, cap: 1 }, { id: 'AIS', dec: 9, cap: 1 }, { id: 'MESH', dec: 12, cap: 1 }, { id: 'HORUS', dec: 7, cap: 1 }, { id: 'SONDE', dec: 6, cap: 1 }, { id: 'POCSAG', dec: 10, cap: 1 }, { id: 'ISM', dec: 16, cap: 1 },
+    { id: 'NAVTEX', dec: 13, cap: 10, nomode: true }, { id: 'WEFAX', dec: 14, cap: 10, nomode: true },
   ];
   function planParse(b) {                           /* Uint8Array -> [{ id, cap, nomode, items: [{hz, mode}] }] or null */
     let r = 0;
     const u32 = () => { const v = (b[r] | b[r + 1] << 8 | b[r + 2] << 16 | b[r + 3] << 24) >>> 0; r += 4; return v; };
-    if (!b || b.length < 1 || b[r++] !== 1) return null;
+    const list = (nomode, n) => { const items = []; for (let i = 0; i < n; ++i) { const hz = u32(); items.push({ hz, mode: nomode ? 2 : b[r++] }); } return items; };
+    if (!b || b.length < 2) return null;
+    const fmt = b[r++], got = {};
+    if (fmt === 1) {
+      for (const g of PLAN_GROUPS) {
+        if (r >= b.length) return null;
+        const n = b[r++];
+        if (n > g.cap || r + n * (g.nomode ? 4 : 5) > b.length) return null;
+        got[g.id] = list(g.nomode, n);
+      }
+    } else if (fmt === 2) {
+      const nl = b[r++];
+      for (let k = 0; k < nl; ++k) {
+        if (r + 3 > b.length) return null;
+        const dec = b[r], kind = b[r + 1], n = b[r + 2]; r += 3;
+        if (kind > 1 || r + n * (kind ? 4 : 5) > b.length) return null;
+        const g = PLAN_GROUPS.find((x) => x.dec === dec && !!x.nomode === (kind === 1));
+        const items = list(kind === 1, n);
+        if (g && n <= g.cap) got[g.id] = items;     /* a list this page does not know: left out */
+      }
+    } else return null;
+    if (r !== b.length) return null;
     const out = [];
-    for (const g of PLAN_GROUPS) {
-      if (r >= b.length) return null;
-      const n = b[r++], items = [];
-      if (n > g.cap || r + n * (g.nomode ? 4 : 5) > b.length) return null;
-      for (let i = 0; i < n; ++i) { const hz = u32(); items.push({ hz, mode: g.nomode ? 2 : b[r++] }); }
-      out.push({ id: g.id, cap: g.cap, nomode: !!g.nomode, items });
-    }
-    return r === b.length ? out : null;
+    for (const g of PLAN_GROUPS) { if (!got[g.id]) return null; out.push({ id: g.id, cap: g.cap, nomode: !!g.nomode, items: got[g.id] }); }
+    return out;
   }
   function planBuild(groups) {                      /* the other way; throws on what the radio would refuse */
-    const o = [1];
+    const o = [2, groups.length];
     groups.forEach((g, gi) => {
       const meta = PLAN_GROUPS[gi], n = g.items.length;
       if (n > meta.cap || (meta.cap === 1 && n !== 1) || (meta.nomode && n < 1)) throw new Error(`${meta.id}: ${meta.cap === 1 ? 'needs exactly one frequency' : n < 1 ? 'needs at least one frequency' : 'too many entries (max ' + meta.cap + ')'}`);
-      o.push(n);
+      o.push(meta.dec, meta.nomode ? 1 : 0, n);
       for (const it of g.items) {
         const hz = Math.round(it.hz);
         if (!(hz >= 50000 && hz <= 2000000000)) throw new Error(`${meta.id}: ${hz / 1000} kHz is outside 50 kHz – 2 GHz`);

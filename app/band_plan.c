@@ -2,6 +2,7 @@
 #include "band_plan.h"
 #include "settings.h"
 #include <math.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -134,10 +135,10 @@ const uint32_t *band_plan_list(int dec, int *n)
 {
     ensure();
     switch (dec) {
-    case DEC_NCDXF:  *n = (int)(sizeof NCDXF_HZ / sizeof NCDXF_HZ[0]); return NCDXF_HZ;
-    case DEC_WWV:    *n = (int)(sizeof WWV_HZ / sizeof WWV_HZ[0]); return WWV_HZ;
     case DEC_NAVTEX: *n = NX.n; return NX.hz;
     case DEC_WEFAX:  *n = WF.n; return WF.hz;
+    case DEC_NCDXF:  *n = (int)(sizeof NCDXF_HZ / sizeof NCDXF_HZ[0]); return NCDXF_HZ;   /* fixed: the beacon schedule */
+    case DEC_WWV:    *n = (int)(sizeof WWV_HZ / sizeof WWV_HZ[0]); return WWV_HZ;         /* fixed: the standard carriers */
     default: *n = 0; return NULL;
     }
 }
@@ -145,26 +146,34 @@ const uint32_t *band_plan_list(int dec, int *n)
 /* the mode the list's frequencies are dials for */
 static uint8_t list_mode(int dec) { return dec == DEC_NCDXF ? DM_CW : dec == DEC_WWV ? DM_AM : DM_USB; }
 
-/* blob: u8 format (1); then for each of the 13 frequency lists (FT8 FT4 WSPR CW RTTY SSTV APRS AIS
- * MESH HORUS SONDE POCSAG ISM): u8 count, count x (u32 Hz LE, u8 mode DM_*); then NAVTEX and WEFAX:
- * u8 count, count x u32 Hz LE. The single-channel services have exactly one entry. */
-#define BP_FORMAT 1
+/* blob, format 2: u8 format (2), u8 number of lists, then each list: u8 decoder (DEC_*), u8 kind
+ * (0: u32 Hz LE + u8 mode DM_* per entry; 1: u32 Hz LE per entry, the NAVTEX / WEFAX lists, USB),
+ * u8 count, the entries. Labelled lists, so that a decoder added later does not make stored lists
+ * unreadable: a list the radio does not know is skipped, and one the blob leaves out keeps what
+ * the radio has (the defaults, when loaded from the FRAM). The single-channel services have
+ * exactly one entry, NAVTEX / WEFAX at least one. Format 1 (DL8LDN's first: the 13 lists then
+ * NAVTEX and WEFAX, in BPG order, no labels) is still read. */
+#define BP_FORMAT 2
+static const uint8_t BPG_DEC[BPG_NG] = { DEC_FT8, DEC_FT4, DEC_WSPR, DEC_CW, DEC_RTTY, DEC_SSTV, DEC_APRS,
+                                         DEC_AIS, DEC_MESH, DEC_HORUS, DEC_SONDE, DEC_POCSAG, DEC_ISM };
+_Static_assert(2 + (BPG_NG + 2) * 3 + BPG_APRS * BP_CAP * 5 + (BPG_NG - BPG_APRS) * 5 + 2 * BP_LCAP * 4 <= BP_BLOB_MAX,
+               "BP_BLOB_MAX too small for the biggest blob");
+_Static_assert(16 + BP_BLOB_MAX <= BP_FRAM_SIZE, "the blob must fit the FRAM area");
+static void put32(uint8_t *o, uint32_t v) { for (int k = 0; k < 4; ++k) o[k] = (uint8_t)(v >> (8 * k)); }
+
 int band_plan_export(uint8_t *o)
 {
     ensure();
     int w = 0;
-    o[w++] = BP_FORMAT;
+    o[w++] = BP_FORMAT; o[w++] = BPG_NG + 2;
     for (int g = 0; g < BPG_NG; ++g) {
-        o[w++] = G[g].n;
-        for (int i = 0; i < G[g].n; ++i) {
-            for (int k = 0; k < 4; ++k) o[w++] = (uint8_t)(G[g].e[i].hz >> (8 * k));
-            o[w++] = G[g].e[i].mode;
-        }
+        o[w++] = BPG_DEC[g]; o[w++] = 0; o[w++] = G[g].n;
+        for (int i = 0; i < G[g].n; ++i, w += 5) { put32(o + w, G[g].e[i].hz); o[w + 4] = G[g].e[i].mode; }
     }
     const lst_t *L[2] = { &NX, &WF };
     for (int l = 0; l < 2; ++l) {
-        o[w++] = L[l]->n;
-        for (int i = 0; i < L[l]->n; ++i) for (int k = 0; k < 4; ++k) o[w++] = (uint8_t)(L[l]->hz[i] >> (8 * k));
+        o[w++] = l ? DEC_WEFAX : DEC_NAVTEX; o[w++] = 1; o[w++] = L[l]->n;
+        for (int i = 0; i < L[l]->n; ++i, w += 4) put32(o + w, L[l]->hz[i]);
     }
     return w;
 }
@@ -172,42 +181,83 @@ int band_plan_export(uint8_t *o)
 static bool hz_ok(uint32_t hz) { return hz >= 50000u && hz <= 2000000000u; }
 static uint32_t rd32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 
+/* one list at b[*r] into the copies: g = BPG index (Hz + mode) or BPG_NG + 0/1 (NAVTEX/WEFAX, Hz) */
+static bool take_list(const uint8_t *b, int len, int *r, int g, int n, grp_t *tg, lst_t *tl)
+{
+    if (g < BPG_NG) {
+        const bool single = g >= BPG_APRS;
+        if (n > BP_CAP || (single && n != 1) || *r + 5 * n > len) return false;
+        memset(&tg[g], 0, sizeof tg[g]);
+        tg[g].n = (uint8_t)n;
+        for (int i = 0; i < n; ++i, *r += 5) {
+            const uint32_t hz = rd32(b + *r);
+            if (!hz_ok(hz) || b[*r + 4] >= DM_COUNT) return false;
+            tg[g].e[i].hz = hz; tg[g].e[i].mode = b[*r + 4];
+        }
+        return true;
+    }
+    lst_t *t = &tl[g - BPG_NG];
+    if (n < 1 || n > BP_LCAP || *r + 4 * n > len) return false;
+    memset(t, 0, sizeof *t);
+    t->n = (uint8_t)n;
+    for (int i = 0; i < n; ++i, *r += 4) {
+        const uint32_t hz = rd32(b + *r);
+        if (!hz_ok(hz)) return false;
+        t->hz[i] = hz;
+    }
+    return true;
+}
+
+static bool import_into(const uint8_t *b, int len, grp_t *tg, lst_t *tl);
 bool band_plan_import(const uint8_t *b, int len)
 {
     ensure();
-    BULK_RAM_SECTION static grp_t tg[BPG_NG];
-    BULK_RAM_SECTION static lst_t tl[2];
+    /* the copies are checked whole before the live tables change; from the heap for the moment
+     * (D2 is nearly full), so no heap: refused, nothing changes */
+    if (len < 1) return false;
+    struct { grp_t tg[BPG_NG]; lst_t tl[2]; } *t = malloc(sizeof *t);
+    if (!t) return false;
+    const bool ok = import_into(b, len, t->tg, t->tl);
+    if (ok) { memcpy(G, t->tg, sizeof G); NX = t->tl[0]; WF = t->tl[1]; }
+    free(t);
+    return ok;
+}
+
+static bool import_into(const uint8_t *b, int len, grp_t *tg, lst_t *tl)
+{
+    memcpy(tg, G, sizeof G); tl[0] = NX; tl[1] = WF;        /* a list left out keeps what the radio has */
     int r = 0;
-    if (len < 1 || b[r++] != BP_FORMAT) return false;
-    for (int g = 0; g < BPG_NG; ++g) {
-        if (r >= len) return false;
-        int n = b[r++];
-        const bool single = g >= BPG_APRS;
-        if (n > BP_CAP || (single && n != 1) || r + 5 * n > len) return false;
-        memset(&tg[g], 0, sizeof tg[g]);
-        tg[g].n = (uint8_t)n;
-        for (int i = 0; i < n; ++i, r += 5) {
-            uint32_t hz = rd32(b + r);
-            if (!hz_ok(hz) || b[r + 4] >= DM_COUNT) return false;
-            tg[g].e[i].hz = hz; tg[g].e[i].mode = b[r + 4];
+    const int fmt = b[r++];
+    if (fmt == 1) {                                         /* positional: all 15 lists in BPG order */
+        for (int g = 0; g < BPG_NG + 2; ++g) {
+            if (r >= len) return false;
+            const int n = b[r++];
+            if (!take_list(b, len, &r, g, n, tg, tl)) return false;
         }
-    }
-    for (int l = 0; l < 2; ++l) {
+    } else if (fmt == BP_FORMAT) {
         if (r >= len) return false;
-        int n = b[r++];
-        if (n < 1 || n > BP_LCAP || r + 4 * n > len) return false;
-        memset(&tl[l], 0, sizeof tl[l]);
-        tl[l].n = (uint8_t)n;
-        for (int i = 0; i < n; ++i, r += 4) {
-            uint32_t hz = rd32(b + r);
-            if (!hz_ok(hz)) return false;
-            tl[l].hz[i] = hz;
+        const int nl = b[r++];
+        uint32_t seen = 0;
+        for (int k = 0; k < nl; ++k) {
+            if (r + 3 > len) return false;
+            const int dec = b[r], kind = b[r + 1], n = b[r + 2];
+            r += 3;
+            if (kind > 1) return false;
+            int g = -1;
+            for (int i = 0; i < BPG_NG; ++i) if (BPG_DEC[i] == dec) g = i;
+            if (dec == DEC_NAVTEX) g = BPG_NG;
+            if (dec == DEC_WEFAX) g = BPG_NG + 1;
+            if (g < 0) {                                    /* not a list this firmware has: skip it */
+                r += n * (kind ? 4 : 5);
+                if (r > len) return false;
+                continue;
+            }
+            if ((g < BPG_NG) != (kind == 0) || (seen >> g & 1u)) return false;   /* wrong kind, or twice */
+            seen |= 1u << g;
+            if (!take_list(b, len, &r, g, n, tg, tl)) return false;
         }
-    }
-    if (r != len) return false;
-    memcpy(G, tg, sizeof G);
-    NX = tl[0]; WF = tl[1];
-    return true;
+    } else return false;
+    return r == len;
 }
 
 /* FRAM record: magic, version, length, CRC32, blob */
@@ -226,20 +276,25 @@ set_load_t band_plan_load(set_read_fn rd)
         }
         return SET_BLANK;
     }
-    BULK_RAM_SECTION static uint8_t buf[BP_BLOB_MAX];
-    if (h.version != 1 || h.len == 0 || h.len > sizeof buf) return SET_BAD_CRC;
-    if (!rd(BP_FRAM_ADDR + sizeof h, buf, h.len)) return SET_IO_ERROR;
-    if (settings_crc32(buf, h.len) != h.crc || !band_plan_import(buf, (int)h.len)) return SET_BAD_CRC;
-    return SET_LOADED;
+    if ((h.version != 1 && h.version != 2) || h.len == 0 || h.len > BP_BLOB_MAX) return SET_BAD_CRC;
+    uint8_t *buf = malloc(BP_BLOB_MAX);                    /* boot only: from the heap (D2 is nearly full) */
+    if (!buf) return SET_IO_ERROR;
+    set_load_t res = SET_LOADED;
+    if (!rd(BP_FRAM_ADDR + sizeof h, buf, h.len)) res = SET_IO_ERROR;
+    else if (settings_crc32(buf, h.len) != h.crc || !band_plan_import(buf, (int)h.len)) res = SET_BAD_CRC;
+    free(buf);
+    return res;
 }
 
 bool band_plan_save(set_write_fn wr)
 {
-    BULK_RAM_SECTION static uint8_t buf[BP_BLOB_MAX];
+    uint8_t *buf = malloc(BP_BLOB_MAX);                    /* from the heap for the moment */
+    if (!buf) return false;
     int n = band_plan_export(buf);
-    bp_hdr_t h = { BP_MAGIC, 1, (uint32_t)n, settings_crc32(buf, (uint32_t)n) };
-    if (!wr(BP_FRAM_ADDR + sizeof h, buf, (uint32_t)n)) return false;      /* payload first, header last */
-    return wr(BP_FRAM_ADDR, &h, sizeof h);
+    bp_hdr_t h = { BP_MAGIC, 2, (uint32_t)n, settings_crc32(buf, (uint32_t)n) };
+    bool ok = wr(BP_FRAM_ADDR + sizeof h, buf, (uint32_t)n) && wr(BP_FRAM_ADDR, &h, sizeof h);   /* payload first, header last */
+    free(buf);
+    return ok;
 }
 
 /* NAVTEX / WEFAX: the listed frequency nearest hz (by ratio) */

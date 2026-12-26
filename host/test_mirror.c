@@ -289,8 +289,8 @@ int main(void)
         unsigned f0 = s_plan_frames;
         mirror_plan_reply(true, blob, bn); loop_draw();
         CHECK(s_plan_frames == f0 + 1 && s_plan_status == 0 && (int)s_plan_len == bn && !memcmp(s_plan, blob, (size_t)bn), "the g frame carries the blob");
-        /* a write: FT8 first entry 7.074 -> 7.075 MHz */
-        { uint32_t f = 7075000u; blob[2] = (uint8_t)f; blob[3] = (uint8_t)(f >> 8); blob[4] = (uint8_t)(f >> 16); blob[5] = (uint8_t)(f >> 24); }
+        /* a write: FT8's first entry (1.840) -> 7.075 MHz, the nearest on 40 m now */
+        { uint32_t f = 7075000u; blob[5] = (uint8_t)f; blob[6] = (uint8_t)(f >> 8); blob[7] = (uint8_t)(f >> 16); blob[8] = (uint8_t)(f >> 24); }   /* format 2: after 2 + 3 header bytes */
         send('Q', blob, bn);
         rq = mirror_plan_request(pb, &pn); CHECK(rq == 2 && pn == bn && !memcmp(pb, blob, (size_t)bn), "Q hands the blob over (%d %d)", rq, pn);
         CHECK(band_plan_import(pb, pn), "the edited blob imports");

@@ -143,6 +143,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Narrow spectrum widths 20 / 10 / 5 kHz from the 32 kHz I/Q tap (shared with its decoders),
   15.6 / 15.6 / 7.8 Hz bins, the scale bottom lowered 7 / 10 dB so the noise floor stays put;
   snap works in ~105 Hz groups then the fine peak or edge; on air 2026-12-26 (+3 % DSP load)
+- ✅ From DL8LDN (issue #16): the decoders' standard frequencies (band plan) and the 64 BAND
+  memories read, edited and written back from the browser page (mirror version 3, frames
+  G/Q/Z/g and J/K/k; band plan FRAM record at 0x4400, labelled lists, format 2, his format 1
+  still read); MENU > Decoders > Map centre (Pacific, Europe, Americas, Oceania). Host-tested;
+  the page's blob code checked byte for byte against the C export
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
   keying (dsp/cw_beep.c, host/test_cw_beep); console `ar` plays it, on the radio 2026-12-26
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB

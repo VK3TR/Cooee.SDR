@@ -359,6 +359,8 @@ bool mirror_wheel(int *x, int *y, int *detents)
 
 bool mirror_speaker_muted(void) { return s_active && s_spk_mute; }
 
+bool mirror_plan_pending(void) { return s_plan_req != 0; }
+
 int mirror_plan_request(uint8_t *blob, int *n)
 {
     int r = s_plan_req;

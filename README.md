@@ -72,7 +72,7 @@ on air. `docs/ROADMAP.md` has the full status.
   the filter, sits near the bottom, so a narrow CW filter stays on scale). Two more views, chosen on
   the info line (or a long press on the scope):
   - **MAP:** a world map (centred on the Pacific; MENU > Decoders > Map centre moves the middle to
-    Europe, the Americas or Oceania), the countries in seven colours with
+    Europe, the Americas or Oceania; by DL8LDN), the countries in seven colours with
     their borders, your locator as a square, and each station heard with a locator in
     the last hour as a dot with its great-circle path to you. Tap to zoom to the
     2-character Maidenhead field there (20 × 10°) with the stations' call signs; drag to
@@ -204,16 +204,19 @@ Controls:
 - The buttons under the screen do the same, and **Reset settings** is the same as holding
   both knobs (it asks first). **Screenshot** saves the screen as a PNG.
 
-Band plan (the page's **Band plan** box, needs mirror version 3):
+Band plan (the page's **Band plan** box, by DL8LDN; needs mirror version 3):
 - **Load from radio** reads the standard frequencies the decoders go to when you pick one
   (FT8, FT4, WSPR, CW, RTTY, SSTV, APRS, AIS, MESH, HORUS, SONDE, POCSAG, ISM, and the NAVTEX
   and WEFAX lists). Edit them (kHz and mode; up to 12 entries per list, 10 for NAVTEX/WEFAX,
   one for the single-channel services) and press **Send to radio**: the radio checks the lists,
   uses them at once and keeps them in the FRAM (own record at 0x4400, next to the settings).
   **Reset radio to defaults** brings the built-in lists back; **Save file / Open file** keep
-  them on the computer as JSON. The amateur band limits are not editable.
+  them on the computer as JSON. The amateur band limits are not editable, nor are the NCDXF
+  beacon and WWV frequencies (the beacon schedule and the standard carriers). The lists travel
+  labelled by decoder, so lists kept by this firmware stay readable when a later one adds a
+  decoder.
 
-Memories (the page's **Memories** box, needs mirror version 3):
+Memories (the page's **Memories** box, by DL8LDN; needs mirror version 3):
 - **Load from radio** reads the 64 BAND memories (4 pages of 16). Edit the frequency (kHz; empty
   = an empty cell), mode and passband (Hz) of any cell, empty or sort a page, and press
   **Send to radio**: the radio checks all 64 cells, takes them at once and saves them with the
@@ -240,8 +243,9 @@ audio, and the speaker mute works. Touch and knob input from the browser is host
 
 ### Storage and reliability
 - Settings and 64 memory channels are kept in the FRAM. They save 4 s after a change
-  and at power-off. The firmware uses its own area of the FRAM and never overwrites
-  data that is not its own.
+  and at power-off. The decoders' standard frequencies, when edited from the browser page,
+  have their own record (0x4400, next to the settings at 0x4000). The firmware uses its own
+  area of the FRAM and never overwrites data that is not its own.
 - The real-time clock runs on the 32 kHz crystal and keeps the time across reboots.
   Set it once with `make settime`, or with the WWV decoder.
 - The radio learns how fast the real-time clock's crystal runs. While the radio is on,

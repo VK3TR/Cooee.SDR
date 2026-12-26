@@ -5,9 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef BULK_RAM_SECTION
-#define BULK_RAM_SECTION                     /* target: D2 SRAM (DTCM is nearly full) */
-#endif
 typedef struct { uint32_t magic, version, len, crc; } hdr_t;
 _Static_assert(sizeof(hdr_t) + sizeof(settings_t) <= SET_FRAM_SIZE, "settings record too big for its FRAM area");
 
@@ -42,10 +39,20 @@ int settings_mem_export(const settings_t *s, uint8_t *o)
     return w;
 }
 
+static bool mem_check(const uint8_t *b, mem_cell_t *t);
 bool settings_mem_import(settings_t *s, const uint8_t *b, int len)
 {
     if (len != SET_MEM_BLOB_LEN || b[0] != 1 || b[1] != SET_NMEM) return false;
-    BULK_RAM_SECTION static mem_cell_t t[SET_NMEM];
+    mem_cell_t *t = malloc(SET_NMEM * sizeof *t);         /* the check copy, from the heap for the moment */
+    if (!t) return false;
+    bool ok = mem_check(b, t);
+    if (ok) for (unsigned i = 0; i < SET_NMEM; ++i) *settings_mem(s, i) = t[i];
+    free(t);
+    return ok;
+}
+
+static bool mem_check(const uint8_t *b, mem_cell_t *t)
+{
     for (unsigned i = 0; i < SET_NMEM; ++i) {
         const uint8_t *p = b + 2 + 10 * i;
         mem_cell_t *m = &t[i];
@@ -59,7 +66,6 @@ bool settings_mem_import(settings_t *s, const uint8_t *b, int len)
         if (m->freq_hz < 50000u || m->freq_hz > 2000000000u || m->mode >= DM_COUNT) return false;
         if (m->bw_lo < -20000 || m->bw_hi > 20000 || m->bw_lo >= m->bw_hi) return false;
     }
-    for (unsigned i = 0; i < SET_NMEM; ++i) *settings_mem(s, i) = t[i];
     return true;
 }
 

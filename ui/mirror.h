@@ -75,12 +75,13 @@ bool mirror_touch(int *x, int *y, bool *down);
 void mirror_knobs(int *tune, int *vol);              /* detents since the last call */
 bool mirror_button(int *knob, bool *long_press);     /* one queued knob-button event */
 bool mirror_wheel(int *x, int *y, int *detents);     /* one queued wheel event ('W') */
-bool mirror_speaker_muted(void);
+bool mirror_speaker_muted(void);                     /* the page asked for the radio's speaker off */
 /* band plan and memory requests from the page: 0 none, 1 plan read, 2 plan write (*blob, *n), 3 plan reset,
  * 4 memories read, 5 memories write (*blob, *n); one at a time */
+bool mirror_plan_pending(void);                      /* a request waits (take it with mirror_plan_request) */
 int  mirror_plan_request(uint8_t *blob, int *n);
 void mirror_plan_reply(bool ok, const uint8_t *blob, int n);     /* the 'g' frame */
-void mirror_mem_reply(bool ok, const uint8_t *blob, int n);      /* the 'k' frame */                     /* the page asked for the radio's speaker off */
+void mirror_mem_reply(bool ok, const uint8_t *blob, int n);      /* the 'k' frame */
 
 /* drawing (gfx.c and the waterfall) */
 void mirror_strip(int x, int y, int w, int h, const uint8_t *rgb);  /* RGB888 as drawn */

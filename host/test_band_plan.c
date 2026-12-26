@@ -106,26 +106,54 @@ int main(void)
         if (!band_plan_import(blob, bn)) { printf("  FAIL own blob refused\n"); fails++; }
         int bn2 = band_plan_export(bad);
         if (bn2 != bn || memcmp(bad, blob, (size_t)bn)) { printf("  FAIL round trip differs\n"); fails++; }
-        memcpy(bad, blob, (size_t)bn); bad[0] = 2;
+        memcpy(bad, blob, (size_t)bn); bad[0] = 3;
         if (band_plan_import(bad, bn)) { printf("  FAIL unknown format accepted\n"); fails++; }
         if (band_plan_import(blob, bn - 1)) { printf("  FAIL short blob accepted\n"); fails++; }
-        memcpy(bad, blob, (size_t)bn); bad[1 + 0 * 61 + 5] = 99;                     /* FT8 first mode: not a mode */
+        /* format 2: u8 2, u8 lists; per list u8 decoder, u8 kind, u8 n, entries. FT8 is the first list */
+        if (blob[0] != 2 || blob[1] != 15 || blob[2] != DEC_FT8 || blob[3] != 0) { printf("  FAIL format 2 header\n"); fails++; }
+        memcpy(bad, blob, (size_t)bn); bad[5 + 4] = 99;                              /* FT8 first mode: not a mode */
         if (band_plan_import(bad, bn)) { printf("  FAIL bad mode accepted\n"); fails++; }
-        memcpy(bad, blob, (size_t)bn); bad[1 + 1] = 0; bad[1 + 2] = 0; bad[1 + 3] = 0; bad[1 + 4] = 0;   /* 0 Hz */
+        memcpy(bad, blob, (size_t)bn); bad[5] = bad[6] = bad[7] = bad[8] = 0;        /* FT8 first entry 0 Hz */
         if (band_plan_import(bad, bn)) { printf("  FAIL 0 Hz accepted\n"); fails++; }
-        /* edit: a second WSPR entry, FT8 emptied; a single service moved */
+        memcpy(bad, blob, (size_t)bn); bad[3] = 1;                                   /* FT8 as a Hz-only list */
+        if (band_plan_import(bad, bn)) { printf("  FAIL wrong kind accepted\n"); fails++; }
+        /* edits, labelled: APRS moved, FT8 emptied, NAVTEX and the rest left out, a list from a
+         * later firmware (decoder 200) skipped */
         static uint8_t ed[BP_BLOB_MAX]; int w = 0;
-        ed[w++] = 1;
-        const uint8_t *r = blob + 1;
-        for (int g = 0; g < 13; ++g) {
-            int n = r[0];
-            if (g == 0) { ed[w++] = 0; r += 1 + 5 * n; continue; }                   /* FT8: none */
-            memcpy(ed + w, r, (size_t)(1 + 5 * n)); 
-            if (g == 6) { uint32_t f = 144825000u; ed[w + 1] = (uint8_t)f; ed[w + 2] = (uint8_t)(f >> 8); ed[w + 3] = (uint8_t)(f >> 16); ed[w + 4] = (uint8_t)(f >> 24); }   /* APRS */
-            w += 1 + 5 * n; r += 1 + 5 * n;
-        }
-        memcpy(ed + w, r, (size_t)(blob + bn - r)); w += (int)(blob + bn - r);
+        const uint32_t f = 144825000u;
+        ed[w++] = 2; ed[w++] = 4;
+        ed[w++] = DEC_APRS; ed[w++] = 0; ed[w++] = 1;
+        ed[w++] = (uint8_t)f; ed[w++] = (uint8_t)(f >> 8); ed[w++] = (uint8_t)(f >> 16); ed[w++] = (uint8_t)(f >> 24); ed[w++] = DM_NFM;
+        ed[w++] = 200; ed[w++] = 1; ed[w++] = 2;                                     /* unknown: 2 x u32, skipped */
+        for (int k = 0; k < 8; ++k) ed[w++] = 0x11;
+        ed[w++] = DEC_FT8; ed[w++] = 0; ed[w++] = 0;                                 /* FT8: none */
+        ed[w++] = 201; ed[w++] = 0; ed[w++] = 0;                                     /* unknown, empty */
+        int nnx; band_plan_list(DEC_NAVTEX, &nnx);
         if (!band_plan_import(ed, w)) { printf("  FAIL edited blob refused\n"); fails++; }
+        int nnx2; const uint32_t *nx = band_plan_list(DEC_NAVTEX, &nnx2);
+        if (nnx2 != nnx || nx[0] != 489000u) { printf("  FAIL a list left out changed (NAVTEX %d)\n", nnx2); fails++; }
+        {   /* the same list twice: refused, nothing changes */
+            static uint8_t two[64]; int t = 0;
+            two[t++] = 2; two[t++] = 2;
+            for (int k = 0; k < 2; ++k) { two[t++] = DEC_ISM; two[t++] = 0; two[t++] = 1; two[t++] = 0x40; two[t++] = 0x4b; two[t++] = 0x4c; two[t++] = 0; two[t++] = DM_AM; }
+            if (band_plan_import(two, t)) { printf("  FAIL a list twice accepted\n"); fails++; }
+        }
+        {   /* format 1 (DL8LDN's first, positional), as an older page or record sends it: the
+             * current lists, NAVTEX's first entry changed */
+            static uint8_t f1[BP_BLOB_MAX]; int t = 0, r = 2;
+            f1[t++] = 1;
+            for (int k = 0; k < 15; ++k) {
+                const int kind = blob[r + 1], n = blob[r + 2], sz = n * (kind ? 4 : 5);
+                f1[t++] = (uint8_t)n; memcpy(f1 + t, blob + r + 3, (size_t)sz);
+                if (k == 13) { f1[t] = 0x58; f1[t + 1] = 0x7c; f1[t + 2] = 0x07; f1[t + 3] = 0; }   /* 490.584 kHz */
+                t += sz; r += 3 + sz;
+            }
+            if (!band_plan_import(f1, t)) { printf("  FAIL format 1 refused\n"); fails++; }
+            const uint32_t *x = band_plan_list(DEC_NAVTEX, &nnx2);
+            if (x[0] != 490584u) { printf("  FAIL format 1 NAVTEX (%lu)\n", (unsigned long)x[0]); fails++; }
+            band_plan_reset();
+            if (!band_plan_import(ed, w)) { printf("  FAIL edited blob refused again\n"); fails++; }
+        }
         uint32_t hz; uint8_t md = DM_USB;
         band_plan_preset(DEC_APRS, 7074000u, &hz, &md);
         if (hz != 144825000u) { printf("  FAIL APRS edit not used (%lu)\n", (unsigned long)hz); fails++; }

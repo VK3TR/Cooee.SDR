@@ -49,7 +49,7 @@ const uint32_t *band_plan_list(int dec, int *n);
 #endif
 #define BP_CAP        12                     /* entries per frequency list */
 #define BP_LCAP       10                     /* NAVTEX / WEFAX list entries */
-#define BP_BLOB_MAX   512
+#define BP_BLOB_MAX   576                    /* format 2 at the most: 2 + 15 x 3 + 6 x 12 x 5 + 7 x 5 + 2 x 10 x 4 = 522 */
 #define BP_FRAM_ADDR  0x4400u                /* the settings record is at 0x4000, 1 KB */
 #define BP_FRAM_SIZE  0x0400u
 int  band_plan_export(uint8_t *out);         /* the blob, at most BP_BLOB_MAX bytes; returns its length */
