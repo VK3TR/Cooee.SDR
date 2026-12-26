@@ -9,7 +9,8 @@ These instructions install a ready-built firmware image on the Malahit receiver
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
 - **Alternative:** the repository's `firmware/` directory has an image built from
-  commit `9ffbb9d` with `arm-none-eabi-gcc` 14.2.1 (menu numbers typed on the keypad with a
+  commit `0d37fec` with `arm-none-eabi-gcc` 14.2.1 (Auto level for the spectrum and waterfall,
+  by DL8LDN; menu numbers typed on the keypad with a
   second tap on the row, and a faster knob on Freq correction; a quieter display: backlight dimming at
   1 kHz and a fully off screen with the power button; waterfall gamma; Sync time on the
   browser page; Freq correction shown in ppm;
@@ -32,10 +33,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 >      wire. A switch in the battery wire makes this easier.
 > 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
 >    mode. The screen stays dark; this is correct.
-> 3. Flash `cooee-sdr-9ffbb9d.bin` as described below.
+> 3. Flash `cooee-sdr-0d37fec.bin` as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v0.1` or `9ffbb9d`.
+example `v0.1` or `0d37fec`.
 
 | File | Use |
 |---|---|
