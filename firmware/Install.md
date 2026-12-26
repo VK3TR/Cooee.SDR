@@ -9,12 +9,12 @@ These instructions install a ready-built firmware image on the Malahit receiver
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
 - **Alternative:** the repository's `firmware/` directory has an image built from
-  commit `a8b2de1` with `arm-none-eabi-gcc` 14.2.1. It can be older than the latest
-  release.
+  commit `613089e` with `arm-none-eabi-gcc` 14.2.1 (tap-to-snap, the NCDXF and WWV
+  decoders, station names, the RTC drift trim). It can be older than the latest release.
 
 > **Boot loop in images `6698478` to `2748282` (issue #21).** Those images start once
-> after flashing, then loop at the splash screen from every power-on. `a8b2de1` fixes
-> it. To recover a radio that loops:
+> after flashing, then loop at the splash screen from every power-on. `a8b2de1` and
+> later images fix it. To recover a radio that loops:
 >
 > 1. If the radio does not respond to the power button, it must lose all power before
 >    it can start in DFU mode. Do one of these:
@@ -27,10 +27,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 >      wire. A switch in the battery wire makes this easier.
 > 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
 >    mode. The screen stays dark; this is correct.
-> 3. Flash `cooee-sdr-a8b2de1.bin` as described below.
+> 3. Flash `cooee-sdr-613089e.bin` as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v0.1` or `a8b2de1`.
+example `v0.1` or `613089e`.
 
 | File | Use |
 |---|---|
