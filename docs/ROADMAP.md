@@ -148,6 +148,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   G/Q/Z/g and J/K/k; band plan FRAM record at 0x4400, labelled lists, format 2, his format 1
   still read); MENU > Decoders > Map centre (Pacific, Europe, Americas, Oceania). Host-tested;
   the page's blob code checked byte for byte against the C export
+- ✅ CI: the `NN=1` build had passed 1 MB since the station-name schedule (613089e); `NN=1`
+  now leaves the schedule out too (1036 KB)
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
   keying (dsp/cw_beep.c, host/test_cw_beep); console `ar` plays it, on the radio 2026-12-26
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB

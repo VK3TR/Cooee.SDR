@@ -216,7 +216,7 @@ Host test (`test_audio_proc`, synthetic signals, waveform SNR against the clean 
 | speech-like, spectral NR (Threshold 5), same measure | 0 / 5 / 10 dB | 0.5 / 4.8 / 9.9 dB |
 
 `make HN=0` leaves out both networks (543 KB instead of 731 KB). `NN=1` does that by
-default, to stay under 1 MB.
+default, to stay under 1 MB (and leaves out the station-name schedule too).
 
 ## Squelch
 

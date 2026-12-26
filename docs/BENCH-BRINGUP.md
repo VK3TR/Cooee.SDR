@@ -250,8 +250,10 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   81 200 74 200 74 200 74 200 74 99. Time-slice parts in k cycles: t_ih 60, t_hh 61,
   t_fc 24, GRU update 40, layer norm 9.
 - **Neural decoders (RTTY-DEEP, nnbench):** only in a firmware built with
-  `make NN=1`; the default build and the released images leave them out (535 KB
-  instead of 957 KB). The host tests always build them.
+  `make NN=1`; the default build and the released images leave them out. To stay
+  under the 1 MB the ROM DFU loader can write, `NN=1` also leaves out the neural NR and
+  the station-name schedule (no names over the spectrum): 1036 KB, against 895 KB for the
+  default build (2026-12-26). The host tests always build them.
 - **nnbench** (console): stops the decoder, times one 8 s run of each neural network on
   a fixed input with the cycle counter, per stage, then starts the decoder again. Bench
   2026-12-16: RTTY-DEEP 980 ms

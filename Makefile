@@ -48,6 +48,12 @@ DEFS   += -DCOOEE_NN=$(NN)
 ifeq ($(NN),0)
 SRC := $(filter-out decoders/deepcw_% decoders/rttynn_%,$(SRC))
 endif
+# NN=1 also leaves out the station-name schedule (ui/stations_gen.c, ~125 KB): with the two
+# neural decoders the image would pass the 1 MB the ROM DFU loader can write. No names then.
+ifeq ($(NN),1)
+SRC := $(filter-out ui/stations_gen.c,$(SRC))
+DEFS += -DCOOEE_STATIONS=0
+endif
 # HN=1 builds the neural noise reduction (NR type Neural: the Cooee NR voice and CW networks,
 # int8; about 155 KB). It is
 # on by default and off with NN=1 (both would pass the 1 MB the ROM DFU loader can write);

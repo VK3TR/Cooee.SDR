@@ -1,6 +1,21 @@
 /* stations.c — see stations.h */
 #include "stations.h"
 
+#ifndef COOEE_STATIONS
+#define COOEE_STATIONS 1
+#endif
+#if !COOEE_STATIONS
+/* built without the schedule (make NN=1: ui/stations_gen.c left out to stay under 1 MB): an
+ * empty one, so no names show; never out of date */
+const stn_entry_t stn_entries[1];
+const int stn_count = 0;
+const char *const stn_names[1] = { "" }, *const stn_short[1] = { "" }, *const stn_lang[1] = { "" },
+                  *const stn_itu[1] = { "" }, *const stn_target[1] = { "" };
+const uint16_t stn_dates[1][2];
+const char stn_season[] = "";
+const int32_t stn_ends_day = 0x7fffffff;
+#endif
+
 /* days since 1970-01-01 of 1 January of year y, and the year of a day count (Howard
  * Hinnant's days_from_civil / civil_from_days) */
 static int64_t jan1(int y)
