@@ -41,6 +41,12 @@ enum { OUT_HP = 0, OUT_SPK, OUT_BOTH };
 #define ZOOM_WIDE2 8                     /* 960 kHz, 8 segments */
 #define zoom_wide(z)      ((z) == ZOOM_WIDE || (z) == ZOOM_WIDE2)
 #define zoom_wide_segs(z) ((z) == ZOOM_WIDE2 ? 8 : 4)
+/* ... and narrower than 40 kHz: the span in kHz, from the 32 kHz I/Q around the dial (dsp/sonde_iq),
+ * with finer FFT bins (dsp/spec_fft.c spec_fft_columns_narrow) */
+#define ZOOM_N20   20                    /* 20 kHz */
+#define ZOOM_N10   10                    /* 10 kHz */
+#define ZOOM_N5    5                     /* 5 kHz */
+#define zoom_narrow(z)    ((z) == ZOOM_N20 || (z) == ZOOM_N10 || (z) == ZOOM_N5)
 
 typedef struct {
     uint32_t freq_hz;
@@ -82,7 +88,7 @@ typedef struct {
     uint8_t  lcd_sleep;
     uint8_t  fft_ave, fft_scale, fft_color;
     uint8_t  pan_percent, wtf_delay, wtf_gain;
-    uint8_t  zoom;                           /* 1, 2, 4, ZOOM_WIDE (480 kHz) or ZOOM_WIDE2 (960 kHz) */
+    uint8_t  zoom;                           /* 1, 2, 4, ZOOM_WIDE (480 kHz), ZOOM_WIDE2 (960 kHz), ZOOM_N20/N10/N5 */
     /* decoders */
     uint8_t  decoder;                        /* DEC_* */
     int8_t   min_snr;                        /* CW/RTTY trigger, FT8-family floor (dB) */

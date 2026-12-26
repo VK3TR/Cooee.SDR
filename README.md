@@ -87,13 +87,16 @@ on air. `docs/ROADMAP.md` has the full status.
 - Touch: tap the frequency for the keypad, the S-meter for MENU > Radio, a chip to open
   or switch it; tap the spectrum or waterfall to tune there, and
   hold it for 0.8 s to change its width: on the left half one step narrower, on the
-  right half one step wider (40 / 80 / 160 / 480 / 960 kHz); two fingers, one on each
-  half, go back to 160 kHz. Hold DSP (0.8 s) to switch noise
+  right half one step wider (5 / 10 / 20 / 40 / 80 / 160 / 480 / 960 kHz); two fingers,
+  one on each half, go back to 160 kHz. The 20, 10 and 5 kHz views come from the 32 kHz
+  I/Q around the dial with finer FFT bins (15.6 Hz, 15.6 Hz, 7.8 Hz; 53, 26 and 13 Hz a
+  column): CW keying, an SSB voice's shape and carriers a few Hz apart show; decoders keep
+  running; the waterfall scrolls at ~15 rows/s (5 kHz: ~8). Hold DSP (0.8 s) to switch noise
   reduction, hold MENU to invert the screen's colours. Hold both knob buttons to reset
   the settings. With a decoder on, the band buttons go to its usual frequency in the
   band.
-- Tap to tune lands on the signal: when there is a signal within 6 columns of the finger,
-  the dial goes to it. AM and SAM tune to the carrier (nearest kHz), NFM to its centre,
+- Tap to tune lands on the signal: when there is a signal within 6 columns of the finger
+  (about 630 Hz in the 20 / 10 / 5 kHz views), the dial goes to it. AM and SAM tune to the carrier (nearest kHz), NFM to its centre,
   CW so that the tone is at the filter's pitch, USB and LSB to the voice's edge (nearest
   50 Hz). With no signal there, the dial goes to the nearest kHz to the finger. WFM is not
   moved.

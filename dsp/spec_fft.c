@@ -63,7 +63,86 @@ void spec_fft_init(void)
     s_cfg = kiss_fft_alloc(SPEC_FFT_N, 0, s_cfg_mem, &len);
 }
 
-float spec_fft_hz_per_col(int zoom) { return (float)RX_FS_IN / zoom / SPEC_COLS; }
+float spec_fft_hz_per_col(int zoom)
+{
+    if (zoom == 20 || zoom == 10 || zoom == 5) return (float)zoom * 1000.0f / SPEC_COLS;
+    return (float)RX_FS_IN / zoom / SPEC_COLS;
+}
+
+/* ---- narrow views: the 32 kHz I/Q ring around the dial */
+#define NARROW_FS   32000.0f
+#define HB_TAPS     31                            /* half-band low-pass for 32 -> 16 kHz */
+static float s_hb[HB_TAPS];
+static int s_hb_ready;
+/* 5 kHz: NB5 filtered points (4096 ring samples with the filter), zero-padded to SPEC_FFT_N, so
+ * that half a ring (4096) does; their own window, worked out per point (no RAM for a table:
+ * D2 is full, and AXI is the decoders' heap; ~16 k cosf a second at 8 frames a second) */
+#define NB5 ((2 * SPEC_FFT_N - HB_TAPS + 1) / 2)          /* 2033 */
+static float s_norm5;
+static float win5(int i)
+{
+    const float c = cosf(6.2831853f * (float)i / (float)(NB5 - 1));
+    return 0.35875f - 0.48829f * c + 0.14128f * (2.0f * c * c - 1.0f) - 0.01168f * (4.0f * c * c * c - 3.0f * c);
+}
+
+
+static void hb_init(void)
+{
+    /* windowed sinc, cut-off fs/4 (8 kHz at 32 kHz), Blackman: the 5 kHz view's +-2.5 kHz
+     * is flat, and what folds into it (13.5-18.5 kHz from the dial) is > 70 dB down */
+    double sum = 0;
+    for (int k = 0; k < HB_TAPS; ++k) {
+        const int m = k - HB_TAPS / 2;
+        const double x = m * 0.5 * M_PI, s = m ? sin(x) / x : 1.0;
+        const double w = 0.42 - 0.5 * cos(2 * M_PI * k / (HB_TAPS - 1)) + 0.08 * cos(4 * M_PI * k / (HB_TAPS - 1));
+        s_hb[k] = (float)(s * w); sum += s_hb[k];
+    }
+    for (int k = 0; k < HB_TAPS; ++k) s_hb[k] = (float)(s_hb[k] / sum);   /* unity at 0 Hz */
+    sum = 0;
+    for (int i = 0; i < NB5; ++i) sum += win5(i);
+    s_norm5 = (float)(1.0 / sum);
+    s_hb_ready = 1;
+}
+
+int spec_fft_narrow_need(int span_khz) { return span_khz == 5 ? 2 * (NB5 - 1) + HB_TAPS : SPEC_FFT_N; }
+
+void spec_fft_columns_narrow(const int16_t *ring, uint32_t ring_n, uint32_t end, int span_khz, float gain, float *col_db)
+{
+    if (!s_hb_ready) hb_init();
+    const uint32_t mask = ring_n - 1u;
+    const int decim = span_khz == 5 ? 2 : 1;
+    const uint32_t start = end - (uint32_t)spec_fft_narrow_need(span_khz);
+    const float sc = (decim == 1 ? s_norm : s_norm5) / (32768.0f * gain);
+    for (int i = 0; i < SPEC_FFT_N; ++i) {
+        float re, im;
+        if (decim == 2 && i >= NB5) { s_in[i].r = s_in[i].i = 0.0f; continue; }   /* zero padding */
+        if (decim == 1) { const uint32_t j = (start + (uint32_t)i) & mask; re = ring[2 * j]; im = ring[2 * j + 1]; }
+        else {
+            re = im = 0.0f;
+            for (int k = 0; k < HB_TAPS; ++k) {
+                const uint32_t j = (start + 2u * (uint32_t)i + (uint32_t)k) & mask;
+                re += s_hb[k] * ring[2 * j]; im += s_hb[k] * ring[2 * j + 1];
+            }
+        }
+        const float w = (decim == 1 ? s_win[i] : win5(i)) * sc;
+        s_in[i].r = re * w; s_in[i].i = im * w;
+    }
+    kiss_fft(s_cfg, s_in, s_out);
+    const float fs = NARROW_FS / (float)decim, bin_hz = fs / SPEC_FFT_N, hpc = (float)span_khz * 1000.0f / SPEC_COLS;
+    for (int c = 0; c < SPEC_COLS; ++c) {
+        const float f0 = (float)(c - SPEC_COLS / 2) * hpc;            /* the column's lower edge, Hz from the dial */
+        /* the bins whose centre is in the column (a column is always wider than a bin) */
+        int b0 = (int)ceilf(f0 / bin_hz), b1 = (int)ceilf((f0 + hpc) / bin_hz);
+        if (b1 <= b0) b1 = b0 + 1;
+        float pk = 1e-20f;
+        for (int b = b0; b < b1; ++b) {
+            const int k = (b + SPEC_FFT_N) % SPEC_FFT_N;
+            const float p = s_out[k].r * s_out[k].r + s_out[k].i * s_out[k].i;
+            if (p > pk) pk = p;
+        }
+        col_db[c] = 10.0f * log10f(pk);
+    }
+}
 
 /* n frames (n < SPEC_FFT_N: its own Blackman-Harris window, zero-padded) */
 static void fft_block(const int16_t *iq, int n, int iq_swap, int q_invert)

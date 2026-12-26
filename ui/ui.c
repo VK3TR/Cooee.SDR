@@ -1670,6 +1670,7 @@ static void draw_info(void)
     char z[24];
     if (ST->audio_scope) snprintf(z, sizeof z, "audio %.1f kHz", span / 1000.0f);
     else if (zoom_wide(S->zoom)) snprintf(z, sizeof z, "wide %.0f kHz, muted", span / 1000.0f);
+    else if (zoom_narrow(S->zoom)) snprintf(z, sizeof z, "%d kHz", S->zoom);
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
@@ -2319,7 +2320,48 @@ static void tune_tap(int col)
     const double hpc = ST->hz_per_col;
     const int m = S->mode;
     snap_kind_t k = m == DM_USB ? SNAP_USB : m == DM_LSB ? SNAP_LSB : SNAP_PEAK;
-    float c = m == DM_WFM ? -1.0f : spec_snap(SP->avg_db, SPEC_W, (float)col, k);
+    float c = -1.0f;
+    if (m != DM_WFM && hpc >= 80.0) c = spec_snap(SP->avg_db, SPEC_W, (float)col, k);
+    else if (m != DM_WFM) {
+        /* narrow views (53, 26, 13 Hz a column): look at the spectrum at about 105 Hz a column
+         * (the peak of each group), as the snap's windows are tuned for, then find the peak
+         * in the full detail within that group */
+        const int g = (int)(105.0 / hpc + 0.5);
+        float coarse[SPEC_W];
+        const int nc = SPEC_W / g;
+        for (int i = 0; i < nc; ++i) {
+            float pk = SP->avg_db[i * g];
+            for (int j = 1; j < g; ++j) if (SP->avg_db[i * g + j] > pk) pk = SP->avg_db[i * g + j];
+            coarse[i] = pk;
+        }
+        const float cc = spec_snap(coarse, nc, (float)col / (float)g, k);
+        if (cc >= 0) {
+            if (k == SNAP_PEAK) {                          /* the strongest column of the group, then a parabola */
+                const int i0 = (int)lrintf(cc);
+                int b = i0 * g;
+                for (int j = i0 * g; j < (i0 + 1) * g && j < SPEC_W; ++j) if (SP->avg_db[j] > SP->avg_db[b]) b = j;
+                c = (float)b;
+                if (b > 0 && b < SPEC_W - 1) {
+                    const float y0 = SP->avg_db[b - 1], y1 = SP->avg_db[b], y2 = SP->avg_db[b + 1], d = y0 - 2 * y1 + y2;
+                    if (d < 0) c += 0.5f * (y0 - y2) / d;
+                }
+            } else {
+                /* an SSB edge: spec_snap gives it half a group outside the voice's first (USB)
+                 * or last (LSB) group. Find it in the full detail: the first column, walking into
+                 * the voice from the group outside, standing SNAP_EDGE_DB above that group's floor */
+                const int gi = (int)lrintf(cc + (k == SNAP_USB ? 0.5f : -0.5f));   /* the voice's edge group */
+                const int out0 = (k == SNAP_USB ? gi - 1 : gi + 1) * g;              /* the group outside */
+                float fl = 0.0f; bool any = false;
+                for (int j = out0; j < out0 + g; ++j) if (j >= 0 && j < SPEC_W && (!any || SP->avg_db[j] < fl)) { fl = SP->avg_db[j]; any = true; }
+                c = cc * (float)g + 0.5f * (float)(g - 1);
+                if (any) {
+                    const int d = k == SNAP_USB ? 1 : -1;
+                    for (int j = k == SNAP_USB ? out0 : out0 + g - 1, n = 0; n < 3 * g && j >= 0 && j < SPEC_W; j += d, ++n)
+                        if (SP->avg_db[j] >= fl + SNAP_EDGE_DB) { c = (float)j - 0.5f * (float)d; break; }
+                }
+            }
+        }
+    }
     double f, grid;
     if (c < 0) { f = ST->centre_hz + (col - SPEC_W / 2) * hpc; grid = 1000; }
     else {
@@ -2424,7 +2466,7 @@ static ui_action_t tap(int x, int y)
 }
 
 /* the spectrum widths, narrowest first: 40, 80, 160, 480, 960 kHz */
-static const uint8_t k_zooms[] = { 4, 2, 1, ZOOM_WIDE, ZOOM_WIDE2 };
+static const uint8_t k_zooms[] = { ZOOM_N5, ZOOM_N10, ZOOM_N20, 4, 2, 1, ZOOM_WIDE, ZOOM_WIDE2 };   /* 5 kHz .. 960 kHz */
 #define NZOOM ((int)(sizeof k_zooms / sizeof k_zooms[0]))
 static bool zoom_step(int d)                      /* one width wider (+1) or narrower (-1); false at the end */
 {

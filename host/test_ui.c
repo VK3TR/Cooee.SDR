@@ -584,7 +584,19 @@ int main(void)
         holdxy_ms(L, YS, 900);
         CHECK(S.zoom == 2 && S.freq_hz == f1, "0.8 s hold on the left: 80 kHz, no retune (zoom %d, %lu)", S.zoom, (unsigned long)S.freq_hz);
         holdxy_ms(L, YS, 900); CHECK(S.zoom == 4, "left again: 40 kHz");
-        holdxy_ms(L, YS, 900); CHECK(S.zoom == 4 && S.freq_hz == f1, "left at 40 kHz: stays, no retune (zoom %d)", S.zoom);
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == ZOOM_N20 && S.freq_hz == f1, "left: 20 kHz, no retune (zoom %d)", S.zoom);
+        {   /* the scale at 20 and 5 kHz (main.c sets the centre and Hz per column) */
+            const uint32_t c0 = ST.centre_hz; const float h0 = ST.hz_per_col;
+            ST.centre_hz = S.freq_hz; ST.hz_per_col = 20000.0f / SPEC_W; ui_full_redraw(); ui_draw(); ppm("zoom_20k");
+            ST.hz_per_col = 5000.0f / SPEC_W; ui_full_redraw(); ui_draw(); ppm("zoom_5k");
+            ST.centre_hz = c0; ST.hz_per_col = h0; ui_full_redraw(); ui_draw();
+        }
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == ZOOM_N10, "left: 10 kHz");
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == ZOOM_N5, "left: 5 kHz");
+        holdxy_ms(L, YS, 900); CHECK(S.zoom == ZOOM_N5 && S.freq_hz == f1, "left at 5 kHz: stays, no retune (zoom %d)", S.zoom);
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == ZOOM_N10, "right: 10 kHz");
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == ZOOM_N20, "right: 20 kHz");
+        holdxy_ms(R, YS, 900); CHECK(S.zoom == 4, "right: 40 kHz");
         holdxy_ms(R, YS, 900); CHECK(S.zoom == 2, "right: 80 kHz");
         holdxy_ms(R, YS, 900); CHECK(S.zoom == 1, "right: 160 kHz");
         holdxy_ms(MID, YS, 900); CHECK(S.zoom == ZOOM_WIDE, "the middle column counts as right: 480 kHz");
@@ -608,7 +620,11 @@ int main(void)
         ui_touch(L, YS, true); ui_touch_second(true, L - 30, YS); ui_touch(L, YS, true);
         for (int i = 0; i < 20; ++i) { ST.now_ms += 50; ui_touch(L, YS, true); }
         ui_touch_second(false, 0, 0); ui_touch(L, YS, false); ui_draw();
-        CHECK(S.zoom == 4, "two fingers both on the left: no reset, the hold steps narrower, at 40 kHz stays (zoom %d)", S.zoom);
+        CHECK(S.zoom == ZOOM_N20, "two fingers both on the left: no reset, the hold steps narrower once (zoom %d)", S.zoom);
+        S.zoom = ZOOM_N5;
+        ui_touch(R, YS, true); ui_touch_second(true, L, YS); ui_touch(R, YS, true);
+        ui_touch_second(false, 0, 0); ui_touch(R, YS, false); ui_draw();
+        CHECK(S.zoom == 1, "two fingers from 5 kHz: 160 kHz (zoom %d)", S.zoom);
         S.zoom = 1;
         S.decoder = dec0; ui_full_redraw(); ui_draw();
     }
@@ -651,6 +667,31 @@ int main(void)
         NOISE(); for (int i = SPEC_W / 2 - 40; i < SPEC_W / 2 - 15; ++i) SP.avg_db[i] = -60;
         SP.avg_db[SPEC_W / 2 + 2] = -108; S.mode = DM_AM; tapxy(MID + 4, YS);
         CHECK(S.freq_hz == (uint32_t)((9580000 + 2 * HPC) / 1000 + 0.5) * 1000u, "weak carrier beside a strong one (%lu)", (unsigned long)S.freq_hz);
+        /* narrow views: the snap looks at ~105 Hz groups, then the fine peak. 5 kHz (13.2 Hz a
+         * column): a CW tone at column MID+40.3, tapped 25 columns (330 Hz) off */
+        const double H5 = 5000.0 / SPEC_W;
+        ST.hz_per_col = (float)H5;
+        NOISE();
+        for (int i = 0; i < SPEC_W; ++i) { double d = i - (SPEC_W / 2 + 40.3); SP.avg_db[i] += (float)(30.0 * exp(-d * d / 2.0)); }
+        S.mode = DM_CW; tapxy(MID + 65, YS);
+        want = (uint32_t)((9580000 + 40.3 * H5 - pitch) / 10 + 0.5) * 10u;
+        CHECK(abs((int)S.freq_hz - (int)want) <= 10, "5 kHz: CW lands on the tone to 10 Hz (%lu, want %lu)", (unsigned long)S.freq_hz, (unsigned long)want);
+        NOISE(); tapxy(MID - 30, YS);
+        CHECK(S.freq_hz == (uint32_t)((9580000 - 30 * H5) / 10 + 0.5) * 10u || S.freq_hz == (uint32_t)((9580000 - 30 * H5) / 1000 + 0.5) * 1000u,
+              "5 kHz: no signal, the finger (%lu)", (unsigned long)S.freq_hz);
+        /* 10 kHz (26.3 Hz a column): USB voice from column MID+20 to MID+111 (2.4 kHz) */
+        const double H10 = 10000.0 / SPEC_W;
+        ST.hz_per_col = (float)H10;
+        NOISE(); for (int i = SPEC_W / 2 + 20; i <= SPEC_W / 2 + 111; ++i) SP.avg_db[i] = -100 + (i % 3 ? 0 : 3);
+        S.mode = DM_USB; tapxy(MID + 60, YS);
+        low = S.bw_lo[DM_USB] > 300 ? S.bw_lo[DM_USB] : 300;
+        const double edge = 9580000 + 20 * H10 - low;
+        CHECK(fabs((double)S.freq_hz - edge) <= 60, "10 kHz: USB lands on the voice's low edge (%lu, want ~%.0f)", (unsigned long)S.freq_hz, edge);
+        S.mode = DM_LSB; tapxy(MID + 60, YS);
+        low = S.bw_lo[DM_LSB] > 300 ? S.bw_lo[DM_LSB] : 300;
+        const double edge2 = 9580000 + 112 * H10 + low;
+        CHECK(fabs((double)S.freq_hz - edge2) <= 60, "10 kHz: LSB lands on the voice's high edge (%lu, want ~%.0f)", (unsigned long)S.freq_hz, edge2);
+        ST.hz_per_col = (float)HPC;
         #undef NOISE
         for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -140.0f;
         S.mode = m0; S.decoder = dec0; ui_full_redraw(); ui_draw();

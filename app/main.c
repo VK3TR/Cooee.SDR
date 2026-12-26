@@ -438,6 +438,9 @@ static void apply_audio(void)
 
 /* the decoder that runs: none while the wide spectrum is shown (its gaps; the choice is kept) */
 static int dec_run(void) { return zoom_wide(s_set.zoom) ? DEC_OFF : s_set.decoder; }
+static bool audio_scope(void);
+/* a 20/10/5 kHz view of the RF (not the audio scope) */
+static bool narrow_view(void) { return zoom_narrow(s_set.zoom) && !audio_scope(); }
 /* MESH: LO on the channel centre (LoRa is wider than the I/Q; keep it symmetric) */
 static uint32_t if_shift(void) { return s_set.mode == DM_WFM || dec_run() == DEC_MESH ? WFM_SHIFT_HZ : IF_SHIFT_HZ; }
 
@@ -495,6 +498,16 @@ static void rtty_guides(void)
     s_spec.guide_x[0] = g[0]; s_spec.guide_x[1] = g[1];
 }
 
+/* the panorama scale. The narrow views' finer bins hold less noise (15.6 Hz at 20 / 10 kHz and
+ * 7.8 Hz at 5 kHz, against 78 Hz): the bottom goes down by as much (7 and 10 dB), so the noise
+ * floor stays where it is at 40 kHz and a carrier still reads its true dBm */
+static void spec_scale(void)
+{
+    float bottom = SPEC_BOTTOM_DBM;
+    if (narrow_view()) bottom -= s_set.zoom == ZOOM_N5 ? 10.0f : 7.0f;
+    s_spec.range_db = s_set.fft_scale; s_spec.ref_db = bottom + s_set.fft_scale;
+}
+
 static void retune(void)
 {
     wide_cancel();
@@ -528,7 +541,7 @@ static void retune(void)
     float hpc = zoom_wide(s_set.zoom) ? (float)(zoom_wide_segs(s_set.zoom) * SPEC_WIDE_STEP_HZ) / SPEC_COLS : spec_fft_hz_per_col(s_set.zoom);
     /* Spectrum centre: at 1x the whole +-80 kHz I/Q band around the LO fills the screen and
      * the dial marker sits right of centre by the IF shift; at 2x/4x it is centred on the dial. */
-    uint32_t centre = s_set.zoom == 2 || s_set.zoom == 4 ? dial : real;
+    uint32_t centre = s_set.zoom == 2 || s_set.zoom == 4 || zoom_narrow(s_set.zoom) ? dial : real;
     s_spec_off_hz = (float)((int64_t)centre - (int64_t)real);
     s_spec.marker_x = SPEC_COLS / 2 + (int)lroundf((float)((int64_t)dial - (int64_t)centre) / hpc);
     /* passband shading */
@@ -543,6 +556,7 @@ static void retune(void)
     s_spec.band_x1 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(b / hpc);
     s_st.centre_hz = centre; s_st.hz_per_col = hpc;
     s_st.audio_scope = audio_scope();
+    spec_scale();
     s_wide_mute = zoom_wide(s_set.zoom) && !s_st.audio_scope;
     if (s_st.audio_scope) {                          /* audio: 0 Hz at column 0, the passband shaded, no marker */
         float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = fabsf(a), f1 = fabsf(b);
@@ -761,14 +775,22 @@ static void siq_stop(void)
     free(s_siq2_ring); s_siq2_ring = NULL;
 }
 
-static bool siq_start(bool two)
+/* The 32 kHz tap is shared by the decoders that use it and the narrow spectrum views
+ * (20/10/5 kHz). s_siq_dec: a decoder uses it; s_siq_spec: a narrow view uses it
+ * (siq_spec_update). Leaving the view keeps it for the decoder; a decoder change (sonde_stop)
+ * stops it, and a narrow view opens it again on the next pass of the main loop. */
+static bool s_siq_dec, s_siq_spec;
+static uint32_t s_siq_n;                          /* s_siq_ring's length (samples) */
+
+static bool siq_open(bool two, uint32_t n)
 {
     siq_stop();
-    s_siq_ring = malloc(SIQ_RING * sizeof *s_siq_ring);
+    s_siq_n = n;
+    s_siq_ring = malloc(n * sizeof *s_siq_ring);
     if (two) s_siq2_ring = malloc(SIQ_RING * sizeof *s_siq2_ring);
     if (!s_siq_ring || (two && !s_siq2_ring)) { siq_stop(); return false; }
     NVIC_DisableIRQ(DMA2_Stream5_IRQn);
-    sonde_iq_attach(&s_siq, s_siq_ring, SIQ_RING);
+    sonde_iq_attach(&s_siq, s_siq_ring, n);
     sonde_iq_flush(&s_siq);
     sonde_iq_enable(&s_siq, 1);
     if (two) {
@@ -779,6 +801,31 @@ static bool siq_start(bool two)
     NVIC_EnableIRQ(DMA2_Stream5_IRQn);
     siq_set_shifts();
     return true;
+}
+
+/* a decoder's start: the tap as it is if the spectrum already runs it (one ring) */
+static bool siq_start(bool two)
+{
+    if (s_siq_ring && !two && !s_siq2_ring && s_siq_n == SIQ_RING) { sonde_iq_flush(&s_siq); s_siq_dec = true; return true; }
+    s_siq_dec = siq_open(two, SIQ_RING);
+    return s_siq_dec;
+}
+
+static bool narrow_view(void);
+/* every pass of the main loop: the tap on while a narrow view shows, off after it unless a
+ * decoder uses it. The view needs 4127 samples at most: with a big decoder in the heap (FT8
+ * leaves ~23 KB) it makes do with half a ring (16 KB); no heap at all: try again each second */
+static void siq_spec_update(uint32_t now)
+{
+    static uint32_t tried;
+    const bool want = narrow_view();
+    if (want && !s_siq_ring) {
+        if (tried && now - tried < 1000u) return;
+        tried = now | 1u;
+        s_siq_spec = siq_open(false, SIQ_RING) || siq_open(false, SIQ_RING / 2);
+    }
+    else if (want) { s_siq_spec = true; tried = 0; }
+    else if (s_siq_spec) { s_siq_spec = false; if (!s_siq_dec) siq_stop(); }
 }
 
 #if COOEE_NN
@@ -1194,6 +1241,9 @@ static void sonde_stop(void)
     for (int i = 0; i < 2; ++i) { ais_rx_destroy(s_ais[i]); s_ais[i] = NULL; }
     free(s_ais_names); s_ais_names = NULL;
     free(s_wwv); s_wwv = NULL;
+    /* the tap goes even while a narrow view shows: the next decoder takes its memory first (FT8
+     * needs ~328 KB in one piece), and siq_spec_update opens the view's ring again after it */
+    s_siq_dec = s_siq_spec = false;
     siq_stop();
 }
 
@@ -1885,7 +1935,7 @@ static void apply_settings(void)
     if (CH(volume)) codec_set_volume(s_set.volume);
     if (CH(out)) codec_set_output((codec_out_t)s_set.out);
     if (CH(fft_ave)) s_spec.avg_k = 1.0f / (1.0f + s_set.fft_ave);
-    if (CH(fft_scale)) { s_spec.range_db = s_set.fft_scale; s_spec.ref_db = SPEC_BOTTOM_DBM + s_set.fft_scale; }
+    if (CH(fft_scale)) spec_scale();
     if (CH(fft_color)) s_spec.pal_id = s_set.fft_color;
     if (CH(invert) && !s_flash_until) ili9488_invert(s_set.invert);   /* a long press on VISUAL; a flash ends in it */
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
@@ -2027,8 +2077,10 @@ static float snr_from_columns(const float *cols)
     }
     float noise = tmp[SPEC_COLS / 2], sig = -200.0f;
     int x0 = s_spec.band_x0, x1 = s_spec.band_x1;
-    if (x0 < 0 || x1 < 0) return 0.0f;
+    if (s_spec.marker_x < 0) return 0.0f;           /* no dial on screen */
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (x1 < 0 || x0 >= SPEC_COLS) return 0.0f;     /* the passband is off screen */
+    if (x0 < 0) x0 = 0;                              /* narrow views: wider than the screen */
     for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < SPEC_COLS; ++x) if (cols[x] > sig) sig = cols[x];
     float snr = sig - noise;
     return snr < 0 ? 0 : snr;
@@ -2491,6 +2543,7 @@ int main(void)
         rtty_work();
         ncdxf_work();
         wwv_work();
+        siq_spec_update(now_ms);
         rtc_drift_work(now_ms);
 #if COOEE_NN
         rttynn_work();
@@ -2569,6 +2622,12 @@ int main(void)
                 do { seq = s_dw_seq; w = s_dw; } while (seq != s_dw_seq || (seq & 1u));
                 spec_fft_audio_columns(s_dring, DRING, w - SPEC_AUD_N, RX_FS_OUT, cols);
                 audio_to_scale(cols);
+            } else if (narrow_view()) {               /* 20/10/5 kHz: the newest of the 32 kHz tap */
+                const uint32_t end = s_siq_ring ? atomic_load_explicit(&s_siq.head, memory_order_acquire) : 0u;
+                if (s_siq_ring && end >= (uint32_t)spec_fft_narrow_need(s_set.zoom)) {   /* a new ring: enough written */
+                    spec_fft_columns_narrow((const int16_t *)s_siq_ring, s_siq_n, end, s_set.zoom, s_siq.out_scale / 32768.0f, cols);
+                    spec_to_dbm(cols);
+                } else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;   /* starting, or no heap for the tap */
             } else {
                 spec_fft_dc_reject(!s_set.dc_show);
                 spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, s_set.zoom, s_spec_off_hz, cols);

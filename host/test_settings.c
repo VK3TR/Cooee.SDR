@@ -47,6 +47,12 @@ int main(void)
     s.mode = 99; s.volume = 200; s.zoom = 3; s.bw_lo[DM_USB] = 3000; s.bw_hi[DM_USB] = 100;
     settings_sanitize(&s);
     CHECK(s.mode == DM_AM && s.volume == 63 && s.zoom == 1 && s.bw_hi[DM_USB] > s.bw_lo[DM_USB], "sanitize");
+    for (int z = 0; z < 3; ++z) {                     /* the narrow widths are kept */
+        static const uint8_t ZN[3] = { ZOOM_N20, ZOOM_N10, ZOOM_N5 };
+        s.zoom = ZN[z]; settings_sanitize(&s);
+        CHECK(s.zoom == ZN[z], "sanitize keeps zoom %u", ZN[z]);
+    }
+    s.zoom = 21; settings_sanitize(&s); CHECK(s.zoom == 1, "sanitize: zoom 21 -> 1");
     CHECK(settings_crc32("123456789", 9) == 0xCBF43926u, "crc32 check value");
 
     /* BAND memory pages 3 and 4: NAVTEX and BoM radiofax by default, USB */

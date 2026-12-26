@@ -27,7 +27,19 @@ void  spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, f
 void  spec_fft_columns_wide(const int16_t *iq, int n, int iq_swap, int q_invert, int segs, float centre_hz, float *col_db);
 /* start learning the DC hump again (the view changed) */
 void  spec_fft_dc_relearn(void);
-float spec_fft_hz_per_col(int zoom);
+float spec_fft_hz_per_col(int zoom);   /* zoom 1/2/4: 160/80/40 kHz; 20/10/5: that span in kHz */
+/* Narrow views (20, 10, 5 kHz): from the 32 kHz I/Q around the dial (dsp/sonde_iq, a ring of
+ * complex int16, re then im). The newest samples end at ring index `end` (the ring's head);
+ * ring_n is a power of two, at least 4096. 20 and 10 kHz: one SPEC_FFT_N FFT of the 32 kHz
+ * samples (15.6 Hz bins); 5 kHz: the samples halved to 16 kHz first (a half-band low-pass),
+ * 2033 points zero-padded to SPEC_FFT_N, 7.8 Hz bins.
+ * The dial is column SPEC_COLS/2's lower edge, as in the other views. gain: the ring's
+ * amplitude over the 160 kHz I/Q's (sonde_iq's output gain), so a carrier reads the same
+ * dBFS as in spec_fft_columns. The DC reject is not needed: the tuner's LO is 12 kHz below
+ * the dial, outside these views. */
+void  spec_fft_columns_narrow(const int16_t *ring, uint32_t ring_n, uint32_t end, int span_khz, float gain, float *col_db);
+/* the ring samples a narrow view reads (from end back): 2048, or 4095 for 5 kHz */
+int   spec_fft_narrow_need(int span_khz);
 /* DC reject (display only): the tuner's low-frequency noise makes a hump around the
  * LO, ~15 dB at 0 Hz, 3.5 dB at +-1 kHz (bench 2026-12-17). On: the scope learns the
  * hump (slow average, ~1.6 s at 10 frames/s) within +-SPEC_DC_BINS of the LO and

@@ -140,6 +140,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   2026-12-26; station names from the EiBi schedule over the spectrum, the tuned one in the
   strip, Heard/All filter with hysteresis and steady placement, Station knob (station to station),
   on air 2026-12-26 (the knob host-tested)
+- ✅ Narrow spectrum widths 20 / 10 / 5 kHz from the 32 kHz I/Q tap (shared with its decoders),
+  15.6 / 15.6 / 7.8 Hz bins, the scale bottom lowered 7 / 10 dB so the noise floor stays put;
+  snap works in ~105 Hz groups then the fine peak or edge; on air 2026-12-26 (+3 % DSP load)
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)
