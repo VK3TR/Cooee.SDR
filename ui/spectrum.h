@@ -7,7 +7,9 @@
 #include "gfx.h"
 
 #define SPEC_W     380                /* = SPEC_COLS (dsp/spec_fft.h) */
-#define WF_ROWS    208                /* the tallest waterfall: Panorama share 10 %, no decoder (202 rows) */
+#define WF_ROWS    208
+#define SPEC_NLAB  16                 /* station names over the trace */
+#define SPEC_LAB_LEN 14                /* the tallest waterfall: Panorama share 10 %, no decoder (202 rows) */
 
 typedef struct {
     float   avg_db[SPEC_W];
@@ -21,6 +23,11 @@ typedef struct {
     int     guide_x[2];               /* RTTY tuning guides on the audio scope: mark, space columns, -1 none */
     int     pal_id;                   /* waterfall palette (stock "FFT color") */
     float   wf_gain_db;               /* waterfall brightness offset (stock "WTF Gain") */
+    /* names over the trace (the schedule, ui/stations.c): text from column x, in label row
+     * `row` (0 = the top, font_tiny's 14 px each), a tick under it at the station's column
+     * col; bright when a signal is there */
+    int     n_lab;
+    struct { int16_t x, col; uint8_t row, bright; char t[SPEC_LAB_LEN + 1]; } lab[SPEC_NLAB];
 } spec_t;
 
 void spec_init(spec_t *s);

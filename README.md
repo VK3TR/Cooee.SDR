@@ -85,13 +85,28 @@ on air. `docs/ROADMAP.md` has the full status.
   Earth 1:110m admin-0 (public domain). On the radio: 20 m FT8 stations placed, zoom, azimuth
   and spot selection work.
 - Touch: tap the frequency for the keypad, the S-meter for MENU > Radio, a chip to open
-  or switch it; tap the spectrum or waterfall to tune there (to the nearest kHz), and
+  or switch it; tap the spectrum or waterfall to tune there, and
   hold it for 0.8 s to change its width: on the left half one step narrower, on the
   right half one step wider (40 / 80 / 160 / 480 / 960 kHz); two fingers, one on each
   half, go back to 160 kHz. Hold DSP (0.8 s) to switch noise
   reduction, hold MENU to invert the screen's colours. Hold both knob buttons to reset
   the settings. With a decoder on, the band buttons go to its usual frequency in the
   band.
+- Tap to tune lands on the signal: when there is a signal within 6 columns of the finger,
+  the dial goes to it. AM and SAM tune to the carrier (nearest kHz), NFM to its centre,
+  CW so that the tone is at the filter's pitch, USB and LSB to the voice's edge (nearest
+  50 Hz). With no signal there, the dial goes to the nearest kHz to the finger. WFM is not
+  moved.
+- Station names (MENU > Spectrum > Stations), from the EiBi shortwave schedule: under
+  30 MHz, names of stations scheduled now show over the spectrum, with a tick at each
+  one's frequency. **Heard** (the default) shows only those with a signal at their
+  frequency (in amber); **All** also shows the scheduled ones with no signal (in grey);
+  **Off**. A name goes amber at 8 dB over the noise beside it and stays until the signal
+  is under 5 dB for 3 s; names keep their place while the levels change. The name of
+  the station you are tuned to shows in the strip above the spectrum. **Station knob**
+  makes each click of the tuning knob go to the next station: with Heard, the next heard
+  one on the screen, then the next on the schedule. The names need the clock. A schedule is a plan, not what is on the air. The list is
+  for one season (B26, to 28 March 2027); after that, the strip shows "(old list)".
 - Haptic feedback (MENU > System): an audio click, a screen flash, or both, for each
   tap.
 - Backlight brightness, dimming and sleep timers. Battery percentage; tap the battery
@@ -120,6 +135,8 @@ positions appear on the screen and in the USB log.
 | NAVTEX | Marine safety messages (SITOR-B, 100 Bd FSK): NAVTEX on 490/518/4209.5 kHz and the HF MSI broadcasts. USB with the dial 1 kHz below the published frequency; finds the tone polarity and bit order itself, AFC ±150 Hz | Host-tested to 2 dB SNR (500 Hz); not yet heard on air (Australia has no NAVTEX station) |
 | WEFAX | HF weather fax (120 lpm, IOC 576), e.g. the Bureau of Meteorology's VMC and VMW. USB with the dial 1.9 kHz below the published frequency; start/stop tones and phasing found automatically; the chart scrolls in the picture view, tap for full size | Decodes on air |
 | M17 | M17 digital voice/data (4FSK 4800 Bd), receive only, no voice yet: callsigns, type and CAN of each stream (also when joined mid-stream), its META text, length; SMS packets. Tune the channel in NFM | Host-tested to 6 dB CNR; not yet heard on air |
+| NCDXF | The NCDXF/IARU beacons: 18 beacons take turns on 14.100, 18.110, 21.150, 24.930 and 28.200 MHz, each for 10 s every 3 minutes. Each sends its call, then four dashes at 100 W, 10 W, 1 W and 0.1 W. Each beacon heard gives a line: the beacon, where it is, the weakest dash heard, the SNR, and the distance and bearing from your locator. The maps mark all 18 beacons in grey; heard ones are drawn as spots with their paths. CW, with the dial 650 Hz below the beacon; needs the clock right to about a second | Host-tested; on air, the schedule runs (no beacon heard yet) |
+| WWV | The WWV/WWVH time code (2.5, 5, 10, 15, 20 and 25 MHz, AM): the 100 Hz BCD code, one bit a second. Two frames that agree give the time, date and DUT1, and set the clock: it steps when 1 s or more out (or not set), else slews; the RTC is written too. The radio path to the nearer station (from your locator) is taken off | Host-tested to about 12 dB CNR in ±300 Hz; on air, it locks to the seconds; no frame decoded yet |
 | ISM | 433.92 MHz OOK sensors and remotes (by DL8LDN): Nexus, Prologue, Acurite 609, Oregon Scientific v2.1 and Fine Offset WH2 temperature/humidity sensors, EV1527/PT2262 remotes; any other pulse train gets a one-line analysis (pulse widths, PPM or PWM, the first bits). Tunes 433.920 MHz AM; MENU > Decoders > ISM channel ±10, ±20 (default) or ±40 kHz | Nexus decodes on air; the others host-tested |
 
 For the balloon, APRS, AIS and MESH decoders, set your Maidenhead locator with
@@ -128,7 +145,8 @@ bearing from you.
 Choosing a decoder sets its mode and tunes to its usual frequency (`app/band_plan.c`):
 in the band you are on, else the nearest amateur band, else 20 m. APRS, AIS, MESH and
 HORUS go to their channel, POCSAG to 148.3375 MHz, SONDE to 401.5 MHz (or stays
-if already in 400–406 MHz). NAVTEX and WEFAX go to the nearest frequency in their list.
+if already in 400–406 MHz). NAVTEX, WEFAX and WWV go to the nearest frequency in their
+list. NCDXF goes to the beacon frequency in the amateur band you are on, else the nearest.
 
 BAND memory pages 3 and 4 hold the NAVTEX and radiofax frequencies (defaults, and the
 `mem` console command): page 3 is NAVTEX 490, 518 and 4209.5 kHz, then HF MSI 4210,
@@ -204,7 +222,12 @@ audio, and the speaker mute works. Touch and knob input from the browser is host
   and at power-off. The firmware uses its own area of the FRAM and never overwrites
   data that is not its own.
 - The real-time clock runs on the 32 kHz crystal and keeps the time across reboots.
-  Set it once with `make settime`.
+  Set it once with `make settime`, or with the WWV decoder.
+- The radio learns how fast the real-time clock's crystal runs. While the radio is on,
+  it compares the clock with the TCXO for 2 hours. If the clock is more than 0.7 ppm
+  out, the radio trims it (RTC calibration, steps of 0.95 ppm) and keeps the trim in
+  the settings. The `status` console command shows the trim. A watch crystal can be
+  30 ppm out, which is 2.6 s a day.
 - Crash recovery: on a fault, the firmware records where it happened and restarts. A
   watchdog restarts the radio after about 8 s if it hangs. After a crash or hang, the
   next boot starts with the decoder off, and the console shows the reset cause.
@@ -263,7 +286,7 @@ dsp/        portable DSP: RX chain (all modes), RDS, AGC/NR/EQ/squelch, noise bl
 ui/         graphics, fonts, spectrum/waterfall, screens and menus, console,
             screen mirror for the PC
 decoders/   FT8/FT4, WSPR, CW, RTTY, NAVTEX, WEFAX, RS41, iMet-4, SRS-C50, Horus, APRS, AIS, POCSAG, SSTV, M17,
-            ISM (433.92 MHz OOK), LoRa/Meshtastic, time sync, geometry
+            ISM (433.92 MHz OOK), LoRa/Meshtastic, NCDXF beacons, WWV/WWVH, time sync, geometry
 host/       PC tests (make test)
 web/        browser pages: screen mirror (index.html) and firmware update (flash.html), with their tests
 tools/      filter design, font generation, Unicorn boot test
@@ -307,6 +330,10 @@ GPL v3 (see `LICENSE`).
     GPL-2.0-or-later), USB audio buffers on the heap only while USB audio is on, the USB audio
     fill control, the audio scope's noise floor inside the filter, and the `__ror` fix for
     older toolchains
+  - The EiBi shortwave schedule (by Eike Bierwirth, www.eibispace.de: free to use, copy and
+    distribute, also in other software): packed into `ui/stations_gen.c` by `tools/eibi_pack.py`
+  - DeepSDR 101 open firmware (by gmtii): the ideas for tap-to-snap, the NCDXF beacon mode,
+    the time-signal decoder and the station names. No code from it is used
   - DejaVu fonts (Bitstream Vera licence, `ui/FONTS-LICENSE.txt`)
   - Natural Earth map data (public domain)
 

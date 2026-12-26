@@ -4,6 +4,7 @@
 #include "gfx.h"
 #include "spectrum.h"
 #include "ui.h"
+#include "stations.h"
 #include "settings.h"
 #include "wspr_map.h"
 #include <math.h>
@@ -567,6 +568,7 @@ int main(void)
          * kHz; two fingers, one on each half, go to 160 kHz (no decoder: with FT8, FT4 or WSPR
          * a hold shows the spot map) */
         uint8_t dec0 = S.decoder; S.decoder = DEC_OFF; ui_draw();
+        for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -140.0f;   /* no signal: the tap is not snapped (ui/spec_snap.c) */
         S.freq_hz = 14074000u; ST.centre_hz = 14074000u; ST.hz_per_col = 160000.0f / SPEC_W / 2;  /* 210.5 Hz */
         const int MID = 48 + SPEC_W / 2, YS = 120;
         uint8_t z0 = S.zoom;
@@ -609,6 +611,155 @@ int main(void)
         CHECK(S.zoom == 4, "two fingers both on the left: no reset, the hold steps narrower, at 40 kHz stays (zoom %d)", S.zoom);
         S.zoom = 1;
         S.decoder = dec0; ui_full_redraw(); ui_draw();
+    }
+    {   /* a tap lands on the signal under the finger (ui/spec_snap.c). 105 Hz a column (40 kHz
+         * span); noise at -120 dB with a little ripple, signals drawn as peaks or plateaus. */
+        uint8_t dec0 = S.decoder, m0 = S.mode; S.decoder = DEC_OFF; ui_draw();
+        const int MID = 48 + SPEC_W / 2, YS = 120;
+        const double HPC = 40000.0 / SPEC_W;
+        ST.centre_hz = 9580000u; ST.hz_per_col = (float)HPC;
+        #define NOISE() for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f + (float)((i * 7919) % 5) * 0.4f
+        /* AM carrier at column MID+20.3 -> 9580000 + 20.3 * 105.26 = 9582137 Hz; a tap 3 columns off */
+        NOISE();
+        for (int i = 0; i < SPEC_W; ++i) { double d = i - (SPEC_W / 2 + 20.3); SP.avg_db[i] += (float)(40.0 * exp(-d * d / 0.8)); }
+        S.mode = DM_AM; tapxy(MID + 23, YS);
+        CHECK(S.freq_hz == 9582000u, "AM: a tap 3 columns off lands on the carrier, nearest kHz (%lu)", (unsigned long)S.freq_hz);
+        /* nothing there: the old behaviour, nearest kHz to the finger */
+        NOISE(); tapxy(MID - 30, YS);
+        CHECK(S.freq_hz == (uint32_t)((9580000 - 30 * HPC) / 1000 + 0.5) * 1000u, "no signal: nearest kHz to the finger (%lu)", (unsigned long)S.freq_hz);
+        /* CW tone at column MID+5.0 (9580526 Hz): the dial goes one pitch below it, nearest 10 Hz */
+        NOISE(); SP.avg_db[SPEC_W / 2 + 5] = -95; SP.avg_db[SPEC_W / 2 + 4] = SP.avg_db[SPEC_W / 2 + 6] = -105;
+        S.mode = DM_CW; tapxy(MID + 7, YS);
+        int pitch = (S.bw_lo[DM_CW] + S.bw_hi[DM_CW]) / 2;
+        uint32_t want = (uint32_t)((9580000 + 5 * HPC - pitch) / 10 + 0.5) * 10u;
+        CHECK(S.freq_hz == want, "CW: the tone lands on the filter's pitch (%lu, want %lu)", (unsigned long)S.freq_hz, (unsigned long)want);
+        /* two tones: the one nearer the finger, not the stronger one */
+        SP.avg_db[SPEC_W / 2 + 1] = -80; SP.avg_db[SPEC_W / 2] = SP.avg_db[SPEC_W / 2 + 2] = -110;
+        tapxy(MID + 6, YS);
+        CHECK(S.freq_hz == want, "CW: the nearer tone, not the stronger (%lu)", (unsigned long)S.freq_hz);
+        /* USB voice from column MID+10 to MID+33 (2.4 kHz): the dial goes below the low edge */
+        NOISE(); for (int i = SPEC_W / 2 + 10; i <= SPEC_W / 2 + 33; ++i) SP.avg_db[i] = -100 + (i % 3 ? 0 : 3);
+        S.mode = DM_USB; tapxy(MID + 20, YS);
+        int low = S.bw_lo[DM_USB] > 300 ? S.bw_lo[DM_USB] : 300;
+        want = (uint32_t)((9580000 + 9.5 * HPC - low) / 50 + 0.5) * 50u;
+        CHECK(S.freq_hz == want, "USB: lands on the voice's low edge (%lu, want %lu)", (unsigned long)S.freq_hz, (unsigned long)want);
+        S.mode = DM_LSB; tapxy(MID + 20, YS);
+        low = S.bw_lo[DM_LSB] > 300 ? S.bw_lo[DM_LSB] : 300;
+        want = (uint32_t)((9580000 + 33.5 * HPC + low) / 50 + 0.5) * 50u;
+        CHECK(S.freq_hz == want, "LSB: lands on the voice's high edge (%lu, want %lu)", (unsigned long)S.freq_hz, (unsigned long)want);
+        /* a strong signal next to the tap does not lift the floor enough to hide a weak one */
+        NOISE(); for (int i = SPEC_W / 2 - 40; i < SPEC_W / 2 - 15; ++i) SP.avg_db[i] = -60;
+        SP.avg_db[SPEC_W / 2 + 2] = -108; S.mode = DM_AM; tapxy(MID + 4, YS);
+        CHECK(S.freq_hz == (uint32_t)((9580000 + 2 * HPC) / 1000 + 0.5) * 1000u, "weak carrier beside a strong one (%lu)", (unsigned long)S.freq_hz);
+        #undef NOISE
+        for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -140.0f;
+        S.mode = m0; S.decoder = dec0; ui_full_redraw(); ui_draw();
+    }
+    {   /* station names from the schedule (ui/stations.c) over the 160 kHz spectrum at 31 m, a
+         * Monday evening (2026-12-28 19:30 UTC); the tuned one in the info strip; the knob */
+        const settings_t s0 = S; const int64_t u0 = ST.utc_ms; const uint32_t c0 = ST.centre_hz; const float h0 = ST.hz_per_col;
+        const int64_t t = (20815LL * 1440 + 19 * 60 + 30) * 60000;
+        S.decoder = DEC_OFF; S.mode = DM_AM; S.zoom = 1; S.freq_hz = 9580000u; S.stn_mode = STN_ALL; S.stn_jump = 0;
+        ST.utc_ms = t; ST.clock_set = true; ST.centre_hz = 9580000u; ST.hz_per_col = 160000.0f / SPEC_W;
+        for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f;
+        int ix[16]; int n = stn_find(9500000, 9660000, t, ix, 16);
+        CHECK(n > 0, "the schedule has stations at 31 m then (%d)", n);
+        const uint32_t f1 = n ? stn_hz(&stn_entries[ix[0]]) : 0;
+        const int col = n ? (int)lrintf(((float)f1 - 9580000.0f) / ST.hz_per_col) + SPEC_W / 2 : 0;
+        #define SIG(db) do { if (n) SP.avg_db[col] = (db); } while (0)
+        #define REDRAW() do { ui_full_redraw(); ui_draw(); } while (0)
+        SIG(-70.0f);                                          /* a signal on the first one */
+        REDRAW(); ppm("stations");
+        CHECK(SP.n_lab > 1, "All: the names over the spectrum (%d)", SP.n_lab);
+        int bad = 0, lit = 0;
+        for (int i = 0; i < SP.n_lab; ++i) {
+            int w = (int)strlen(SP.lab[i].t) * 7;
+            if (SP.lab[i].x < 0 || SP.lab[i].x + w > SPEC_W || SP.lab[i].row > 2) ++bad;
+            for (int j = 0; j < i; ++j)
+                if (SP.lab[j].row == SP.lab[i].row && SP.lab[i].x < SP.lab[j].x + (int)strlen(SP.lab[j].t) * 7 && SP.lab[j].x < SP.lab[i].x + w) ++bad;
+            if (SP.lab[i].bright) { ++lit; CHECK(i == 0, "the station with a signal is placed first"); }
+        }
+        CHECK(bad == 0, "names on the screen and apart (%d bad)", bad);
+        CHECK(lit == 1, "only the station with a signal is bright (%d)", lit);
+        /* steady: the levels move a little, the names stay where they were */
+        int16_t x0[SPEC_NLAB]; uint8_t r0[SPEC_NLAB]; const int nl0 = SP.n_lab;
+        for (int i = 0; i < nl0; ++i) { x0[i] = SP.lab[i].x; r0[i] = SP.lab[i].row; }
+        int moved = 0;
+        for (int f = 0; f < 20; ++f) {
+            for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f + (float)(((i + f) * 7919) % 7) * 0.8f;
+            SIG(-70.0f - (float)(f % 5));
+            REDRAW();
+            if (SP.n_lab != nl0) { ++moved; continue; }
+            for (int i = 0; i < nl0; ++i) moved += SP.lab[i].x != x0[i] || SP.lab[i].row != r0[i];
+        }
+        CHECK(moved == 0, "the names stay put while the levels move (%d moves)", moved);
+        /* Heard: only the one with a signal; it stays bright down to 5 dB, held 3 s below that */
+        S.stn_mode = STN_HEARD; for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f;
+        SIG(-70.0f); REDRAW();
+        CHECK(SP.n_lab == 1 && SP.lab[0].bright, "Heard: only the station with a signal (%d)", SP.n_lab);
+        SIG(-114.0f); ST.now_ms += 100; REDRAW();
+        CHECK(SP.n_lab == 1, "Heard: 6 dB over the noise keeps it (%d)", SP.n_lab);
+        SIG(-120.0f); ST.now_ms += 2000; REDRAW();
+        CHECK(SP.n_lab == 1, "Heard: gone 2 s, still shown (%d)", SP.n_lab);
+        ST.now_ms += 1500; REDRAW();
+        CHECK(SP.n_lab == 0, "Heard: gone 3.5 s, not shown (%d)", SP.n_lab);
+        SIG(-114.0f); ST.now_ms += 100; REDRAW();
+        CHECK(SP.n_lab == 0, "Heard: 6 dB does not bring it back (8 dB does) (%d)", SP.n_lab);
+        SIG(-110.0f); ST.now_ms += 100; REDRAW();
+        CHECK(SP.n_lab == 1, "Heard: 10 dB brings it back (%d)", SP.n_lab);
+        {   /* a name that appears does not push one already there out of its row (bench
+             * 2026-12-26: two names near 15.33 MHz swapped rows) */
+            uint32_t f2 = 0;                                   /* the next one up whose name would overlap */
+            const int w1 = (int)strlen(stn_label(&stn_entries[ix[0]])) * 7;
+            for (int i = 1; i < n && !f2; ++i) {
+                const uint32_t f = stn_hz(&stn_entries[ix[i]]);
+                const int w2 = (int)strlen(stn_label(&stn_entries[ix[i]])) * 7;
+                if (f != f1 && (f - f1) / ST.hz_per_col < (w1 + w2) / 2 + 6) f2 = f;
+            }
+            CHECK(f2 != 0, "two stations whose names overlap, for the test");
+            if (f2) {
+                const int col2 = (int)lrintf(((float)f2 - 9580000.0f) / ST.hz_per_col) + SPEC_W / 2;
+                for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f;
+                ST.now_ms += 5000; REDRAW();                   /* nothing heard: the rows forgotten */
+                SP.avg_db[col2] = -70.0f; ST.now_ms += 100; REDRAW();
+                CHECK(SP.n_lab == 1 && SP.lab[0].row == 0, "the first heard on the top row (%d)", SP.n_lab);
+                SIG(-70.0f); ST.now_ms += 100; REDRAW();       /* then the lower one, placed before it by frequency */
+                int r2 = -1, r1 = -1;
+                for (int i = 0; i < SP.n_lab; ++i) {
+                    const int cc = SP.lab[i].col;
+                    if (cc == col2) r2 = SP.lab[i].row; else if (cc == col) r1 = SP.lab[i].row;
+                }
+                CHECK(r2 == 0 && r1 == 1, "the new name goes under the old one (rows %d, %d)", r2, r1);
+            }
+        }
+        S.stn_mode = STN_OFF; REDRAW();
+        CHECK(SP.n_lab == 0, "Stations Off: no names");
+        S.stn_mode = STN_ALL; ST.clock_set = false; REDRAW();
+        CHECK(SP.n_lab == 0, "clock not set: no names");
+        ST.clock_set = true; S.freq_hz = 100000000u; ST.centre_hz = 100000000u; REDRAW();
+        CHECK(SP.n_lab == 0, "above 30 MHz: no names");
+        /* Station knob, All: each click goes to the next station on the schedule */
+        S.freq_hz = 9580000u; ST.centre_hz = 9580000u; S.stn_jump = 1; REDRAW(); ppm("stations_jump");
+        uint32_t up = stn_next(9580000u, 1, t), up2 = up ? stn_next(up, 1, t) : 0, dn = stn_next(9580000u, -1, t);
+        ui_encoders(1, 0); CHECK(up && S.freq_hz == up, "knob: one click up to %lu (%lu)", (unsigned long)up, (unsigned long)S.freq_hz);
+        ST.centre_hz = S.freq_hz; REDRAW(); ppm("stations_tuned");
+        S.freq_hz = 9580000u; ST.centre_hz = 9580000u; REDRAW();
+        ui_encoders(2, 0); CHECK(S.freq_hz == up2, "knob: two clicks, two stations (%lu)", (unsigned long)S.freq_hz);
+        S.freq_hz = 9580000u; ui_encoders(-1, 0); CHECK(dn && S.freq_hz == dn, "knob: down to %lu (%lu)", (unsigned long)dn, (unsigned long)S.freq_hz);
+        /* Station knob, Heard: the heard station on the screen first */
+        S.stn_mode = STN_HEARD; S.freq_hz = 9580000u; ST.centre_hz = 9580000u;
+        for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f;
+        SIG(-70.0f); REDRAW();
+        const uint32_t from = f1 > 20000 ? f1 - 20000 : 0;
+        S.freq_hz = from; ui_encoders(1, 0);
+        CHECK(S.freq_hz == f1, "Heard knob: up to the heard station %lu (%lu)", (unsigned long)f1, (unsigned long)S.freq_hz);
+        S.freq_hz = 9580000u; S.stn_jump = 0; ui_encoders(1, 0);
+        CHECK(S.freq_hz == 9580000u + ui_steps[S.step_i], "knob off: tunes by the step (%lu)", (unsigned long)S.freq_hz);
+        #undef SIG
+        #undef REDRAW
+        S = s0; ST.utc_ms = u0; ST.clock_set = false; ST.centre_hz = c0; ST.hz_per_col = h0;
+        for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -140.0f;
+        ui_full_redraw(); ui_draw();
     }
     {   /* the frequency scale under the spectrum follows the tuning (it only moved on full redraws) */
         static uint8_t before[LCD_H][LCD_W][3];
@@ -729,6 +880,45 @@ int main(void)
         CHECK(LUM(54, 110) < 200, "cleared: the panorama");
         S.decoder = DEC_OFF; ui_clear_decodes(); ui_full_redraw();
         #undef LUM
+    }
+    {   /* NCDXF: heard beacons go on the map with a path from home (as main.c's on_ncdxf sends
+         * them: "CALL GRID4 snr"); the map is the long press on the spectrum, as for WSPR */
+        #define ISC(x, y, c) (fb[y][x][0] == ((wm_color(c) >> 16) & 255) && fb[y][x][1] == ((wm_color(c) >> 8) & 255) && fb[y][x][2] == (wm_color(c) & 255))
+        const int MX0 = 48, MY = 64 + 16, MW = 380, MH = 240;
+        snprintf(S.qth, sizeof S.qth, "QF22"); snprintf(S.mycall, sizeof S.mycall, "VK3ABC");
+        S.decoder = DEC_NCDXF; S.freq_hz = 14099350; S.mode = DM_CW;
+        ui_full_redraw(); ui_draw();
+        const int n0 = wm_spots();
+        holdxy_ms(240, MY + 30, 1000);                    /* the map, nothing heard yet */
+        int marks = 0, paths0 = 0;
+        for (int y = MY; y < MY + MH - 14; ++y) for (int x = MX0; x < MX0 + MW; ++x) { marks += ISC(x, y, WMC_MARK); paths0 += ISC(x, y, WMC_PATH); }
+        CHECK(marks >= 18 * 4, "NCDXF: the 18 beacons marked before any is heard (%d px)", marks);
+        CHECK(paths0 == 0 || n0 > 0, "NCDXF: no paths to beacons not heard (%d px)", paths0);
+        ppm("ncdxf_map_none");
+        holdxy_ms(240, MY + 30, 1000);                    /* back to the spectrum */
+        ui_wspr_spot("4U1UN FN30 12", 12, ST.utc_ms);
+        ui_wspr_spot("JA2IGY PM84 20", 20, ST.utc_ms);
+        ui_wspr_spot("ZS6DN KG33 6", 6, ST.utc_ms);
+        CHECK(wm_spots() == n0 + 3, "NCDXF: 3 beacons placed (%d)", wm_spots() - n0);
+        holdxy_ms(240, MY + 30, 1000); ppm("ncdxf_map");
+        int hx, hy; wm_project(-37.5, 145.0, MW, MH, &hx, &hy); hx += MX0; hy += MY;
+        CHECK(ISC(hx, hy, WMC_HOME), "NCDXF: a long press on the spectrum shows the map");
+        int paths = 0;
+        for (int y = MY; y < MY + MH - 14; ++y) for (int x = MX0; x < MX0 + MW; ++x) paths += ISC(x, y, WMC_PATH);
+        CHECK(paths > 300, "NCDXF: paths from home to the beacons (%d px)", paths);
+        int marks1 = 0;
+        for (int y = MY; y < MY + MH - 14; ++y) for (int x = MX0; x < MX0 + MW; ++x) marks1 += ISC(x, y, WMC_MARK);
+        CHECK(marks1 > 0 && marks1 < marks, "NCDXF: the heard beacons drawn over their marks (%d of %d px grey)", marks1, marks);
+        tapxy(400, 72);                                   /* AZIMUTH: marks there too, paths to the heard */
+        CHECK(wm_azimuth(), "NCDXF: the azimuth view");
+        int amarks = 0;
+        for (int y = 64; y < 320; ++y) for (int x = MX0; x < MX0 + MW; ++x) amarks += ISC(x, y, WMC_MARK);
+        CHECK(amarks >= 15 * 4, "NCDXF azimuth: the beacons not heard marked (%d px)", amarks);
+        ppm("ncdxf_azimuth");
+        tapxy(400, 72);                                   /* back to the world map */
+        holdxy_ms(240, MY + 30, 1000);                    /* back to the spectrum */
+        S.decoder = DEC_OFF; ui_clear_decodes(); ui_full_redraw(); ui_draw();
+        #undef ISC
     }
     {   /* WSPR/FT8/FT4: the audio scope first; MAP on the info strip (or a long press on the
          * scope) shows a Pacific-centred world map of the spots, a tap on it zooms in and

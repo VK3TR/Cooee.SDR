@@ -64,12 +64,12 @@ SECTIONS
   _heap_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
 
   /* DMA-reachable sample buffers (SAI IQ-in / audio-out) — keep MPU non-cacheable */
-  .d2_dma (NOLOAD) : { . = ALIGN(32); *(.d2_dma) *(.d2_dma*) . = ALIGN(32); } >D2SRAM
+  .d2_dma (NOLOAD) : { . = ALIGN(32); _sd2ram = .; *(.d2_dma) *(.d2_dma*) . = ALIGN(32); } >D2SRAM   /* main() zeroes _sd2ram.._ed2ram */
   /* the MPU's non-cacheable region (hal/board.c) is the first 256K of D2 */
   ASSERT(ADDR(.d2_dma) + SIZEOF(.d2_dma) <= ORIGIN(D2SRAM) + 256K, "DMA buffers past the non-cacheable MPU region")
   /* bulk working buffers (FFT etc.): CPU only; past 256K they are cached */
-  .d2_ram (NOLOAD) : { . = ALIGN(8); *(.d2_ram) *(.d2_ram*) . = ALIGN(8); } >D2SRAM
-  .d3_ram (NOLOAD) : { . = ALIGN(8); *(.d3_ram) *(.d3_ram*) . = ALIGN(8); } >D3SRAM   /* screen mirror (CPU only) */
+  .d2_ram (NOLOAD) : { . = ALIGN(8); *(.d2_ram) *(.d2_ram*) . = ALIGN(8); _ed2ram = .; } >D2SRAM
+  .d3_ram (NOLOAD) : { . = ALIGN(8); _sd3ram = .; *(.d3_ram) *(.d3_ram*) . = ALIGN(8); _ed3ram = .; } >D3SRAM   /* screen mirror (CPU only); main() zeroes it */
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }

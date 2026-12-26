@@ -6,6 +6,10 @@
 #include "qrcode.h"
 #include "wspr_map.h"
 #include "band_plan.h"
+#include "spec_snap.h"
+#include "stations.h"
+#include "ncdxf.h"
+#include "geo.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -180,6 +184,7 @@ static const char *const DCN[]   = { "On", "Off" };
 static const char *const HAPN[]  = { "Off", "Audio", "Flash", "Both" };
 static const char *const ANFN[]  = { "Off", "Light", "Strong" };
 static const char *const TFN[]   = { "Off", "Low", "Mid", "High" };       /* 40 / 60 / 80 ms */
+static const char *const STNN[]  = { "Heard", "Off", "All" };   /* STN_HEARD, STN_OFF, STN_ALL */
 
 #define ACT_CLOCK 1000
 #define ACT_GRID  1001
@@ -220,6 +225,8 @@ static const row_t R_SPECTRUM[] = {
     ROW("Waterfall delay", T_INT, 1, wtf_delay, 0, 10, 1, NULL, "", 0),
     ROW("Waterfall gain", T_INT, 1, wtf_gain, 0, 100, 5, NULL, "", 0),
     ROW("DC reject", T_ENUM, 1, dc_show, 0, 1, 1, DCN, NULL, 0),   /* dc_show 0 = on */
+    ROW("Stations", T_ENUM, 1, stn_mode, 0, 2, 1, STNN, NULL, 0),  /* the EiBi schedule */
+    TOG("Station knob", stn_jump),                                 /* the tuning knob: station to station */
 };
 static const row_t R_DECODERS[] = {
     ROW("Min SNR", T_INT, 2, min_snr, -30, 30, 1, NULL, "dB", 0),
@@ -490,7 +497,8 @@ static ui_action_t tap_list(int x, int y)
 
 /* ---------------------------------------------------------------- decoders */
 static const char *const DECN[DEC_COUNT] = { "Off", "CW", "RTTY", "FT8", "FT4", "WSPR", "SONDE", "HORUS",
-                                              "APRS", "AIS", "POCSAG", "SSTV", "MESH", "NAVTEX", "WEFAX", "M17", "ISM" };
+                                              "APRS", "AIS", "POCSAG", "SSTV", "MESH", "NAVTEX", "WEFAX", "M17", "ISM",
+                                              "NCDXF", "WWV" };
 static const char *const SONDEN[SONDE_COUNT] = { "RS41", "iMet-4", "C50" };
 static const char *dec_label(int i)              /* a decoder button: CW shows its variant */
 {
@@ -725,12 +733,13 @@ static void draw_keypad(void)
  * the decoder RTTY and RTTY-DEEP (our neural RTTY model); otherwise they select it as
  * it was last. */
 #define DB_Y0  (CONT_Y + 22)
-#define DB_H   44
-#define DB_DY  50
+#define DB_H   40
+#define DB_DY  46                                 /* five rows of four */
 static void dec_rect(int i, int *x, int *y) { *x = GB_X(i % 4); *y = DB_Y0 + (i / 4) * DB_DY; }
 /* the buttons in screen order (HORUS is on the SONDE screen) */
 static const uint8_t DEC_SLOT[] = { DEC_OFF, DEC_CW, DEC_RTTY, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_SONDE, DEC_APRS,
-                                    DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_M17, DEC_ISM };
+                                    DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_M17, DEC_ISM,
+                                    DEC_NCDXF, DEC_WWV };
 #define NSLOT ((int)(sizeof DEC_SLOT / sizeof DEC_SLOT[0]))
 static int slot_of(int dec)                      /* HORUS: the SONDE button */
 {
@@ -1312,7 +1321,7 @@ static const char *const MV_NAME[MV_N] = { "SCOPE", "MAP", "AZIMUTH" };
 static void set_map_view(int m) { s_map_view = m; wm_set_azimuth(m == MV_AZ); }
 static int  s_mv_x[MV_N], s_mv_w[MV_N];          /* the info strip's switches, w 0 = not shown */
 static uint8_t s_map_dec;
-static bool map_decoder(void) { return S->decoder == DEC_WSPR || S->decoder == DEC_FT8 || S->decoder == DEC_FT4; }
+static bool map_decoder(void) { return S->decoder == DEC_WSPR || S->decoder == DEC_FT8 || S->decoder == DEC_FT4 || S->decoder == DEC_NCDXF; }
 static void map_sync(void)
 {
     if (map_decoder() && !wm_is_open()) wm_open();       /* the spot store: a heap block while a spot decoder runs */
@@ -1351,9 +1360,27 @@ void ui_ft8_spot(const char *text, float snr_db, int64_t t_ms)
     if (wm_add_ft8(text, snr_db, t_ms)) s_map_dirty = true;
 }
 
+/* NCDXF: all 18 beacons as grey marks on the maps; those heard are spots, with paths */
+static const wm_mark_t *ncdxf_marks(void)
+{
+    static wm_mark_t m[NCDXF_N];
+    static bool done;
+    if (!done) {
+        for (int i = 0; i < NCDXF_N; ++i) {
+            double la = 0, lo = 0;
+            geo_locator_to_latlon(ncdxf_beacons[i].grid, &la, &lo);
+            m[i] = (wm_mark_t){ (float)la, (float)lo, ncdxf_beacons[i].call };
+        }
+        done = true;
+    }
+    return m;
+}
+
 static void draw_map(bool all)
 {
     if (wm_set_home(S->qth, S->mycall)) s_map_dirty = true;
+    const bool nc = S->decoder == DEC_NCDXF;
+    if (wm_set_marks(nc ? ncdxf_marks() : NULL, nc ? NCDXF_N : 0)) s_map_dirty = true;
     static uint32_t last_expire;
     if (ST->now_ms - last_expire >= 10000u) {
         last_expire = ST->now_ms;
@@ -1508,6 +1535,130 @@ static bool scope_sw_tap(int x)
     return true;
 }
 
+/* ---------------------------------------------------------------- station names (ui/stations.c)
+ * Shortwave only (under 30 MHz), not on WFM or the audio scope, and only with the clock set:
+ * the schedule goes by UTC. */
+static bool stn_shown(void)
+{
+    return S->stn_mode != STN_OFF && ST->clock_set && ST->utc_ms > 0 && S->freq_hz < 30000000u && S->mode != DM_WFM && !ST->audio_scope;
+}
+
+/* the station scheduled where the dial listens: AM and SAM the carrier at the dial, the
+ * others within the passband (DRM, a broadcaster's USB); NULL none */
+static const stn_entry_t *stn_tuned(void)
+{
+    if (!stn_shown()) return NULL;
+    uint32_t lo = S->freq_hz - 600, hi = S->freq_hz + 600;
+    if (S->mode == DM_USB) { lo = S->freq_hz - 600; hi = S->freq_hz + 3000; }
+    if (S->mode == DM_LSB) { lo = S->freq_hz - 3000; hi = S->freq_hz + 600; }
+    int ix[4], n = stn_find(lo, hi, ST->utc_ms, ix, 4), best = -1;
+    uint32_t bd = UINT32_MAX;
+    for (int i = 0; i < n; ++i) {
+        uint32_t f = stn_hz(&stn_entries[ix[i]]), d = f > S->freq_hz ? f - S->freq_hz : S->freq_hz - f;
+        if (d < bd) { bd = d; best = ix[i]; }
+    }
+    return best >= 0 ? &stn_entries[best] : NULL;
+}
+
+/* The names over the spectrum: each frequency with a station on the air now (by the
+ * schedule), its short name. "Heard" (a signal there) goes on at 8 dB over the quieter
+ * side 15 columns out and off below 5 dB, and is held 3 s after: so the colours do not
+ * flicker. Placed heard first, then by frequency, each in the row it had before if that
+ * is clear, else the highest of three rows where it does not touch another name: so the
+ * names stay put while the levels move. Stations: Heard shows only those heard. */
+#if defined(__arm__)
+#define STN_RAM __attribute__((section(".axisram")))
+#else
+#define STN_RAM
+#endif
+enum { STN_NC = 48 };
+typedef struct { uint32_t hz, heard_ms; int16_t col; uint8_t heard, row; float lift; const char *name; } stn_lab_t;
+STN_RAM static stn_lab_t s_lc[STN_NC];                  /* the last frame's, for the hysteresis and rows */
+static int s_nlc;
+
+static void stn_labels(void)
+{
+    SP->n_lab = 0;
+    if (!stn_shown() || ST->hz_per_col <= 0 || ST->hz_per_col > 500) { s_nlc = 0; return; }
+    const float half = ST->hz_per_col * (SPEC_W / 2);
+    const uint32_t lo = ST->centre_hz > half ? (uint32_t)(ST->centre_hz - half) : 0, hi = (uint32_t)(ST->centre_hz + half);
+    int ix[STN_NC], n = stn_find(lo, hi, ST->utc_ms, ix, STN_NC);
+    stn_lab_t c[STN_NC];
+    int m = 0;
+    for (int i = 0; i < n; ++i) {
+        const stn_entry_t *e = &stn_entries[ix[i]];
+        if (m && c[m - 1].hz == stn_hz(e)) continue;          /* one name a frequency */
+        int col = (int)lrintf(((float)stn_hz(e) - ST->centre_hz) / ST->hz_per_col) + SPEC_W / 2;
+        if (col < 0 || col >= SPEC_W) continue;
+        float pk = SP->avg_db[col];
+        for (int k = col - 2; k <= col + 2; ++k) if (k >= 0 && k < SPEC_W && SP->avg_db[k] > pk) pk = SP->avg_db[k];
+        int a = col - 15 < 0 ? 0 : col - 15, b = col + 15 >= SPEC_W ? SPEC_W - 1 : col + 15;
+        const float fl = SP->avg_db[a] < SP->avg_db[b] ? SP->avg_db[a] : SP->avg_db[b];   /* the quieter side, 15 columns out */
+        stn_lab_t *l = &c[m++];
+        *l = (stn_lab_t){ stn_hz(e), 0, (int16_t)col, 0, 0xff, pk - fl, stn_label(e) };
+        const stn_lab_t *p = NULL;
+        for (int k = 0; k < s_nlc && !p; ++k) if (s_lc[k].hz == l->hz) p = &s_lc[k];
+        if (p) { l->row = p->row; l->heard_ms = p->heard_ms; }
+        const bool was = p && p->heard;                       /* on at 8 dB, off below 5 dB, held 3 s */
+        if (l->lift >= 8.0f || (was && l->lift >= 5.0f)) l->heard_ms = ST->now_ms;
+        l->heard = l->lift >= 8.0f || (was && ST->now_ms - l->heard_ms < 3000u);
+    }
+    int ord[STN_NC], no = 0;
+    for (int pass = 1; pass >= 0; --pass)                     /* heard first, each by frequency */
+        for (int i = 0; i < m; ++i) if (c[i].heard == pass && (pass || S->stn_mode == STN_ALL)) ord[no++] = i;
+    int x1[3][SPEC_NLAB], x2[3][SPEC_NLAB], nr[3] = { 0, 0, 0 };
+    bool placed[STN_NC] = { false };
+    /* two passes: names that had a row try that row first; then the rest (new ones, and
+     * those whose row is now taken) the highest row that is clear */
+    for (int pass = 0; pass < 2; ++pass)
+        for (int q = 0; q < no && SP->n_lab < SPEC_NLAB; ++q) {
+            stn_lab_t *l = &c[ord[q]];
+            if (placed[q] || (pass == 0 && l->row >= 3)) continue;
+            char t[SPEC_LAB_LEN + 1];
+            snprintf(t, sizeof t, "%s", l->name);
+            for (int k = (int)strlen(t) - 1; k > 0 && t[k] == ' '; --k) t[k] = 0;
+            const int w = (int)strlen(t) * 7;
+            int x = l->col - w / 2;
+            if (x < 0) x = 0;
+            if (x + w > SPEC_W) x = SPEC_W - w;
+            for (int r = pass ? 0 : l->row; r < (pass ? 3 : l->row + 1); ++r) {
+                bool clear = true;
+                for (int j = 0; j < nr[r] && clear; ++j) if (x < x2[r][j] + 6 && x + w + 6 > x1[r][j]) clear = false;
+                if (!clear) continue;
+                x1[r][nr[r]] = x; x2[r][nr[r]] = x + w; ++nr[r];
+                l->row = (uint8_t)r; placed[q] = true;
+                SP->lab[SP->n_lab].x = (int16_t)x; SP->lab[SP->n_lab].col = l->col; SP->lab[SP->n_lab].row = (uint8_t)r;
+                SP->lab[SP->n_lab].bright = l->heard;
+                memcpy(SP->lab[SP->n_lab].t, t, sizeof t);
+                SP->n_lab++;
+                break;
+            }
+        }
+    for (int q = 0; q < no; ++q) if (!placed[q]) c[ord[q]].row = 0xff;   /* a row is kept only while shown */
+    for (int i = 0; i < m; ++i) {                             /* (filtered out: not in ord) */
+        bool in = false;
+        for (int q = 0; q < no && !in; ++q) in = ord[q] == i;
+        if (!in) c[i].row = 0xff;
+    }
+    memcpy(s_lc, c, (size_t)m * sizeof c[0]); s_nlc = m;
+}
+
+/* Station knob: the next station up (dir > 0) or down. With Stations: Heard, the next heard
+ * one on the screen first; past those (or with All), the next on the schedule. */
+static uint32_t stn_jump_to(uint32_t hz, int dir)
+{
+    if (S->stn_mode == STN_HEARD) {
+        uint32_t best = 0;
+        for (int k = 0; k < s_nlc; ++k) {
+            if (!s_lc[k].heard) continue;
+            const uint32_t f = s_lc[k].hz;
+            if (dir > 0 ? f > hz + 500 && (!best || f < best) : f + 500 < hz && f > best) best = f;
+        }
+        if (best) return best;
+    }
+    return stn_next(hz, dir, ST->utc_ms);
+}
+
 static void draw_info(void)
 {
     char b[96];
@@ -1522,7 +1673,10 @@ static void draw_info(void)
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
-    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss);
+    const stn_entry_t *se = stn_tuned();
+    char sn[40] = "";
+    if (se) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
+    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, sn);
     if (!changed(E_INFO, b)) return;
     gfx_fill(CX, CONT_Y, CW, INFO_H, BG);
     gfx_text(CX + 4, CONT_Y + 1, &font_tiny, z, FG, BG);
@@ -1530,6 +1684,11 @@ static void draw_info(void)
     if (dec[0]) { gfx_text(x, CONT_Y + 1, &font_tiny, dec, ST->decoder_busy ? FG : ACC, BG); x += tiny_w(dec) + 10; }
     if (S->mode == DM_WFM && ST->stereo) { gfx_text(x, CONT_Y + 1, &font_tiny, "STEREO", ACC, BG); x += tiny_w("STEREO") + 10; }
     if (S->mode == DM_WFM && ST->rds_ps[0]) gfx_text(x, CONT_Y + 1, &font_tiny, ST->rds_ps, AMBER, BG);
+    if (sn[0]) {                                         /* the schedule's name, as far as there is room */
+        int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0);
+        int room = (right - x) / 7;
+        if (room > 3) gfx_text_field(x, CONT_Y + 1, &font_tiny, sn, (int)strlen(sn) < room ? (int)strlen(sn) : room, AMBER, BG);
+    }
     if (md) draw_view_switch(CONT_Y + 1);                /* the map / scope switch */
     s_sc_w = 0;
     if (ss) draw_scope_switch(CONT_Y + 1);
@@ -1582,7 +1741,7 @@ static void draw_main_content(bool all)
         s_spec_dirty = false;
         return;
     }
-    if (s_spec_dirty) { spec_draw_at(SP, CX, ys, hs, yw, hw); s_spec_dirty = false; }
+    if (s_spec_dirty) { stn_labels(); spec_draw_at(SP, CX, ys, hs, yw, hw); s_spec_dirty = false; }
     if (dec && s_dec_dirty) { draw_decodes(yd); s_dec_dirty = false; }
 }
 
@@ -1803,7 +1962,9 @@ static void knob_jobs(char *l1, char *v1, char *p1, char *l2, char *v2, char *p2
     snprintf(l1, 16, "TUNE");
     if (st >= 1000 && st % 1000) snprintf(v1, 16, "%lu.%luk", (unsigned long)(st / 1000), (unsigned long)(st % 1000 / 100));
     else if (st >= 1000) snprintf(v1, 16, "%luk", (unsigned long)(st / 1000)); else snprintf(v1, 16, "%lu Hz", (unsigned long)st);
-    snprintf(p1, 16, "step"); snprintf(l2, 16, "VOL"); snprintf(v2, 16, "%d", S->volume); snprintf(p2, 16, "output");
+    snprintf(p1, 16, "step");
+    if (S->stn_jump && stn_shown()) { snprintf(l1, 16, "JUMP"); snprintf(v1, 16, "station"); }
+    snprintf(l2, 16, "VOL"); snprintf(v2, 16, "%d", S->volume); snprintf(p2, 16, "output");
     int wstep = S->mode == DM_WFM ? 500 : 50;
     switch (s_view) {
     case V_FILTER:
@@ -2146,6 +2307,35 @@ static ui_action_t tap_chip(int x)
     return a;
 }
 
+/* A tap on the spectrum (column col, 0..SPEC_W-1): tune to the signal under the finger
+ * (ui/spec_snap.c), else to the spot, nearest kHz. Where on the signal depends on the mode:
+ * AM/SAM the carrier, nearest kHz (broadcasters sit on whole kHz); NFM the carrier, nearest
+ * 250 Hz (6.25 and 12.5 kHz channels fall on it); CW the tone at the filter's centre pitch;
+ * USB/LSB the edge of the voice, put at the filter's low edge (most SSB transmitters cut
+ * below 300 Hz). WFM: the spot, nearest kHz, as before (a WFM station is too wide to have a
+ * peak). */
+static void tune_tap(int col)
+{
+    const double hpc = ST->hz_per_col;
+    const int m = S->mode;
+    snap_kind_t k = m == DM_USB ? SNAP_USB : m == DM_LSB ? SNAP_LSB : SNAP_PEAK;
+    float c = m == DM_WFM ? -1.0f : spec_snap(SP->avg_db, SPEC_W, (float)col, k);
+    double f, grid;
+    if (c < 0) { f = ST->centre_hz + (col - SPEC_W / 2) * hpc; grid = 1000; }
+    else {
+        f = ST->centre_hz + (c - SPEC_W / 2) * hpc;
+        const double low = S->bw_lo[m] > 300 ? S->bw_lo[m] : 300;
+        switch (m) {
+        case DM_CW:  f -= 0.5 * (S->bw_lo[m] + S->bw_hi[m]); grid = 10; break;
+        case DM_USB: f -= low; grid = 50; break;
+        case DM_LSB: f += low; grid = 50; break;
+        case DM_NFM: grid = 250; break;
+        default:     grid = 1000; break;               /* AM, SAM */
+        }
+    }
+    if (f > 50000) S->freq_hz = (uint32_t)(f / grid + 0.5) * (uint32_t)grid;
+}
+
 static ui_action_t tap(int x, int y)
 {
     ui_action_t a = { UIA_NONE, 0 };
@@ -2191,10 +2381,7 @@ static ui_action_t tap(int x, int y)
         int hs, hw, ys, ysc, yw, yd;
         int dec = spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
         if (dec && y >= yd) { s_dec_big = !dec_big(); s_content_dirty = true; s_haptic = true; }   /* enlarge / back */
-        else if (y >= ys && y < yd && ST->hz_per_col > 0 && !ST->audio_scope) {   /* tune to the tapped spot, nearest kHz */
-            double f = ST->centre_hz + (x - CX - SPEC_W / 2) * (double)ST->hz_per_col;
-            if (f > 50000) S->freq_hz = (uint32_t)(f / 1000.0 + 0.5) * 1000u;
-        }
+        else if (y >= ys && y < yd && ST->hz_per_col > 0 && !ST->audio_scope) tune_tap(x - CX);
         return a; }
     case V_SETUP: case V_DSP: return tap_list(x, y);
     case V_MODE:   return tap_mode(x, y);
@@ -2583,7 +2770,13 @@ ui_action_t ui_encoders(int dt, int dv)
         return a;
     default:
         if (dv) volume(dv);
-        if (dt) tune(dt);
+        if (dt && S->stn_jump && stn_shown()) {           /* Station knob: the next station, each click */
+            for (int k = 0; k < (dt > 0 ? dt : -dt); ++k) {
+                uint32_t f = stn_jump_to(S->freq_hz, dt);
+                if (!f) break;
+                S->freq_hz = f;
+            }
+        } else if (dt) tune(dt);
         return a;
     }
 }

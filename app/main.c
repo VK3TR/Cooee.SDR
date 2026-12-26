@@ -30,6 +30,9 @@
 #endif
 #include "rtty_auto.h"
 #include "navtex_rx.h"
+#include "ncdxf.h"
+#include "wwv_rx.h"
+#include "rtc_drift.h"
 #include "wefax_rx.h"
 #include "wspr_rx.h"
 #include "geo.h"
@@ -90,6 +93,12 @@ static ap_config_t s_ap_cfg;                  /* main loop -> ISR */
 static volatile bool s_ap_pending;
 static volatile float s_level_dbfs = -120.0f; /* passband level for the squelch (main loop, 4 Hz) */
 __attribute__((section(".axisram"))) static cw_rx_t   s_cw;
+static wwv_rx_t *s_wwv;                          /* WWV/WWVH time code (heap, 10 KB), on the 32 kHz I/Q tap */
+/* the 32 kHz tap's time stamp, written by the SAI block after each block: the ring's head
+ * and our clock then (a sequence lock: odd while it is written) */
+static volatile uint32_t s_siq_seq, s_siq_sh;
+static volatile int64_t s_siq_su;
+static ncdxf_rx_t *s_ncdxf;                      /* NCDXF beacons: the dash detector (heap, 10 KB) */
 static rtty_auto_t *s_rtty;                      /* classic RTTY, its tones/baud/polarity found (heap, ~36 KB) */
 __attribute__((section(".axisram"))) static navtex_rx_t s_navtex;
 static volatile bool s_running;
@@ -235,6 +244,12 @@ void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
     if (stereo) for (size_t i = 0; i < n; ++i) mono[i] = 0.5f * (audio[i] + right[i]);
     float *dec_in = stereo ? mono : audio;            /* decoders and USB audio get mono */
     sonde_iq_process(&s_siq, iq, frames);            /* return at once unless a 32 kHz I/Q decoder is on */
+    if (s_wwv) {                                     /* WWV: when the newest sample came in, on our clock */
+        s_siq_seq++;
+        s_siq_sh = atomic_load_explicit(&s_siq.head, memory_order_relaxed);
+        s_siq_su = utc_now_ms();
+        s_siq_seq++;
+    }
     sonde_iq_process(&s_siq2, iq, frames);
     wide_iq_process(&s_wiq, iq, frames);
 
@@ -554,6 +569,56 @@ static void on_wspr(const wspr_decode_t *d, void *u)
     rtt_printf("wspr: %s\n", line);
     ui_decode_line(line);
     ui_wspr_spot(d->text, d->snr_db, d->slot_start_ms);
+}
+
+/* NCDXF: the beacon band under the dial (CW or USB, the beacon in the passband), else -1 */
+static int ncdxf_band_now(void)
+{
+    const int m = s_set.mode;
+    if (m != DM_CW && m != DM_USB) return -1;
+    return ncdxf_band(s_set.freq_hz, s_set.bw_lo[m], s_set.bw_hi[m]);
+}
+
+/* One slot heard: a line ("12:03:50 14.100 VK6RBP Australia    1W +22 dB  2650 km 285"),
+ * and the beacon on the map when heard. The level is the weakest dash heard. */
+static void on_ncdxf(int band, int beacon, int dashes, float snr_db, void *u)
+{
+    (void)u;
+    const ncdxf_beacon_t *b = &ncdxf_beacons[beacon];
+    static const char *const DASH_W[5] = { "--", "100W", "10W", "1W", "0.1W" };
+    int64_t t = utc_now_ms() - 1000;                     /* reported when the next slot has begun */
+    t -= t % NCDXF_SLOT_MS;
+    const int tod = (int)((t / 1000) % 86400);
+    char where[24] = "", line[80];
+    double hl, ho, bl, bo;
+    if (s_set.qth[0] && geo_locator_to_latlon(s_set.qth, &hl, &ho) && geo_locator_to_latlon(b->grid, &bl, &bo)) {
+        geo_look_t g = geo_look(hl, ho, 0.0, bl, bo, 0.0);
+        snprintf(where, sizeof where, " %5.0f km %03.0f", g.dist_km, g.bearing_deg);
+    }
+    char lvl[12] = "";
+    if (dashes > 0) snprintf(lvl, sizeof lvl, " %+3.0f dB", (double)snr_db);
+    snprintf(line, sizeof line, "%02d:%02d:%02d %6.3f %-6s %-12.12s %4s%s%s", tod / 3600, tod / 60 % 60, tod % 60,
+             ncdxf_hz[band] / 1e6, b->call, b->where, DASH_W[dashes], lvl, dashes > 0 ? where : "");
+    rtt_printf("NCDXF %s %s %d dash%s%s\n", b->call, b->grid, dashes, dashes == 1 ? "" : "es", lvl);
+    if (dashes > 0) {                                    /* the screen lists only the beacons heard */
+        ui_decode_line(line);
+        char spot[32];
+        snprintf(spot, sizeof spot, "%s %.4s %.0f", b->call, b->grid, (double)snr_db);
+        ui_wspr_spot(spot, snr_db, t);
+    }
+}
+
+/* the info strip: who is on the air now, and for how long ("VK6RBP 7s") */
+static void ncdxf_work(void)
+{
+    if (!s_ncdxf) return;
+    char info[sizeof s_st.dec_info];
+    const int band = ncdxf_band_now();
+    int left;
+    if (!s_clock_set) snprintf(info, sizeof info, "set clock");
+    else if (band < 0) snprintf(info, sizeof info, "tune a beacon");
+    else snprintf(info, sizeof info, "%s %ds", ncdxf_beacons[ncdxf_on_air(band, utc_now_ms(), &left)].call, (left + 999) / 1000);
+    if (strcmp(info, s_st.dec_info)) snprintf(s_st.dec_info, sizeof s_st.dec_info, "%s", info);
 }
 
 /* "from home" part of a balloon line: distance, bearing, elevation (needs `qth`) */
@@ -1128,6 +1193,7 @@ static void sonde_stop(void)
     ism_rx_destroy(s_ism); s_ism = NULL;
     for (int i = 0; i < 2; ++i) { ais_rx_destroy(s_ais[i]); s_ais[i] = NULL; }
     free(s_ais_names); s_ais_names = NULL;
+    free(s_wwv); s_wwv = NULL;
     siq_stop();
 }
 
@@ -1536,6 +1602,84 @@ static bool ism_start(void)
     return true;
 }
 
+/* The RTC's rate against the TCXO, measured while the radio runs (app/rtc_drift.c): each
+ * 2 h window that finds it more than 0.7 ppm out trims RTC_CALR by that much (the register
+ * steps by 0.95 ppm) and keeps the trim in the settings. Not when the CPU runs from HSI. */
+static rtc_drift_t s_rdrift;
+static void rtc_drift_work(uint32_t now)
+{
+    static uint32_t last;
+    if (now - last < 60000u) return;
+    last = now;
+    int64_t r;
+    if ((clock_failures() & (CLOCK_FAIL_HSE | CLOCK_FAIL_PLL | CLOCK_FAIL_PLL_HSI)) || !rtc_read_ms(&r)) { rtc_drift_restart(&s_rdrift); return; }
+    double ppm;
+    if (!rtc_drift_feed(&s_rdrift, now, r, rtc_steps_ms(), &ppm)) return;
+    const float trim = rtc_trim_ppm();
+    rtt_printf("RTC: %+.2f ppm against the TCXO over the last 2 h (trim %+.1f ppm)\n", ppm, (double)trim);
+    if (ppm < 0.7 && ppm > -0.7) return;
+    if (rtc_set_trim_ppm(trim - (float)ppm)) {
+        s_set.rtc_trim_dppm = (int16_t)lrintf(rtc_trim_ppm() * 10.0f);
+        rtc_drift_restart(&s_rdrift);
+        rtt_printf("RTC: trim now %+.1f ppm\n", (double)rtc_trim_ppm());
+    }
+}
+
+/* WWV/WWVH: a verified frame gives our clock's error. Take off the radio path (to the
+ * nearer station when the locator is set: 3.34 ms per 1000 km, a skywave path a few per
+ * cent longer than the great circle), then step the clock (an error of 1 s or more, or a
+ * clock never set) or slew it, and put the time in the RTC. */
+static void on_wwv_time(const wwv_time_t *t, void *u)
+{
+    (void)u;
+    double delay = 0, hl, ho;
+    if (s_set.qth[0] && geo_locator_to_latlon(s_set.qth, &hl, &ho)) {
+        double a = geo_look(hl, ho, 0, 40.68, -105.04, 0).dist_km;     /* WWV, Fort Collins */
+        double b = geo_look(hl, ho, 0, 21.99, -159.76, 0).dist_km;     /* WWVH, Kauai */
+        delay = (a < b ? a : b) * 1.04 / 299.792;
+    }
+    const int64_t off = t->offset_ms - (int64_t)llround(delay);
+    const int64_t truth = utc_now_ms() - off;            /* the right time now */
+    char line[64];
+    if (!s_clock_set || off >= 1000 || off <= -1000) {
+        utc_set_ms(utc_now_ms() - off);
+        if (s_wwv) wwv_rx_clock_stepped(s_wwv);
+        snprintf(line, sizeof line, "clock set from WWV (was %+lld ms off)", (long long)off);
+    } else if (off > 20 || off < -20) {
+        utc_slew_ms((int32_t)-off);
+        snprintf(line, sizeof line, "clock corrected by %+lld ms (WWV)", (long long)-off);
+    } else snprintf(line, sizeof line, "clock right to %lld ms (WWV)", (long long)off);
+    const bool rtc = rtc_write_ms(truth);
+    s_clock_set = true;
+    ui_decode_line(line);
+    rtt_printf("%s, path delay %.0f ms%s\n", line, delay, rtc ? ", RTC updated" : "");
+}
+
+static void on_wwv_text(const char *line, const char *key, void *u)
+{
+    (void)u;
+    if (key) ui_decode_line_replace(key, line); else ui_decode_line(line);
+}
+
+static bool wwv_start(void)
+{
+    sonde_stop();
+    s_wwv = malloc(sizeof *s_wwv);
+    if (!s_wwv) return false;
+    wwv_rx_init(s_wwv, on_wwv_time, on_wwv_text, NULL);
+    if (!siq_start(false)) { sonde_stop(); return false; }
+    return true;
+}
+
+/* the info strip: searching, seconds locked, time decoded */
+static void wwv_work(void)
+{
+    if (!s_wwv) return;
+    static const char *const ST[3] = { "search", "seconds", "time ok" };
+    const char *t = ST[wwv_rx_state(s_wwv)];
+    if (strcmp(t, s_st.dec_info)) snprintf(s_st.dec_info, sizeof s_st.dec_info, "%s", t);
+}
+
 static bool pocsag_start(void)
 {
     sonde_stop();
@@ -1590,7 +1734,7 @@ static void rds_clock_poll(void)
 /* FT8/FT4/WSPR decode only within about 2 s (FT4: 1 s) of the right time */
 static void clock_warning(int dec)
 {
-    if (s_clock_set || !(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR)) return;
+    if (s_clock_set || !(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF)) return;
     ui_decode_line("Clock not set: no decodes until it is right");
     ui_decode_line("Set it: make settime (USB) or HARD > Set Clock");
     rtt_printf("decoder: the clock is not set; FT8/FT4/WSPR need UTC to within ~1-2 s (make settime)\n");
@@ -1610,7 +1754,8 @@ static void start_decoder(int dec)
     deepcw_stop();
     rttynn_stop();
     free(s_rtty); s_rtty = NULL;
-    ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR);   /* the map's spots: heap, only while they decode */
+    free(s_ncdxf); s_ncdxf = NULL;
+    ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);   /* the map's spots: heap, only while they decode */
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;
     {   /* FT8/FT4 time budget: the decoder ring holds 2.05 s of audio (agent measurement:
@@ -1667,6 +1812,10 @@ static void start_decoder(int dec)
         navtex_rx_cfg_t c; navtex_rx_default_cfg(&c);       /* USB, dial 1 kHz below: tones 915 / 1085 Hz */
         c.sample_rate = RX_FS_OUT;
         navtex_rx_init(&s_navtex, &c, on_text, NULL);
+    } else if (dec == DEC_NCDXF) {
+        s_ncdxf = malloc(sizeof *s_ncdxf);
+        if (s_ncdxf) ncdxf_rx_init(s_ncdxf, RX_FS_OUT, on_ncdxf, NULL);
+        else rtt_printf("decoder: NCDXF start failed (heap)\n");
     }
     if (dec == DEC_FT8 || dec == DEC_FT4) {
         const ftx_rx_proto_t p = dec == DEC_FT8 ? FTX_RX_FT8 : FTX_RX_FT4;
@@ -1681,6 +1830,7 @@ static void start_decoder(int dec)
     if (dec == DEC_APRS && !aprs_start()) rtt_printf("decoder: APRS start failed (heap)\n");
     if (dec == DEC_SSTV && !sstv_start()) rtt_printf("decoder: SSTV start failed (heap)\n");
     if (dec == DEC_POCSAG && !pocsag_start()) rtt_printf("decoder: POCSAG start failed (heap)\n");
+    if (dec == DEC_WWV && !wwv_start()) rtt_printf("decoder: WWV start failed (heap)\n");
     if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
     if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
     if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
@@ -1695,6 +1845,8 @@ static void start_decoder(int dec)
                dec == DEC_NAVTEX ? "NAVTEX (SITOR-B, USB with the dial 1 kHz below; BAND page 4)" :
                dec == DEC_WEFAX ? "WEFAX (120 lpm, IOC 576, USB with the dial 1.9 kHz below; BAND page 5)" :
                dec == DEC_M17 ? "M17 (4FSK 4800 Bd on the dial; callsigns, text, packets; no voice yet)" :
+               dec == DEC_NCDXF ? "NCDXF beacons (CW, dial 650 Hz below 14.100 18.110 21.150 24.930 28.200; needs the clock)" :
+               dec == DEC_WWV ? "WWV/WWVH time code (AM on 2.5/5/10/15/20/25 MHz; sets the clock)" :
                dec == DEC_ISM ? "ISM (OOK 433.92 MHz: Nexus, Prologue, Acurite 609, Oregon v2.1, WH2, EV1527, other pulse trains analysed; AM to listen)" : "(not available yet)");
 }
 
@@ -1977,9 +2129,13 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
         rtt_printf("autosave: changed_at %lu now %lu, set!=hw %d, set!=saved %d\n", (unsigned long)s_changed_at,
                    (unsigned long)board_millis(), memcmp(&s_set, &s_hw, sizeof s_set) != 0, memcmp(&s_set, &s_saved, sizeof s_set) != 0);
-        rtt_printf("%s\n%s\n%s\n%s\nsettings record %u bytes, %s\nbattery raw %u (%lu mV), RTC %s\n> ", clock_report(), s_boot_fram, s_boot_clock, s_boot_touch,
-                   (unsigned)sizeof(settings_t), memcmp(&s_set, &s_saved, sizeof s_set) ? "unsaved changes" : "saved",
-                   battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()), rtc_ok() ? "running" : "off");
+        /* one line a call: rtt_printf formats into 160 bytes (all in one call lost the end) */
+        rtt_printf("%s\n", clock_report()); rtt_printf("%s\n", s_boot_fram);
+        rtt_printf("%s\n", s_clock_set ? "clock: set" : s_boot_clock); rtt_printf("%s\n", s_boot_touch);
+        rtt_printf("settings record %u bytes, %s\n", (unsigned)sizeof(settings_t), memcmp(&s_set, &s_saved, sizeof s_set) ? "unsaved changes" : "saved");
+        rtt_printf("battery raw %u (%lu mV)\n", battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()));
+        rtt_printf("RTC %s, trim %+.1f ppm, drift window %.1f h of 2\n> ", rtc_ok() ? "running" : "off",
+                   (double)rtc_trim_ppm(), rtc_drift_hours(&s_rdrift, board_millis()));
         return;
     case CMD_SAVE: save_settings("console"); rtt_printf("> "); return;
 #if COOEE_NN
@@ -2160,6 +2316,16 @@ int main(void)
         extern uint32_t _saxisram[], _heap_start[];
         for (volatile uint32_t *p = _saxisram; p < _heap_start; ++p) *p = 0;
     }
+    {   /* D2 and D3 SRAM statics (.d2_dma, .d2_ram, .d3_ram, NOLOAD) too, so no static anywhere
+         * starts random. D2 SRAM needs its clocks on first (a write with them off faults);
+         * board_init sets them again. Before any DMA starts, the cache still off. */
+        RCC->AHB2ENR |= RCC_AHB2ENR_D2SRAM1EN | RCC_AHB2ENR_D2SRAM2EN | RCC_AHB2ENR_D2SRAM3EN;
+        (void)RCC->AHB2ENR;
+        __DSB();
+        extern uint32_t _sd2ram[], _ed2ram[], _sd3ram[], _ed3ram[];
+        for (volatile uint32_t *p = _sd2ram; p < _ed2ram; ++p) *p = 0;
+        for (volatile uint32_t *p = _sd3ram; p < _ed3ram; ++p) *p = 0;
+    }
     dfu_boot_check();                 /* stock: volume-encoder button held at power-on -> USB DFU */
     clock_init();
     mpu_cache_init();
@@ -2203,6 +2369,12 @@ int main(void)
         s_set.usb_audio = 0;
     }
     s_saved = s_set;
+    /* the RTC's trim (app/rtc_drift.c): the calibration register keeps it while the coin cell
+     * lasts; after the backup domain was reset (cell out or flat) put the saved one back */
+    if (rtc && rtc_trim_ppm() == 0.0f && s_set.rtc_trim_dppm) {
+        rtc_set_trim_ppm(s_set.rtc_trim_dppm / 10.0f);
+        rtt_printf("RTC trim restored from the settings: %+.1f ppm\n", (double)rtc_trim_ppm());
+    }
 
     {   /* screen mirror for the browser page (third USB port); ring in D3 SRAM */
         static const mirror_port_t port = { board_millis, NULL, FW_GIT_REV };
@@ -2265,7 +2437,7 @@ int main(void)
 
     s_st.batt_pct = -1;
     s_st.now_ms = board_millis();
-    s_st.utc_ms = utc_now_ms();
+    s_st.utc_ms = utc_now_ms(); s_st.clock_set = s_clock_set;
     ui_init(&s_set, &s_st, &s_spec);
     memset(&s_hwv, 0, sizeof s_hwv);
     s_hwv.touch_ok = tid; s_hwv.touch_chip = ti.chip; s_hwv.load = -1.0f;
@@ -2305,6 +2477,7 @@ int main(void)
 #endif
             }
             else if (dec_run() == DEC_NAVTEX) navtex_rx_push(&s_navtex, buf, n);
+            else if (dec_run() == DEC_NCDXF && s_ncdxf) ncdxf_rx_push(s_ncdxf, buf, n, t0, s_clock_set ? ncdxf_band_now() : -1);
             else if (dec_run() == DEC_WEFAX && s_wefax) wefax_rx_push(s_wefax, buf, n);
             else if (dec_run() == DEC_WSPR) wspr_rx_push(buf, n, t0);
             else if (dec_run() == DEC_HORUS && s_horus) horus_rx_push(s_horus, buf, n);
@@ -2316,13 +2489,23 @@ int main(void)
         deepcw_work();
 #endif
         rtty_work();
+        ncdxf_work();
+        wwv_work();
+        rtc_drift_work(now_ms);
 #if COOEE_NN
         rttynn_work();
 #endif
         if (s_siq_ring) {                                /* 32 kHz I/Q decoders */
             static sonde_iq_sample_t sb[512];
             size_t k;
-            for (int lim = 0; lim < 16 && (k = sonde_iq_read(&s_siq, sb, 512)) > 0; ++lim) {
+            for (int lim = 0; lim < 16; ++lim) {
+                const uint32_t tl = atomic_load_explicit(&s_siq.tail, memory_order_relaxed);   /* the first sample's count */
+                if ((k = sonde_iq_read(&s_siq, sb, 512)) == 0) break;
+                if (s_wwv) {                             /* its time: the stamp less the samples since */
+                    uint32_t q, sh; int64_t su;
+                    do { q = s_siq_seq; sh = s_siq_sh; su = s_siq_su; } while (q != s_siq_seq || (q & 1u));
+                    wwv_rx_push(s_wwv, (const int16_t *)sb, k, (double)su - (double)(int32_t)(sh - tl) * 1000.0 / SONDE_IQ_FS_OUT);
+                }
                 if (s_rs41) rs41_rx_process(s_rs41, (const int16_t *)sb, k);
                 if (s_imet) imet_rx_process(s_imet, (const int16_t *)sb, k);
                 if (s_c50) c50_rx_process(s_c50, (const int16_t *)sb, k);
@@ -2416,7 +2599,7 @@ int main(void)
                 snprintf(t, sizeof t, "pictures %lu", (unsigned long)q.images_complete);
                 ui_sstv_text(7, t);
             }
-            s_st.utc_ms = utc_now_ms();
+            s_st.utc_ms = utc_now_ms(); s_st.clock_set = s_clock_set;
             s_st.sync_state = (int)ts_state();
             __disable_irq(); float lvl = rx_take_level_db(&s_rx); __enable_irq();
             if (!zoom_wide(s_set.zoom)) s_st.smeter_dbm = smeter_dbm(lvl);   /* wide: held (the level mixes all segments) */

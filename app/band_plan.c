@@ -81,6 +81,11 @@ static const uint32_t NAVTEX_HZ[] = { 489000, 517000, 4208500, 4209000, 6313000,
  * 5755, 7535, 10555, 15615, 18060 kHz. Carrier (USB dial) 1.9 kHz below. */
 static const uint32_t WEFAX_HZ[] = { 2626100, 5098100, 11028100, 13918100, 20467100,
                                      5753100, 7533100, 10553100, 15613100, 18058100 };
+/* NCDXF/IARU beacons (decoders/ncdxf.c): 14.100, 18.110, 21.150, 24.930, 28.200 MHz, CW
+ * with the dial 650 Hz below (the beacon at the centre of the default 400-900 Hz filter) */
+static const uint32_t NCDXF_HZ[] = { 14099350, 18109350, 21149350, 24929350, 28199350 };
+/* WWV and WWVH (decoders/wwv_rx.c): AM on the carrier */
+static const uint32_t WWV_HZ[] = { 2500000, 5000000, 10000000, 15000000, 20000000, 25000000 };
 #undef U
 #undef L
 #undef C
@@ -96,9 +101,14 @@ const uint32_t *band_plan_list(int dec, int *n)
     switch (dec) {
     case DEC_NAVTEX: *n = (int)(sizeof NAVTEX_HZ / sizeof NAVTEX_HZ[0]); return NAVTEX_HZ;
     case DEC_WEFAX:  *n = (int)(sizeof WEFAX_HZ / sizeof WEFAX_HZ[0]); return WEFAX_HZ;
+    case DEC_NCDXF:  *n = (int)(sizeof NCDXF_HZ / sizeof NCDXF_HZ[0]); return NCDXF_HZ;
+    case DEC_WWV:    *n = (int)(sizeof WWV_HZ / sizeof WWV_HZ[0]); return WWV_HZ;
     default: *n = 0; return NULL;
     }
 }
+
+/* the mode the list's frequencies are dials for */
+static uint8_t list_mode(int dec) { return dec == DEC_NCDXF ? DM_CW : dec == DEC_WWV ? DM_AM : DM_USB; }
 
 /* NAVTEX / WEFAX: the listed frequency nearest hz (by ratio) */
 static uint32_t list_nearest(const uint32_t *t, int n, uint32_t hz)
@@ -151,8 +161,10 @@ bool band_plan_snap(int dec, uint32_t new_hz, uint32_t *hz, uint8_t *mode)
     if (l) {
         uint32_t f = list_nearest(l, nl, new_hz);
         uint32_t d = f > new_hz ? f - new_hz : new_hz - f;
-        if (d > 5000u) return false;
-        *hz = f; *mode = DM_USB;
+        const band_t *b = band_of(new_hz);
+        /* NCDXF: anywhere in the beacon's amateur band (a BAND button) */
+        if (d > 5000u && !(dec == DEC_NCDXF && b && f >= b->lo_hz && f <= b->hi_hz)) return false;
+        *hz = f; *mode = list_mode(dec);
         return true;
     }
     plan_t p;
@@ -175,7 +187,7 @@ bool band_plan_preset(int dec, uint32_t cur_hz, uint32_t *hz, uint8_t *mode)
     *hz = cur_hz;
     int nl;
     const uint32_t *l = band_plan_list(dec, &nl);
-    if (l) { *hz = list_nearest(l, nl, cur_hz); *mode = DM_USB; return *hz != cur_hz; }
+    if (l) { *hz = list_nearest(l, nl, cur_hz); *mode = list_mode(dec); return *hz != cur_hz; }
     plan_t p;
     if (!plan_for(dec, &p)) return false;
     const fq_t *e = NULL;

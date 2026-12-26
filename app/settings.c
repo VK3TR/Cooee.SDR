@@ -106,6 +106,8 @@ void settings_sanitize(settings_t *s)
     if (s->sam_sb > 2) s->sam_sb = 0;
     if (s->ism_bw > 2) s->ism_bw = 1;
     if (s->scope_flip > 1) s->scope_flip = 0;
+    if (s->stn_mode > STN_ALL) s->stn_mode = STN_HEARD;
+    if (s->stn_jump > 1) s->stn_jump = 0;
     if (s->mode >= DM_COUNT) s->mode = DM_AM;
     if (s->step_tab == 0) {                           /* the 7-step table: 100k was 6 */
         if (s->step_i == 6) s->step_i = 8;
@@ -144,6 +146,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->pan_percent, 10, 90); CLAMP(s->wtf_delay, 0, 10); CLAMP(s->wtf_gain, 0, 100);
     if (!zoom_wide(s->zoom) && s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
     if (s->decoder >= DEC_COUNT) s->decoder = DEC_OFF;
+    CLAMP(s->rtc_trim_dppm, -2000, 2000);
     if (s->sonde_type >= SONDE_COUNT) s->sonde_type = SONDE_RS41;
     if (s->haptic >= HAPTIC_COUNT) s->haptic = HAPTIC_OFF;
     if (s->cw_deep > 1 || !COOEE_NN) s->cw_deep = 0;       /* not in this build (make NN=1) */

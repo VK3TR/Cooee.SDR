@@ -7,7 +7,9 @@
  *              audio-output icon, settings-saved dot
  *   y  70..263 main: info strip (zoom, decoder, clock), spectrum, frequency scale,
  *              waterfall, decoder text; or a menu (title + tiles); or the keypad.
- *              Spectrum / waterfall: tap = tune there (nearest kHz), hold 0.8 s on the left half =
+ *              Spectrum / waterfall: tap = tune there, onto the signal under the finger if there is
+ *              one (ui/spec_snap.c; else the nearest kHz); station names from the schedule over
+ *              the spectrum (ui/stations.c); hold 0.8 s on the left half =
  *              one width narrower, on the right half = wider (40/80/160/480/960 kHz, no wrap);
  *              two fingers, one on each half = 160 kHz
  *   y 266..319 buttons HARD AUDIO VISUAL NR MODE BAND
@@ -27,6 +29,7 @@ typedef struct {                   /* live values the UI shows (owned by the app
     float    smeter_dbm;           /* calibrated signal level */
     float    snr_db;
     int64_t  utc_ms;
+    bool     clock_set;            /* utc_ms is the real time (RTC, a time signal, make settime), not since boot */
     int      sync_state;           /* 0 unsynced, 1 acquiring, 2 locked */
     int      batt_pct;             /* -1 unknown */
     uint32_t batt_mv;              /* averaged battery voltage, 0 unknown (shown when tapped) */

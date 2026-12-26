@@ -38,6 +38,8 @@ static uint8_t *row(int y) { return y >= s_y0 && y < s_y0 + s_rows ? s_fb[y - s_
 static int  s_n;
 static bool s_home_ok, s_zoom;
 static float s_home_lat, s_home_lon;
+static const wm_mark_t *s_marks;
+static int s_nmarks;
 static char s_home_loc[10], s_mycall[12];
 static float s_zlon0, s_zlat_top;               /* zoomed view: its west edge and top (20 x 10 deg) */
 static char s_field[5];                         /* the square at its centre ("QF22") */
@@ -50,6 +52,7 @@ static const uint32_t PAL[WMC_N] = {             /* the Cooee look (ui/ui.c colo
     /* world map: the countries (muted, so paths, spots and home stand out) and their borders */
     [WMC_C1] = 0x3f706a, [WMC_C2] = 0x5b7449, [WMC_C3] = 0x7b6b49, [WMC_C4] = 0x6b5772,
     [WMC_C5] = 0x4d6785, [WMC_C6] = 0x7b5b51, [WMC_C7] = 0x5f7b73, [WMC_BORDER] = 0x0a1018,
+    [WMC_MARK] = 0x8f9aa6,                        /* fixed marks (beacons not heard): grey */
 };
 static bool is_land(uint8_t c) { return c == WMC_LAND || (c >= WMC_C1 && c <= WMC_C7); }
 static bool s_az;                               /* azimuth view */
@@ -485,21 +488,40 @@ static void render(int w, int h)
         marker(&v, x, y, r + 1, WMC_HOME);
         if (!v.world) label(&v, x, y, s_mycall[0] ? s_mycall : "home", WMC_TEXT, used, &nu);
     }
+    for (int k = 0; k < s_nmarks; ++k) {                       /* fixed marks under the spots */
+        proj(&v, s_marks[k].lat, s_marks[k].lon, &x, &y);
+        marker(&v, x, y, r, WMC_MARK);
+    }
     for (int k = 0; k < s_nshow; ++k) {
         const spot_t *s = &s_vis[k];
         proj(&v, s->lat, s->lon, &x, &y);
         marker(&v, x, y, r, WMC_SPOT);
     }
-    if (!v.world)
+    if (!v.world) {
         for (int k = 0; k < s_nshow; ++k) {                    /* newest first: their labels win */
             const spot_t *s = &s_vis[k];
             proj(&v, s->lat, s->lon, &x, &y);
             if (x >= 0 && x < v.w && y >= 0 && y < v.h) label(&v, x, y, s->call, WMC_TEXT, used, &nu);
         }
+        for (int k = 0; k < s_nmarks; ++k) {                   /* then the marks not heard */
+            bool spot = false;
+            for (int j = 0; j < s_nshow && !spot; ++j) spot = !strcmp(s_vis[j].call, s_marks[k].call);
+            proj(&v, s_marks[k].lat, s_marks[k].lon, &x, &y);
+            if (!spot && x >= 0 && x < v.w && y >= 0 && y < v.h) label(&v, x, y, s_marks[k].call, WMC_MARK, used, &nu);
+        }
+    }
     draw_strip(w, h);
 }
 
 void wm_world(void) { s_zoom = false; }
+
+bool wm_set_marks(const wm_mark_t *m, int n)
+{
+    if (!m) n = 0;
+    if (m == s_marks && n == s_nmarks) return false;
+    s_marks = m; s_nmarks = n;
+    return true;
+}
 
 /* ------------------------------------------------------------------ azimuth view */
 #define AZ_RING_KM 5000.0f
@@ -676,6 +698,8 @@ static void render_az(int w, int h)
         const spot_t *s = &s_vis[k];
         if (az_proj(&a, s->lat, s->lon, &x, &y)) line(&v, (int)a.cx, (int)a.cy, (int)floorf(x), (int)floorf(y), WMC_PATH);
     }
+    for (int k = 0; k < s_nmarks; ++k)                         /* fixed marks, no path */
+        if (az_proj(&a, s_marks[k].lat, s_marks[k].lon, &x, &y)) marker(&v, x, y, 1, WMC_MARK);
     for (int k = s_nshow - 1; k >= 0; --k) {
         const spot_t *s = &s_vis[k];
         az_proj(&a, s->lat, s->lon, &x, &y);

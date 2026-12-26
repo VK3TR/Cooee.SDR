@@ -35,7 +35,7 @@
 
 /* palette indices in the buffer */
 enum { WMC_SEA, WMC_LAND, WMC_PATH, WMC_SPOT, WMC_HOME, WMC_TEXT, WMC_EDGE, WMC_STRIP, WMC_DIM, WMC_SEL, WMC_RING,
-       WMC_C1, WMC_C2, WMC_C3, WMC_C4, WMC_C5, WMC_C6, WMC_C7, WMC_BORDER, WMC_N };   /* C1..C7: country colours */
+       WMC_C1, WMC_C2, WMC_C3, WMC_C4, WMC_C5, WMC_C6, WMC_C7, WMC_BORDER, WMC_MARK, WMC_N };   /* C1..C7: country colours; MARK: wm_set_marks */
 
 /* A WSPR decode's text ("K1ABC FN42 37", "<PJ4/K1ABC> FK52UD 37"; type 2 "PJ4/K1ABC 37"
  * has no locator and places a call only if it was seen with one). snr in dB, t: UTC ms.
@@ -45,6 +45,11 @@ bool wm_add_wspr(const char *text, float snr_db, int64_t t_ms);
  * placed; other messages refresh the second call if it is placed. */
 bool wm_add_ft8(const char *text, float snr_db, int64_t t_ms);
 void wm_clear(void);
+/* Fixed marks (the NCDXF beacons): dim dots on the world, zoomed and azimuth views,
+ * labelled when zoomed, with no path. The array stays the caller's (static); NULL, 0:
+ * none. A spot at the same place is drawn over its mark, with its path. True if changed. */
+typedef struct { float lat, lon; const char *call; } wm_mark_t;
+bool wm_set_marks(const wm_mark_t *m, int n);
 bool wm_open(void);                          /* the store from the heap (keeps it if open); false: no memory */
 void wm_close(void);                         /* give the store back; no spots */
 bool wm_is_open(void);

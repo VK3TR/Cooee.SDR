@@ -64,7 +64,52 @@ gfx_color_t spec_palette(uint8_t v)
 
 /* The trace: one solid green line, 2 px thick. Each column draws from its own level to
  * its left neighbour's, so steep slopes stay joined (no fill under it). */
-typedef struct { const spec_t *s; int h; uint8_t top[SPEC_W], lo[SPEC_W], hi[SPEC_W]; } trace_ctx;
+typedef struct {
+    const spec_t *s; int h; uint8_t top[SPEC_W], lo[SPEC_W], hi[SPEC_W];
+    const gfx_font_t *f;                                  /* the labels' glyphs (font_tiny of the set) */
+    const uint8_t *g[SPEC_NLAB][SPEC_LAB_LEN];            /* each label character's glyph, NULL none */
+} trace_ctx;
+
+static const uint8_t *glyph(const gfx_font_t *f, char c)
+{
+    for (int i = 0; f->chars[i]; ++i) if (f->chars[i] == c) return f->data + f->offs[i];
+    return NULL;
+}
+
+/* the labels crossing this row, over what is drawn: the glyphs' 4-bit alpha blended in */
+static void row_labels(const trace_ctx *t, int row, uint8_t *p0, int w)
+{
+    const gfx_font_t *f = t->f;
+    for (int i = 0; i < t->s->n_lab; ++i) {
+        const int gy = row - t->s->lab[i].row * f->h;
+        if (gy < 0 || gy >= f->h) continue;
+        const gfx_color_t c = t->s->lab[i].bright ? RGB(242, 179, 61) : RGB(150, 160, 172);
+        const int cr = c >> 16 & 255, cg = c >> 8 & 255, cb = c & 255;
+        if (gy >= f->h - 2 && t->s->lab[i].col >= 0 && t->s->lab[i].col < w) {   /* the tick: 3 px wide, 2 rows */
+            for (int x = t->s->lab[i].col - 1; x <= t->s->lab[i].col + 1; ++x)
+                if (x >= 0 && x < w && (x == t->s->lab[i].col || gy == f->h - 2)) gfx_put(p0 + 3 * x, c);
+        }
+        for (int k = 0; k < SPEC_LAB_LEN && t->s->lab[i].t[k]; ++k) {
+            const uint8_t *g = t->g[i][k];
+            if (!g) continue;
+            for (int gx = 0; gx < f->w; ++gx) {
+                const int x = t->s->lab[i].x + k * f->w + gx;
+                if (x < 0 || x >= w) continue;
+                const int pos = gy * f->w + gx;
+                const int a = (pos & 1) ? g[pos >> 1] >> 4 : g[pos >> 1] & 15;
+                if (!a) continue;
+                uint8_t *q = p0 + 3 * x;
+#ifdef LCD_SWAP_RB
+                const int r0 = q[2], b0 = q[0];
+#else
+                const int r0 = q[0], b0 = q[2];
+#endif
+                const int g0 = q[1];
+                gfx_put(q, RGB(r0 + (cr - r0) * a / 15, g0 + (cg - g0) * a / 15, b0 + (cb - b0) * a / 15));
+            }
+        }
+    }
+}
 
 /* the draw contexts (1.9 KB, written in full before each use) in AXI SRAM on the radio:
  * DTCM is nearly full */
@@ -91,6 +136,7 @@ static void row_trace(int row, uint8_t *p, int w, void *vctx)
         if (x == t->s->marker_x) c = RGB(53, 214, 192);
         gfx_put(p, c);
     }
+    if (t->s->n_lab) row_labels(t, row, p - 3 * w, w);
 }
 
 typedef struct { const spec_t *s; uint8_t pal[256][3]; } wf_ctx;
@@ -119,6 +165,9 @@ void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf)
         if (hi == lo) lo = lo > 0 ? lo - 1 : 0;              /* flat: 2 px thick */
         t.lo[i] = (uint8_t)lo; t.hi[i] = (uint8_t)hi;
     }
+    t.f = gfx_font(&font_tiny);
+    for (int i = 0; i < s->n_lab && i < SPEC_NLAB; ++i)
+        for (int k = 0; k < SPEC_LAB_LEN; ++k) t.g[i][k] = s->lab[i].t[k] ? glyph(t.f, s->lab[i].t[k]) : NULL;
     gfx_rows(x, y, SPEC_W, h_spec, row_trace, &t);
     }
     SPEC_RAM static wf_ctx w; static int pal_ready;     /* pal_ready (zeroed .bss): w.pal is filled before first use */

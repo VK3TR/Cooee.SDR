@@ -96,6 +96,13 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   Meshtastic LongFast receive (LoRa through the ~145 kHz I/Q band, ~2.5 dB penalty in
   simulation): decode on air (2026-12-16)
 - ✅ NAVTEX (SITOR-B): host-tested, in the firmware; 🔶 on air
+- ✅ NCDXF/IARU beacons (2026-12-26): the 18-beacon schedule from the clock, the four dashes
+  of each 10 s slot measured (weakest heard, SNR), km/bearing; all beacons marked on the maps,
+  paths and lines only for those heard.
+  Host-tested; on air the schedule runs, 🔶 no beacon heard yet
+- ✅ WWV/WWVH time code (2026-12-26): 100 Hz BCD from the 32 kHz I/Q, two agreeing frames set
+  the clock (step or slew) and the RTC, less the radio path. Host-tested to ~12 dB CNR in
+  ±300 Hz; on air it locks to the seconds, 🔶 no frame decoded yet (retest WWVH 10 MHz at night)
 - ✅ FT8/FT4 sensitivity: fine demodulation from stored baseband, a-priori (CQ, MYCALL via
   console `mycall`), signal subtraction, 2 passes. Host: 50 % point FT8 −18 → −20 dB, FT4
   −13 → −16 dB; crowded band +30 % (FT8) / +80 % (FT4); 0 false decodes in 2000 noise slots.
@@ -118,6 +125,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   connected). Bench 2026-12-14: audio heard, mute on/off/close-unmutes in the log
 - ✅ FRAM settings + 64 BAND memories (4 pages of 16; older records load unchanged) (bench: save/load across reboot)
 - ✅ RTC on LSE (bench: keeps time across reboots); battery % (divider 1:2, confirmed by the schematic)
+- ✅ RTC drift learnt against the TCXO (2 h windows, RTC_CALR trim kept in the settings, 2026-12-26);
+  main() zeroes D2/D3 SRAM statics at boot as it does AXI SRAM. 🔶 drift trim on the radio over hours
 - ✅ Crash/hang recovery: fault capture to backup registers, IWDG ~8 s, reset cause in the log
 
 ## M7 — UI
@@ -127,6 +136,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   FILTER passband screen, two-pane DSP and MENU lists, decoder screen, keypad, clock,
   locator, HW status, credits (`host/test_ui` renders every screen to `host/ui_*.ppm`)
 - ✅ Spot map views: world map with zoom, azimuth map with spot selection; on the radio
+- ✅ Tap to tune snaps onto the signal (carrier, CW tone at the pitch, SSB voice edge), on air
+  2026-12-26; station names from the EiBi schedule over the spectrum, the tuned one in the
+  strip, Heard/All filter with hysteresis and steady placement, Station knob (station to station),
+  on air 2026-12-26 (the knob host-tested)
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

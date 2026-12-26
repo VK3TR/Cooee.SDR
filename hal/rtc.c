@@ -8,6 +8,7 @@
 #include "hal.h"
 
 static bool s_ok;
+static int64_t s_steps;
 
 static uint32_t bcd2(uint32_t v) { return (v >> 4) * 10u + (v & 0xfu); }
 static uint32_t tobcd(uint32_t v) { return (v / 10u) << 4 | (v % 10u); }
@@ -80,6 +81,8 @@ bool rtc_read_ms(int64_t *utc_ms)
 bool rtc_write_ms(int64_t utc_ms)
 {
     if (!s_ok || utc_ms < 0) return false;
+    int64_t before;
+    if (rtc_read_ms(&before)) s_steps += utc_ms - before;
     int64_t sec = utc_ms / 1000, days = sec / 86400;
     uint32_t tod = (uint32_t)(sec % 86400), frac_ms = (uint32_t)(utc_ms % 1000);
     int y; unsigned mo, d;
@@ -115,3 +118,30 @@ bool rtc_write_ms(int64_t utc_ms)
     return true;
 }
 bool rtc_ok(void) { return s_ok; }
+int64_t rtc_steps_ms(void) { return s_steps; }
+
+/* RTC_CALR: CALP adds 512 RTCCLK pulses in every 2^20 (+488.3 ppm), each CALM step masks one
+ * (-0.9537 ppm). So + ppm: CALP and CALM = (488.3 - ppm) / 0.9537; - ppm: CALM = -ppm / 0.9537. */
+#define CAL_STEP (1e6f / 1048576.0f)
+bool rtc_set_trim_ppm(float ppm)
+{
+    if (!s_ok) return false;
+    if (ppm > 487.0f) ppm = 487.0f;
+    if (ppm < -487.0f) ppm = -487.0f;
+    uint32_t calp = ppm > 0, calm;
+    float m = calp ? (512.0f * CAL_STEP - ppm) / CAL_STEP : -ppm / CAL_STEP;
+    calm = (uint32_t)(m + 0.5f);
+    if (calm > 511u) calm = 511u;
+    RTC->WPR = 0xCA; RTC->WPR = 0x53;
+    for (uint32_t t0 = DWT->CYCCNT; RTC->ISR & RTC_ISR_RECALPF;)   /* a write in progress: < 1 s */
+        if (DWT->CYCCNT - t0 > clock_cpu_hz()) { RTC->WPR = 0xFF; return false; }
+    RTC->CALR = calp << RTC_CALR_CALP_Pos | calm;
+    RTC->WPR = 0xFF;
+    return true;
+}
+float rtc_trim_ppm(void)
+{
+    if (!s_ok) return 0;
+    uint32_t c = RTC->CALR;
+    return ((c & RTC_CALR_CALP) ? 512.0f : 0.0f) * CAL_STEP - (float)(c & RTC_CALR_CALM) * CAL_STEP;
+}

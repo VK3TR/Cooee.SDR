@@ -141,7 +141,7 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | Frequency tap | Keypad: digits, ".", then MHz or kHz |
 | NR box tap (rail, bottom right) | NR OFF → NR (spectral) → NR N (neural) → NR OFF; NR has no chip under the frequency since this box (2026-12-23). In a build without the neural NR: NR OFF ↔ NR |
 | MENU > System > Audio output | Headphones / Speaker / Both (the volume-knob button steps it too) |
-| Spectrum / waterfall tap | Tune to that spot, rounded to the nearest kHz |
+| Spectrum / waterfall tap | Tune onto the signal under the finger (within 6 columns; AM/SAM carrier to 1 kHz, NFM centre, CW tone at the pitch, USB/LSB voice edge to 50 Hz; WFM not moved); no signal: the nearest kHz to the finger. Bench 2026-12-26: a tap 3 px off a carrier at 15.360 MHz tuned 15.360.000 |
 | Spectrum / waterfall hold 0.8 s | Left half: one width narrower; right half: one wider (40 / 80 / 160 / 480 / 960 kHz, stops at the ends) |
 | Spectrum / waterfall, two fingers (one on each half) | 160 kHz |
 | Battery tap | Its voltage for 2 s |
@@ -358,13 +358,13 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
 - **Choosing a decoder retunes** (not at power-on): FT8/FT4/WSPR/CW/RTTY/SSTV go to their
   usual frequency in the current band, else in the nearest amateur band, else on 20 m
   (else stay); APRS 145.175, AIS 162.000, MESH 919.875, HORUS 434.1985 USB, POCSAG
-  148.3375 NFM, SONDE 401.5 NFM (stays if already in 400-406 MHz); NAVTEX and WEFAX to the
-  nearest frequency of their list. Log: `decoder preset: <Hz> <mode>, <band>`. Table: app/band_plan.c.
+  148.3375 NFM, SONDE 401.5 NFM (stays if already in 400-406 MHz); NAVTEX, WEFAX and WWV to the
+  nearest frequency of their list; NCDXF to the beacon in the amateur band (CW, dial 650 Hz below). Log: `decoder preset: <Hz> <mode>, <band>`. Table: app/band_plan.c.
 - `qth LOCATOR` (console, saved) or MENU > Decoders > My locator sets home for range/bearing/elevation.
 - **Fixed 2026-12-12:** the 32 kHz I/Q tap used by SONDE was never initialised in the
   firmware (silent output), so earlier SONDE tests could not decode. Retest SONDE.
 - DECODE (rail) opens the decoder screen: one button each for Off, CW, RTTY, FT8, FT4,
-  WSPR, SONDE >, APRS, AIS, POCSAG, SSTV, MESH, NAVTEX, WEFAX, M17, ISM; a tap chooses and
+  WSPR, SONDE >, APRS, AIS, POCSAG, SSTV, MESH, NAVTEX, WEFAX, M17, ISM, NCDXF, WWV; a tap chooses and
   returns to the main screen (the volume knob steps through them there); SONDE > opens
   a second screen: RS41, iMet-4, C50 and HORUS (amateur balloons; the SONDE button is
   lit for it too), and Back. In an `NN=1` build, a tap on RTTY while RTTY is the decoder
@@ -378,6 +378,30 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   pixel in D2 SRAM. Bench 2026-12-22: a tap on a spot (VK2PW, 751 km, bearing 47)
   selects it; a printf `%lld` in the panel (not in newlib-nano) had restarted the radio
   on that tap, fixed in f4bfd81.
+- **NCDXF:** needs the clock (else the strip says "set clock"). The strip names the
+  beacon on the air and the seconds left. A line for each beacon heard, with the weakest
+  dash heard (100W/10W/1W/0.1W), its SNR and the km/bearing from the locator (RTT logs
+  every slot, `NCDXF RR9O NO14 0 dashes` when not heard). The maps mark all 18 beacons
+  grey; heard ones are spots with paths. Bench 2026-12-26 (03:50 UTC, 20 m quiet): the schedule ran, no beacon heard,
+  no false reports.
+- **WWV:** the strip shows `search`, `seconds` (locked to the second pulses) or `time ok`.
+  The text: `bits: ...` (the symbols since the last hole: 0, 1, P marker, ? unsure), then
+  `HH:MM UTC YYYY day N  DUT1 +0.x s  clock +N ms` ("(check)" until two frames agree), then
+  `clock set from WWV` / `clock corrected by` / `clock right to`. RTT logs the radio-path
+  delay. Bench 2026-12-26 (03:40 UTC): 10 MHz locked to the seconds but all symbols read
+  as holes (probably BPM, China, which has no WWV code); 15 MHz too weak. Retest at night
+  (WWVH on 10 MHz).
+- **Station names:** MENU > Spectrum > Stations: Heard (default: names with a signal,
+  amber), Off, All (also the scheduled ones without a signal, grey); MENU > Spectrum >
+  Station knob (the knob strip then reads JUMP station). Only under 30 MHz, not in WFM, and only with the
+  clock set. Bench 2026-12-26: on 19 m the names showed, the one with a carrier bright.
+- **RTC trim:** `status` ends `RTC running, trim +x.x ppm, drift window h.h h of 2`. Every
+  2 h with the TCXO running, RTT logs `RTC: +x.xx ppm against the TCXO`; over 0.7 ppm it
+  also logs `RTC: trim now ...`. After a backup-domain reset, boot logs `RTC trim restored
+  from the settings`.
+- **D2/D3 RAM:** since this build, main() zeroes `.d2_dma`, `.d2_ram` and `.d3_ram` as it
+  does `.axisram`. Test from a real power-on (battery out, USB unplugged), not only after a
+  flash.
 
 ## 6. Morning checklist (2026-12-12 overnight build)
 1. **The radio hung at about 02:45 local** (no USB task, no CAT answer) while

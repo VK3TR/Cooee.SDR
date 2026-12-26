@@ -63,6 +63,13 @@ bool     rtc_start(void);                   /* LSE + RTC as stock; false = no LS
 bool     rtc_read_ms(int64_t *utc_ms);      /* false = calendar never set */
 bool     rtc_write_ms(int64_t utc_ms);    /* to the ms; time of day without a date -> 2001-01-01 */
 bool     rtc_ok(void);
+/* The RTC's smooth calibration (RTC_CALR: 0.954 ppm steps, -487 .. +488 ppm): + speeds it up.
+ * rtc_trim_ppm() reads back what the register holds (the step it rounded to). */
+bool     rtc_set_trim_ppm(float ppm);
+float    rtc_trim_ppm(void);
+/* the sum of the steps rtc_write_ms() made (new time - the RTC's time before it), ms: a drift
+ * measurement takes these off */
+int64_t  rtc_steps_ms(void);
 /* ---- crash/hang recovery (hal/fault.c) ---- */
 bool     fault_last_crashed(void);         /* after fault_report(): last reset was a fault or the watchdog */
 const char *fault_report(void);             /* last reset cause / recorded fault; clears it */

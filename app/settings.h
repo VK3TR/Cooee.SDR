@@ -27,7 +27,8 @@ enum { NR_TYPE_SPECTRAL = 0, NR_TYPE_NEURAL, NR_TYPE_COUNT };
 enum { DM_AM = 0, DM_LSB, DM_USB, DM_NFM, DM_WFM, DM_CW, DM_SAM, DM_COUNT };
 /* decoders, cycled by the MODE-menu Decoder button */
 enum { DEC_OFF = 0, DEC_CW, DEC_RTTY, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_SONDE, DEC_HORUS,
-       DEC_APRS, DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_M17, DEC_ISM, DEC_COUNT };
+       DEC_APRS, DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_M17, DEC_ISM,
+       DEC_NCDXF, DEC_WWV, DEC_COUNT };
 /* radiosonde type for DEC_SONDE (SONDE screen) */
 enum { SONDE_RS41 = 0, SONDE_IMET4, SONDE_C50, SONDE_COUNT };
 /* touch feedback (HARD > Haptic): bit 0 a click in the audio, bit 1 a screen flash */
@@ -138,7 +139,17 @@ typedef struct {
      * FT8/FT4/WSPR, RF otherwise: the audio scope in any mode). Choosing a decoder sets it
      * back to 0; zero in older records is right. */
     uint8_t  scope_flip;
+    /* The RTC's trim (app/rtc_drift.c), tenths of a ppm, + = the RTC sped up. The RTC keeps it
+     * in its calibration register while the coin cell lasts; this copy puts it back after the
+     * backup domain was reset. Older records hold 0 here (padding or short): no trim. */
+    int16_t  rtc_trim_dppm;
+    /* MENU > Spectrum > Stations (the EiBi schedule, ui/stations.c): 0 the names of scheduled
+     * stations with a signal (default: older records hold 0), 1 off, 2 all scheduled now */
+    uint8_t  stn_mode;
+    /* MENU > Spectrum > Station knob: 1 = each click of the tuning knob goes to the next station */
+    uint8_t  stn_jump;
 } settings_t;
+enum { STN_HEARD = 0, STN_OFF, STN_ALL };
 #define TC_K_MIN  2867             /* |k|: 0.7 .. 1.4 */
 #define TC_K_MAX  5734
 #define TC_O_MAX  1000
