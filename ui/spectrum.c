@@ -32,6 +32,7 @@ static uint8_t level(const spec_t *s, float db)
 #define AU_MIN    35.0f
 #define AU_MAX    70.0f
 #define AU_JUMP   12.0f
+#define AU_SETTLE 15                  /* rows after spec_auto_settle() that take the floor at once */
 /* waterfall colours in automatic mode (instead of "Waterfall gain" and "gamma"): 0 from
  * AU_DARK under the floor, AU_NOISE_LV at the top of the noise, 255 at the strong signals */
 #define AU_DARK     3.0f
@@ -63,7 +64,8 @@ static void auto_scale(spec_t *s, const float *col_db)
     const float head = (float)(AU_LO + au_nth(all, n_all - 4)) + 0.5f - nf;
     float spread = 2.0f * (nf - 0.5f - (float)(AU_LO + au_nth(part, n_part / 10)));
     if (spread < 2.0f) spread = 2.0f; else if (spread > 8.0f) spread = 8.0f;
-    if (!s->au_valid || fabsf(nf - s->au_floor) > AU_JUMP) {
+    if (!s->au_valid || s->au_settle || fabsf(nf - s->au_floor) > AU_JUMP) {
+        if (s->au_settle) s->au_settle--;
         s->au_floor = nf; s->au_head = head; s->au_spread = spread; s->au_valid = true;
     } else {
         s->au_floor += 0.1f * (nf - s->au_floor);
@@ -86,6 +88,8 @@ static uint8_t auto_level(const spec_t *s, float db)
     if (v > 1) v = 1;
     return (uint8_t)(AU_NOISE_LV + (255.0f - AU_NOISE_LV) * powf(v, AU_GAMMA));
 }
+
+void spec_auto_settle(spec_t *s) { s->au_settle = AU_SETTLE; }
 
 void spec_push(spec_t *s, const float *col_db)
 {

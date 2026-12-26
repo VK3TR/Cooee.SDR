@@ -388,6 +388,9 @@ static void tset(const row_t *t, int32_t v)
     case 3: { uint16_t u = (uint16_t)v; memcpy(p, &u, 2); break; }
     case 4: memcpy(p, &v, 4); break;
     }
+    /* Range, Waterfall gain and gamma show "Auto" while Auto level is on: changing one
+     * (knob or keypad) turns Auto level off, so the change shows */
+    if (t->off == F(fft_scale) || t->off == F(wtf_gain) || t->off == F(wtf_gamma)) S->wtf_auto_off = 1;
 }
 
 static void row_value(const row_t *t, char *b, size_t n)

@@ -1935,6 +1935,14 @@ static void apply_settings(void)
         if (s_hw_valid && (CH(mode) || CH(sam_sb)))
             rtt_printf("mode %s\n", s_set.mode == DM_SAM ? ui_sam_name(s_set.sam_sb) : ui_mode_name(s_set.mode));
     }
+    /* Auto level: after a band, zoom or gain change the scale follows the new floor at once
+     * for AU_SETTLE rows, while the averaged spectrum settles (a change under AU_JUMP was
+     * otherwise followed at 10 % a row: a band of bright waterfall rows). Not on a small retune
+     * (the tuning knob), where the floor stays. */
+    if (s_hw_valid && (CH(zoom) || CH(att_db) || CH(preamp) || CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(ant_hiz) ||
+                       CH(decoder) || CH(mode) ||
+                       (CH(freq_hz) && (s_set.freq_hz > s_hw.freq_hz ? s_set.freq_hz - s_hw.freq_hz : s_hw.freq_hz - s_set.freq_hz) > 50000u)))
+        spec_auto_settle(&s_spec);
     if (tune_needed) retune();
     if (CH(att_db)) fe_set_attenuator_db(s_set.att_db);
     if (CH(preamp)) fe_preamp(s_set.preamp);

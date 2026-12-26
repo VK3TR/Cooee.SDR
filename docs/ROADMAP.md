@@ -156,6 +156,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   Spectrum's Stations and Station knob had been off the screen
 - ✅ MENU > Spectrum > Waterfall gamma (0.5-2.0, a lookup table; idea from GALENA SDR) and the
   browser page's Sync time (mirror frame 'U'; from GALENA's web console)
+- ✅ MENU > Spectrum > Auto level (DL8LDN, issue #24; on by default): the noise floor 6 dB above
+  the bottom, the strong signals under the top (35-70 dB), waterfall colours from the noise;
+  Range / Waterfall gain / gamma show "Auto" and changing one turns it off; after a band, zoom
+  or gain change the floor is taken at once for 15 rows (no band of bright rows)
 - ✅ Number rows in MENU / DSP: a second tap on a selected row opens the keypad (OK, +/-; Freq
   correction typed in ppm); a fast knob turn moves 10 or 100 steps on wide rows (Freq correction
   was 0.01 ppm a click; issue #22)

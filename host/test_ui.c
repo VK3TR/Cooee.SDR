@@ -127,6 +127,16 @@ int main(void)
         for (int i = 0; i < SPEC_W; ++i) c[i] = i < 200 ? -140.0f : -100.0f;    /* half without data */
         spec_push(&A, c);
         CHECK(fabsf(A.au_floor - (-99.5f)) < 0.1f, "auto, columns without data do not count: floor %.1f", A.au_floor);
+        /* a floor move under AU_JUMP: followed slowly, but at once after spec_auto_settle (a band change) */
+        for (int i = 0; i < SPEC_W; ++i) c[i] = -100.0f;
+        for (int k = 0; k < 30; ++k) spec_push(&A, c);
+        for (int i = 0; i < SPEC_W; ++i) c[i] = -92.0f;
+        spec_push(&A, c);
+        CHECK(A.au_floor < -97.0f, "auto, an 8 dB floor move: followed slowly (%.1f)", A.au_floor);
+        for (int k = 0; k < 30; ++k) spec_push(&A, c);
+        for (int i = 0; i < SPEC_W; ++i) c[i] = -100.0f;
+        spec_auto_settle(&A); spec_push(&A, c);
+        CHECK(fabsf(A.au_floor - (-99.5f)) < 0.1f, "auto, after a band change: the floor at once (%.1f)", A.au_floor);
         /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;
@@ -327,7 +337,9 @@ int main(void)
         ROWT(4); CHECK(S.stn_jump == !j0, "page 2, slot 4: Station knob toggles (%d)", S.stn_jump);
         ROWT(4); CHECK(S.stn_jump == j0, "and back");
         const int g0 = S.wtf_gamma;
+        S.wtf_auto_off = 0;
         ROWT(1); ui_encoders(0, 2); CHECK(S.wtf_gamma == g0 + 2, "page 2, slot 1: Waterfall gamma +2 by the knob (%d)", S.wtf_gamma);
+        CHECK(S.wtf_auto_off == 1, "changing Waterfall gamma turns Auto level off (%d)", S.wtf_auto_off);
         ROWT(0);                                         /* Back: page 1 again */
         const uint8_t a0 = S.wtf_auto_off;
         ROWT(2); CHECK(S.wtf_auto_off == !a0, "row 2, under Range: Auto level toggles (%d)", S.wtf_auto_off);
@@ -337,6 +349,10 @@ int main(void)
         ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_encoders(1, 0); ui_draw(); ppm("menu_spectrum_knob");
         ui_encoders(0, 1); CHECK(S.stn_jump == 1, "the knob to row 10 turns the page: Station knob set (%d)", S.stn_jump);
         S.wtf_gamma = (uint8_t)g0; S.stn_jump = j0;
+        S.wtf_auto_off = 0; ROWT(0);                     /* Back: page 1; Auto level on */
+        ROWT(1); ui_encoders(0, 1);                      /* row 1: Range */
+        CHECK(S.wtf_auto_off == 1, "changing Range turns Auto level off too (%d)", S.wtf_auto_off);
+        S.wtf_auto_off = 0; S.fft_scale = 60;
     }
     {   /* MENU > Touch > Touch filter (row 0): Low (default), Mid, High, Off, Low */
         CAT(MENU_TOUCH); CHECK(S.touch_filter == 1, "Touch filter default Low (%d)", S.touch_filter);

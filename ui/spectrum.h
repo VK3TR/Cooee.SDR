@@ -30,6 +30,7 @@ typedef struct {
     bool    auto_on, au_valid;
     float   au_floor, au_head;        /* smoothed noise floor (dB) and the peaks above it */
     float   au_spread;                /* how far the noise reaches above the floor (dB) */
+    uint8_t au_settle;                /* rows left that take the floor at once (spec_auto_settle) */
     int     au_c0, au_c1;
     /* names over the trace (the schedule, ui/stations.c): text from column x, in label row
      * `row` (0 = the top, font_tiny's 14 px each), a tick under it at the station's column
@@ -39,6 +40,7 @@ typedef struct {
 } spec_t;
 
 void spec_init(spec_t *s);
+void spec_auto_settle(spec_t *s);     /* a band, zoom or gain change: follow the new floor at once for a few rows */
 void spec_push(spec_t *s, const float *col_db);
 /* waterfall contrast: level = x^gamma (x 0..1; 1.0 linear, below brightens weak signals, above
  * darkens the noise). Rows already drawn keep their look. (Idea from GALENA SDR by Selenium2106.) */

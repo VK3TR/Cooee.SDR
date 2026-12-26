@@ -51,7 +51,8 @@ on air. `docs/ROADMAP.md` has the full status.
   clock, battery and a noise-reduction box: a tap steps NR OFF, NR, NR N), and between them the frequency (orange, the step
   digit underlined), an S-meter to S9+60 with SNR, chips for the mode, filter, AGC and
   whatever else is on, the spectrum (a green line) with frequency scale, the waterfall and
-  the decoder lines. Text is white for legibility.
+  the decoder lines. MENU > Spectrum > Auto level (on by default, by DL8LDN) sets the scale and
+  the waterfall colours from the noise floor and the signals. Text is white for legibility.
 - Screens: BAND (amateur and broadcast bands, and 64 memories on 4 pages of 16; pages
   3 and 4 preset for NAVTEX and radiofax), MODE with the tuning step (10 Hz to 100 kHz,
   including 9, 12.5 and 25 kHz), FILTER, DSP and MENU (categories on the left, their
@@ -354,7 +355,7 @@ GPL v3 (see `LICENSE`).
   - DL8LDN's patches (GPL v3, issue #16): the ISM decoder (protocol layouts after rtl_433,
     GPL-2.0-or-later), USB audio buffers on the heap only while USB audio is on, the USB audio
     fill control, the audio scope's noise floor inside the filter, and the `__ror` fix for
-    older toolchains
+    older toolchains; Auto level for the spectrum and waterfall (issue #24)
   - The EiBi shortwave schedule (by Eike Bierwirth, www.eibispace.de: free to use, copy and
     distribute, also in other software): packed into `ui/stations_gen.c` by `tools/eibi_pack.py`
   - DeepSDR 101 open firmware (by gmtii): the ideas for tap-to-snap, the NCDXF beacon mode,
