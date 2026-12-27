@@ -99,9 +99,16 @@ filters:
 flash-swd: $(BUILD)/$(TARGET).elf
 	openocd -f interface/stlink.cfg -f target/stm32h7x.cfg -c "program $< verify reset exit"
 # dfu-util reports a get_status error after "leave": the chip restarts at once. Judge by the download.
+# Then set the clock: each flash costs the RTC about 0.19 s (8 flashes, 191-207 ms, 2026-12-27; not
+# a reset or a DFU visit without a write, so the ROM loader's flash write), and repeated flashes add up.
+# The new firmware's console port is looked for at run time (make settime again: DFU_TTY is read at
+# start-up, when the radio was in DFU), up to 20 s; without it the flash still counts as done.
 flash-dfu: $(BUILD)/$(TARGET).bin
 	@dfu-util -a 0 -s 0x08000000:leave -D $< 2>&1 | tr '\r' '\n' | grep -v -E '^(Download|Erase)[[:space:]]*\[' | tee $(BUILD)/flash-dfu.log
 	@grep -q "File downloaded successfully" $(BUILD)/flash-dfu.log && echo "flashed: the radio restarts into the new firmware"
+	@for i in $$(seq 40); do ls /dev/serial/by-id/*Cooee_SDR*-if00 >/dev/null 2>&1 && break; sleep 0.5; done; \
+	if ls /dev/serial/by-id/*Cooee_SDR*-if00 >/dev/null 2>&1; then sleep 2; $(MAKE) --no-print-directory settime; \
+	else echo "console port not found: set the clock with make settime (a flash costs it about 0.2 s)"; fi
 # the open firmware's console port; `dfu` makes it restart into the ROM bootloader
 # (it ignores input for 250 ms after the port opens, so keep the port open around the command)
 # (usb-Cooee_SDR_<serial>-if00; firmware before the rename: usb-Malahit_open_firmware_...)

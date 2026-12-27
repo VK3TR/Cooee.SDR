@@ -271,6 +271,8 @@ audio, and the speaker mute works.
 - The real-time clock runs on the 32 kHz crystal and keeps the time across reboots.
   Set it once with `make settime`, the browser page's **Sync time**, MENU > System > Set
   clock, or the WWV decoder; an RDS station's clock time sets it if it is not set.
+  A firmware update over USB DFU sets the clock back by about 0.2 s; `make flash-dfu` sets
+  it from the PC afterwards. `status` shows the RTC against the running clock.
 - The radio learns how fast the real-time clock's crystal runs. While the radio is on,
   it compares the clock with the TCXO for 2 hours. If the clock is more than 0.7 ppm
   out, the radio trims it (RTC calibration, steps of 0.95 ppm) and keeps the trim in
@@ -313,7 +315,7 @@ make              # firmware: build/malahit.{elf,bin,hex}
 make test         # host tests: drivers vs stock golden vectors, DSP, every decoder
 make smoke        # boot the firmware in Unicorn and compare its hardware set-up with stock
 make dfu          # ask the running open firmware to enter DFU
-make flash-dfu    # write build/malahit.bin over USB DFU
+make flash-dfu    # write build/malahit.bin over USB DFU, then set the clock (make settime)
 make settime      # set the radio's clock and date from the PC
 ```
 

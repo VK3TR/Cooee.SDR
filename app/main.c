@@ -2355,8 +2355,12 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("%s\n", s_clock_set ? "clock: set" : s_boot_clock); rtt_printf("%s\n", s_boot_touch);
         rtt_printf("settings record %u bytes, %s\n", (unsigned)sizeof(settings_t), memcmp(&s_set, &s_saved, sizeof s_set) ? "unsaved changes" : "saved");
         rtt_printf("battery raw %u (%lu mV)\n", battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()));
-        rtt_printf("RTC %s, trim %+.1f ppm, drift window %.1f h of 2\n> ", rtc_ok() ? "running" : "off",
-                   (double)rtc_trim_ppm(), rtc_drift_hours(&s_rdrift, board_millis()));
+        {   /* the RTC against the running clock, time of day only (the RTC's date may be a stand-in) */
+            int64_t r; long d = 0; const bool have = rtc_read_ms(&r);
+            if (have) { const int64_t DAY = 86400000, dd = ((r - utc_now_ms()) % DAY + DAY) % DAY; d = (long)(dd > DAY / 2 ? dd - DAY : dd); }
+            rtt_printf("RTC %s, trim %+.1f ppm, drift window %.1f h of 2, RTC - clock %+ld ms\n> ", rtc_ok() ? "running" : "off",
+                       (double)rtc_trim_ppm(), rtc_drift_hours(&s_rdrift, board_millis()), d);
+        }
         return;
     case CMD_SAVE: save_settings("console"); rtt_printf("> "); return;
 #if COOEE_NN

@@ -203,10 +203,12 @@ normally, with no faults.
   about 7 KB spare, and the kernel plus tasks cost about the same. The neural decoders stay in the repo,
   host-tested; their firmware glue is under `COOEE_NN` (0). The NN-only trims (no kernel checks, no
   stack overflow check) are gone with it. The kernel stays `-Os`.
-- **The clock loses about 0.15-0.5 s at each reboot** (measured 6 times with `utc` from an NTP-synced PC).
-  About 15 reboots this morning took it 3.3 s off, and FT8 decoded nothing until I set it. The RTC code is
-  unchanged by the port, so this is probably in `main` too; not yet checked there. Between reboots the
-  clock held to within 25 ms in 4 minutes.
+- **The clock lost about 0.2 s at each reflash** (resolved 2026-12-27; not the port). Measured with
+  `status`'s new `RTC - clock` and `utc` from an NTP-synced PC: a DFU flash costs the RTC 191-207 ms
+  (8 flashes), the same after 60 s more in DFU. A watchdog reset (-6 ms), a DFU visit without a write
+  (-11 ms) and 5 min of running (+6 ms) cost nothing, so it is the ROM loader's flash write. The boot
+  read is right. About 15 flashes took the clock 3.3 s off and FT8 decoded nothing. `make flash-dfu`
+  now runs `make settime` afterwards (-24 ms after a flash). Why the write stops the RTC is not known.
 - A decoder change during a WSPR decode freezes the screen until the decode ends (up to about 3 s).
   WSPR has no abort hook (its Fano budget could serve as one).
 
