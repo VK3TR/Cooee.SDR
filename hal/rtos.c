@@ -40,10 +40,10 @@ static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
 
 /* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
-#define CPU_SLOTS 6                 /* main, two added tasks (rtos_task_add), wdog, idle, other */
+#define CPU_SLOTS 7                 /* main, three added tasks (rtos_task_add), wdog, idle, other */
 static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
 static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
-static const char *s_cpu_name[CPU_SLOTS] = { "main", "-", "-", "wdog", "idle", "other" };
+static const char *s_cpu_name[CPU_SLOTS] = { "main", "-", "-", "-", "wdog", "idle", "other" };
 void rtos_trace_in(void) { s_cpu_at = DWT->CYCCNT; }
 void rtos_trace_out(void)
 {
@@ -55,7 +55,7 @@ void rtos_trace_out(void)
 /* "main 12.3%, deco 40.1%, ..." since the last call (call every few seconds: 32-bit cycle counts) */
 void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
 {
-    if (!s_cpu_h[4]) s_cpu_h[4] = xTaskGetIdleTaskHandle();
+    if (!s_cpu_h[5]) s_cpu_h[5] = xTaskGetIdleTaskHandle();
     uint32_t c[CPU_SLOTS];
     taskENTER_CRITICAL();
     for (int i = 0; i < CPU_SLOTS; ++i) { c[i] = s_cpu[i]; s_cpu[i] = 0; }
@@ -67,13 +67,13 @@ void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
             k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", s_cpu_name[i], (double)(c[i] / tot));
 }
 static void cpu_slot(int i, TaskHandle_t h) { s_cpu_h[i] = h; }
-static void cpu_slot_add(TaskHandle_t h, const char *name)     /* slots 1-2, in the order the tasks are made */
+static void cpu_slot_add(TaskHandle_t h, const char *name)     /* slots 1-3, in the order the tasks are made */
 {
-    for (int i = 1; i <= 2; ++i) if (!s_cpu_h[i]) { s_cpu_h[i] = h; s_cpu_name[i] = name; return; }
+    for (int i = 1; i <= 3; ++i) if (!s_cpu_h[i]) { s_cpu_h[i] = h; s_cpu_name[i] = name; return; }
 }
 
 /* ---- watchdog supervisor ---- */
-#define WD_SLOTS     4
+#define WD_SLOTS     6
 #define WD_PERIOD_MS 250u
 typedef struct {
     const char *name;
@@ -214,7 +214,7 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
     wd_register(s_main, &s_main_tcb, name, 3000u);
     TaskHandle_t wd = xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL,
                                         configMAX_PRIORITIES - 1, s_wd_stack, &s_wd_tcb);
-    cpu_slot(0, s_main); cpu_slot(3, wd);
+    cpu_slot(0, s_main); cpu_slot(4, wd);
     vTaskStartScheduler();
     for (;;) {}                     /* not reached */
 }

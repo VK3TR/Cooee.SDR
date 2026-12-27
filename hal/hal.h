@@ -117,6 +117,9 @@ const char *dfu_boot_pa1_reads(void);/* "1 1 1": what the power-on check read */
 
 /* ---- USB serial log + console (hal/usb_cdc.c) ---- */
 void     usb_init(void);             /* after board_init (needs SysTick) */
+void     usb_task_start(void);       /* the "usb" task, before rtos_start (FreeRTOS port phase 5a) */
+uint32_t usb_task_stack_used(void);
+uint32_t usb_task_stack_size(void);
 void     usb_tick_1khz(void);        /* from SysTick */
 void     usb_log_write(const char *s, unsigned n);
 bool     usb_take_request(int *cmd, int32_t *arg, int32_t *arg2);   /* console radio command (ui/console.h cmd_t) */

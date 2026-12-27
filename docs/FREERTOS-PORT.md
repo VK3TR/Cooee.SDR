@@ -285,6 +285,30 @@ time decode (the station heard was probably Brazil's, not WWV). Power cycles, wi
 disconnect: starts every time.
 
 
+## 1g. Phase 5a results (the USB task, 2026-12-28)
+
+**What changed**
+- The USB stack (TinyUSB `tud_task`, the console, CAT and the screen mirror's sends) runs in a
+  **usb task** (priority 4, above the stream task). The priority-15 software interrupt that ran it now
+  only wakes the task; the task also wakes every 10 ms. Before the scheduler starts, the interrupt still
+  runs the pump itself, as before (smoke and the start-up path are unchanged).
+- The screen mirror waited for USB room by spinning (up to 50 ms a frame). It now sleeps a tick at a
+  time, so the lower tasks run while it waits.
+- DTCM is full, so the task's 1.5 KB stack and its control block are in AXI SRAM: `_heap_start`
+  moved 1,904 B (0x24025f88 to 0x240266f8). FT8's spare heap during a decode goes from about 23 KB to
+  about 21 KB.
+- `status` shows the usb task's stack; the 5 s log shows its CPU.
+
+**Measured on the radio** (HF antenna, FT8 on 14.074 MHz)
+- usb task: 0.3 % CPU, stack 808 of 1,536 B at most.
+- Console and screen mirror work. Main loop reply during FT8 with the mirror running (150 s):
+  median 2 ms, p99 9 ms, max 41 ms, none over 200 ms.
+- The same test on `main` (3e8c479), flashed for the comparison: p99 1,338 ms, max 1,646 ms, 9 probes
+  over 1 s (the FT8 decodes stop the main loop there). Decode counts were alike (2-12 a slot on
+  `main`, 6-13 on the port), but the slots were different, so this does not compare sensitivity.
+- Image 913,876 B.
+
+
 ## 2. Design
 
 ### Principles
@@ -323,8 +347,8 @@ disconnect: starts every time.
 | `log` | 1 | about 1 KB | the 5 s report |
 | idle | 0 | minimal | `__WFI` (`configUSE_TICKLESS_IDLE` 0 at first) |
 
-The USB pump stays a priority-15 software interrupt in the first phases, because it works now.
-Moving `tud_task` into a task is phase 5, and only if a measurement shows a gain.
+The USB pump stayed a priority-15 software interrupt until phase 5a, which moved `tud_task` into a
+task (1g).
 
 ### Shared state: the main risk
 

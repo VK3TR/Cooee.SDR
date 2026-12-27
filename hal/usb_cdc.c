@@ -5,9 +5,11 @@
  *   PA11/PA12 alternate function 10, kernel clock HSI48 (clock.c).
  *   Stock runs the OTG_FS IRQ (101) at priority 1; here it is 5, below the SAI
  *   DMA (3) and encoders (4), so USB traffic can never delay the audio path.
- * TinyUSB's tud_task() runs in a lowest-priority software interrupt (SWPMI1's
- * vector, a peripheral this board does not use), pended from SysTick every 1 ms,
- * so the port stays responsive while the main loop is busy decoding FT8.
+ * TinyUSB's tud_task() runs in the "usb" task (FreeRTOS port phase 5a, priority 4, above
+ * the main loop and the stream task). SysTick every 1 ms and the OTG interrupt (both above
+ * the kernel: they cannot call it) pend a lowest-priority software interrupt (SWPMI1's
+ * vector, a peripheral this board does not use), which wakes the task. Before the
+ * scheduler starts the interrupt runs the pump itself, as it did before the port.
  *
  * Log: everything rtt_write() logs is also queued here (ui/console.c ring) and
  * sent once a terminal opens the port (DTR set). Console commands: help, ver, dfu.
@@ -21,6 +23,8 @@
 #include "cat.h"
 #include "mirror.h"
 #include <string.h>
+#include "FreeRTOS.h"
+#include "task.h"
 
 #ifndef FW_GIT_REV
 #define FW_GIT_REV "unknown"
@@ -191,7 +195,47 @@ static void do_command(cmd_t c)
     if (c != CMD_NONE) reply("> ");
 }
 
+static void pump(void);
+static TaskHandle_t s_usb_task;
+__attribute__((section(".axisram"))) static StaticTask_t s_usb_tcb;   /* DTCM is full */
+/* 720 B worst path (-fcallgraph-info=su, tud_task down to the FIFO write) plus the interrupt frames
+ * that land on a task's stack. In AXI SRAM (cached; CPU only): DTCM and ITCM are full. It comes off the
+ * heap's start (1.5 KB of ~368 KB; FT8's spare heap during a decode goes from ~23 to ~21 KB) */
+__attribute__((section(".axisram"))) static StackType_t s_usb_stack[1536 / sizeof(StackType_t)];
+
+static void usb_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));   /* SysTick wakes it every 1 ms while USB runs */
+        wdg_kick();
+        pump();
+    }
+}
+
 void PUMP_IRQHandler(void)
+{
+    if (s_usb_task && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(s_usb_task, &woken);
+        portYIELD_FROM_ISR(woken);
+    } else pump();                                  /* boot, before the scheduler */
+}
+
+uint32_t usb_task_stack_used(void)
+{
+    return s_usb_task ? (uint32_t)(sizeof s_usb_stack - uxTaskGetStackHighWaterMark(s_usb_task) * sizeof(StackType_t)) : 0u;
+}
+uint32_t usb_task_stack_size(void) { return sizeof s_usb_stack; }
+
+/* the "usb" task: made once the port works (main(), before the scheduler starts) */
+void usb_task_start(void)
+{
+    if (s_ready && !s_usb_task)
+        s_usb_task = rtos_task_add(usb_task, "usb", 4, s_usb_stack, sizeof s_usb_stack, &s_usb_tcb, 3000u, true);
+}
+
+static void pump(void)
 {
     tud_task();
     if (s_dfu_at && (int32_t)(board_millis() - s_dfu_at) >= 0) dfu_reboot();

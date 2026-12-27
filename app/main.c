@@ -2196,6 +2196,9 @@ static StackType_t s_dect_stack[8192 / sizeof(StackType_t)];   /* FT8 needs 6.6 
 static TaskHandle_t s_dect;
 static StaticTask_t s_strm_tcb;
 static void stream_task(void *arg);
+/* the screen mirror waits up to 50 ms a frame for USB room (ui/mirror.c): sleep meanwhile, so the
+ * lower tasks run, instead of spinning (the usb task, above the main loop, empties the ring) */
+static void mirror_wait_idle(void) { if (rtos_up()) vTaskDelay(1); }
 /* the stream task's stack, in ITCM (CPU only; no decoder puts a DMA buffer on its stack). The deepest
  * decoder path is 1,232 B by -fcallgraph-info=su (ISM; RS41 1,172 B), but 1,728 B was measured on the
  * radio (2026-12-28: interrupt frames on the task's stack, calls through pointers): 3 KB */
@@ -2475,13 +2478,13 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu bytes used at most\n",
+        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu, usb task %lu of %lu bytes used at most\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
                    (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
                    (unsigned long)(sizeof s_dect_stack - uxTaskGetStackHighWaterMark(s_dect) * sizeof(StackType_t)),
                    (unsigned long)sizeof s_dect_stack,
                    (unsigned long)(sizeof s_strm_stack - uxTaskGetStackHighWaterMark(s_strm) * sizeof(StackType_t)),
-                   (unsigned long)sizeof s_strm_stack);
+                   (unsigned long)sizeof s_strm_stack, (unsigned long)usb_task_stack_used(), (unsigned long)usb_task_stack_size());
         { struct mallinfo mi = mallinfo();
           rtt_printf("heap: %lu bytes in use, %lu free (%lu in the arena + %lu never claimed)\n", (unsigned long)mi.uordblks,
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
@@ -2766,7 +2769,7 @@ int main(void)
     }
 
     {   /* screen mirror for the browser page (third USB port); ring in D3 SRAM */
-        static const mirror_port_t port = { board_millis, NULL, FW_GIT_REV };
+        static const mirror_port_t port = { board_millis, mirror_wait_idle, FW_GIT_REV };
         MIRROR_RAM_SECTION static uint8_t ring[32768];
         mirror_init(ring, sizeof ring, &port);
     }
@@ -2838,6 +2841,7 @@ int main(void)
     s_dect = rtos_task_add(dec_task, "deco", 1, s_dect_stack, sizeof s_dect_stack, &s_dect_tcb, 12000u, false);
     s_iq_mx = xSemaphoreCreateRecursiveMutexStatic(&s_iq_mx_buf);
     s_strm = rtos_task_add(stream_task, "strm", 3, s_strm_stack, sizeof s_strm_stack, &s_strm_tcb, 3000u, true);
+    usb_task_start();
     rtos_start(main_task, "main", 2);
 }
 
