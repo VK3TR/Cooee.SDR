@@ -148,6 +148,18 @@ void rtos_wd_arm(bool on)
 
 void rtos_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
+/* board_delay_ms in a task: sleep, so the tasks below run (the beeps, the LCD and touch waits, the
+ * power-off sequence spun in the ui task). Not before the scheduler runs, in an interrupt, with
+ * interrupts masked (board_power_off) or in a critical section: false, and the caller spins. One
+ * tick more than asked, since the first may come at once: drivers need at least ms. */
+bool rtos_delay_ms(uint32_t ms)
+{
+    if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING || __get_IPSR() != 0u || __get_PRIMASK() != 0u || __get_BASEPRI() != 0u)
+        return false;
+    vTaskDelay(pdMS_TO_TICKS(ms) + 1u);
+    return true;
+}
+
 void vApplicationIdleHook(void) { __WFI(); }   /* DMA and peripherals run on in Sleep (from GALENA SDR by Selenium2106) */
 
 /* another supervised task (before rtos_start): stack and TCB from the caller, its limit while armed */

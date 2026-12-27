@@ -26,7 +26,7 @@ void board_delay_us(uint32_t us)
     uint32_t start = DWT->CYCCNT, n = us * (clock_cpu_hz() / 1000000u);
     while (DWT->CYCCNT - start < n) {}
 }
-void board_delay_ms(uint32_t ms) { while (ms--) board_delay_us(1000); }
+void board_delay_ms(uint32_t ms) { if (ms && rtos_delay_ms(ms)) return; while (ms--) board_delay_us(1000); }   /* a task sleeps */
 uint32_t board_millis(void) { return s_ms; }
 
 void SysTick_Handler(void) { s_ms++; app_tick_1khz(); usb_tick_1khz(); rtos_systick(); }
