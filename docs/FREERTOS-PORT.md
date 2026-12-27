@@ -58,6 +58,49 @@ can wait:
 - The CooeeHF tree (read only) has FreeRTOS-Kernel V11.1.0, MIT licence, so it is compatible with GPL v3.
   That set-up can serve as a model.
 
+## 1a. Baseline measurements (phase 0, `main` code as 0d37fec, 2026-12-27)
+
+On the radio, 20 m, a quiet band.
+
+**Main-loop latency.** `tools/latprobe.py` sends `flashinfo`, a read-only command the main
+loop answers, every 200 ms and times the reply over USB.
+
+| Decoder | Probes | Median | p99 | Max | Stalls |
+|---|---|---|---|---|---|
+| off (20 s) | 93 | 2 ms | 4 ms | 4 ms | none |
+| FT8 (95 s, 6 slots) | 439 | 2 ms | 584 ms | 941 ms | 6 over 200 ms, one per slot |
+| WSPR (250 s, 1 slot) | 1196 | 2 ms | 5 ms | **4169 ms** | 1 |
+
+- FT8 decode times: 493–972 ms with 0–1 decodes per slot. Earlier bench logs with more traffic show
+  1467–1520 ms.
+- WSPR decode: 4161 ms with no decodes. That is half of the watchdog's 8 s and longer than the
+  1.3–1.4 s in older logs.
+- The loop stall equals the decode time. During it the screen, knobs, touch, console and the
+  overload back-off all wait.
+
+**Other figures (from `status` and the build).**
+- DSP load: 29.1 % (USB, interrupt only).
+- Peak stack (one 18,456 B stack, main loop plus interrupts): 4,652 B with no decoder; **10,036 B** after
+  FT8 and WSPR ran.
+- Heap: 428 B in use and 368,332 B free with no decoder. With FT8 running, 345,488 B in use and
+  23,272 B free (19,548 B never claimed). With WSPR, 104,024 B in use.
+- `_heap_start` 0x24025f88; image 900,596 B.
+
+**Largest stack frames** (`-fstack-usage`, linked functions only):
+- `ftxbb_subtract` 5,512 B; `bp_decode` 4,488 B; `wspr_decode_iq` 4,272 B; `ftxd_decode` 3,816 B; `iq_shape` 3,112 B.
+- `app_sai_block` 2,600 B: the interrupt path alone needs about 4–5 KB.
+- `ldpc_decode` (115 KB) is compiled but not linked; ft8_lib uses `bp_decode`.
+
+**What this means for the design.**
+- In FreeRTOS the interrupts run on MSP and the tasks on their own stacks, so the 10 KB peak splits up.
+  - MSP: about 5 KB.
+  - `decode`: about 7–8 KB.
+  - `ui`: about 4 KB.
+- That is about 17 KB of the 18 KB of DTCM now given to the stack. It fits, but only just.
+- The AXI heap has only 23 KB spare while FT8 runs, so the `decode` stack must **not** go in AXI
+  (that would cut into the FT8 block). If DTCM is too tight, use the free 12 KB of ITCM: decoders
+  do not use DMA.
+
 ## 2. Design
 
 ### Principles
@@ -68,8 +111,8 @@ can wait:
 2. **One heap.** FreeRTOS uses `heap_3` (newlib `malloc`). `__malloc_lock` and `__malloc_unlock`
    suspend the scheduler. There is no second heap, so the 328 KB FT8 block is still possible.
 3. **Static task stacks** (`configSUPPORT_STATIC_ALLOCATION`), placed on purpose:
-   - DTCM for the UI task and the interrupts: the current 16 KB stack is divided up, with no new DTCM;
-   - AXI for the decoder task.
+   - DTCM for the tasks and the interrupt stack: the current 18 KB stack is divided up, with no new DTCM;
+   - ITCM (12 KB free) as the fallback for `decode`. AXI is not used, because it would cut into the FT8 heap.
    - Size each stack from `-fstack-usage` plus a watermark, and check it with
      `configCHECK_FOR_STACK_OVERFLOW` 2.
 4. **Port:** `portable/GCC/ARM_CM4F`. The H743 core is Cortex-M7 r1p1, so the CM7 r0p1 errata port
@@ -91,8 +134,8 @@ can wait:
 |---|---|---|---|
 | `wdog` | 6 | 512 B, DTCM | supervisor (above) |
 | `ui` | 4 | about 6 KB, DTCM | knobs, buttons, touch, the power button, console and CAT requests, `apply_settings`, the spectrum FFT and push, the status pass and overload/RF AGC, backlight and haptics, the mirror, `ui_draw`. Wakes every 20 ms or on a notification |
-| `stream` | 3 | about 4 KB, AXI | drains the decoder audio ring, the 32 kHz and 160 kHz I/Q rings into the streaming decoders; `rtty_work`, `ncdxf_work`, `wwv_work`, `rtc_drift_work`. The SAI interrupt wakes it through a priority-5 software interrupt |
-| `decode` | 2 | about 8 KB, AXI | FT8/FT4 and WSPR slot decodes, CW-DEEP and RTTY-DEEP inference. A decode takes about 1.5 s and no longer stops the screen |
+| `stream` | 3 | about 2 KB, DTCM | drains the decoder audio ring, the 32 kHz and 160 kHz I/Q rings into the streaming decoders; `rtty_work`, `ncdxf_work`, `wwv_work`, `rtc_drift_work`. The SAI interrupt wakes it through a priority-5 software interrupt |
+| `decode` | 2 | about 8 KB, DTCM or ITCM (not AXI: see 1a) | FT8/FT4 and WSPR slot decodes, CW-DEEP and RTTY-DEEP inference. A decode takes about 1.5 s and no longer stops the screen |
 | `log` | 1 | about 1 KB | the 5 s report |
 | idle | 0 | minimal | `__WFI` (`configUSE_TICKLESS_IDLE` 0 at first) |
 
