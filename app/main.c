@@ -3180,11 +3180,12 @@ static void ui_task(void *arg)
             }
             s_pan_busy = false;
         }
-        /* while an FT8/WSPR decode runs (about 1 s in 15) the panorama pauses: its FFT and waterfall would
-         * take the CPU the decoder needs within its 1.5 s budget (at 5 fps, crowded FT8 slots stopped after
-         * one pass, 2026-12-27). Knobs, touch, menus, the S-meter and the decode list stay live. One job
-         * at a time: the snapshot buffer is also the wide sweep's first block. */
-        if (!s_pan_busy && s_dec_job == JOB_IDLE) {
+        /* while an FT8/FT4 decode runs (1.5-1.9 s in 15) the panorama pauses: with it running at 10 or
+         * 5 fps the decodes fell by about 0.25 a slot (4 %) in 4 A/B runs on 40 m (2026-12-28, 600 slots,
+         * the arms swapped once to rule out their order). WSPR has nearly 2 min to spare: the panorama
+         * runs on. Knobs, touch, menus, the S-meter and the decode list stay live. One job at a time: the
+         * snapshot buffer is also the wide sweep's first block. */
+        if (!s_pan_busy && (s_dec_job == JOB_IDLE || s_dec_job == JOB_WSPR)) {
             if (wide) {
                 if (s_wsw_stage == WS_DONE) pan_post(PAN_WIDE);
                 else if (s_wsw_stage == WS_IDLE && now_ms - last_spec >= 100) { last_spec = now_ms; wide_start(); }
