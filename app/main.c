@@ -2649,8 +2649,9 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
             s_strm_hang = true;
             return;
         }
-        rtt_printf("hangtest %ld: the ui task stops %s; reset in about 8 s\n", (long)ra,
-                   ra == 2 ? "with interrupts off (the IWDG alone resets: no record)" : "(the supervisor records it)");
+        rtt_printf("hangtest %ld: the ui task stops%s\n", (long)ra,   /* ui check-in limit 3 s; the IWDG about 8 s */
+                   ra == 2 ? " with interrupts off; reset in about 8 s (the IWDG alone resets: no record)"
+                           : "; reset in about 3 s (the supervisor records it)");
         const uint32_t t0 = board_millis();
         while (board_millis() - t0 < 300u) {}         /* the USB pump sends the line meanwhile */
         if (ra == 2) __disable_irq();
