@@ -62,9 +62,15 @@ void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
     taskEXIT_CRITICAL();
     const float tot = (float)clock_cpu_hz() / 1000.0f * (float)window_ms / 100.0f;
     int k = 0;
-    for (int i = 0; i < CPU_SLOTS && k < (int)n; ++i)
+    float sum = 0;
+    for (int i = 0; i < CPU_SLOTS && k < (int)n; ++i) {
+        sum += (float)c[i];
         if (s_cpu_name[i][0] != '-')
             k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", s_cpu_name[i], (double)(c[i] / tot));
+    }
+    /* DWT CYCCNT stops while the core sleeps in __WFI (idle hook), so the rest of the window is sleep.
+     * "idle" above is the idle task awake: the interrupts that land while it is current */
+    if (k < (int)n) snprintf(out + k, n - (unsigned)k, ", asleep %.1f%%", (double)(100.0f - sum / tot));
 }
 static void cpu_slot(int i, TaskHandle_t h) { s_cpu_h[i] = h; }
 static void cpu_slot_add(TaskHandle_t h, const char *name)     /* slots 1-3, in the order the tasks are made */

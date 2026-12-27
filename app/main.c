@@ -3388,7 +3388,7 @@ static void main_task(void *arg)
             s_isr_blocks = 0; s_isr_cycles = 0;
             float load = blocks ? (float)cyc / blocks / ((float)clock_cpu_hz() * SAI_FRAMES / HAL_SAI_FS_HZ) * 100.0f : 0.0f;
             int32_t opk = s_out_peak; s_out_peak = 0;
-            { char cb[120]; rtos_cpu_report(cb, sizeof cb, 5000u); rtt_printf("tasks: %s (interrupts within each)\n", cb); }
+            { char cb[160]; rtos_cpu_report(cb, sizeof cb, 5000u); rtt_printf("tasks: %s (interrupts within each)\n", cb); }
             ring_loss_report();
             rtt_printf("stat: SAI blocks %lu (expect %lu), DSP load %.1f%%, IQ peak %.1f dBFS, S %.0f dBm, SNR %.0f dB, AGC %.1f dB%s, out peak %.1f dBFS, underruns %lu, IF gain %d%s\n",
                        (unsigned long)blocks, (unsigned long)(5u * HAL_SAI_FS_HZ / SAI_FRAMES), (double)load,

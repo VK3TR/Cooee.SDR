@@ -340,6 +340,29 @@ disconnect: starts every time.
 - Image 914,980 B; `_heap_start` unchanged.
 
 
+## 1i. Phase 5c: tickless idle measured, not done (2026-12-28)
+
+A diagnostic build (not committed) counted the wake-ups from `__WFI` and timed the kernel tick:
+
+| State | Core asleep | Wake-ups from `__WFI` | Kernel tick runs | Tick cost |
+|---|---|---|---|---|
+| no decoder | 54 % | 750 a second | 781 a second | 330 cycles avg, 815 max: 0.054 % CPU |
+| FT8 (between decodes) | 50 % | 690 a second | 781 a second | 0.056 % CPU |
+| MESH | 36 % | 540 a second | 797 a second | 0.049 % CPU |
+
+The kernel tick runs fewer than 1,000 times a second because its priority-15 interrupt catches up on
+several milliseconds when the audio interrupt held it off.
+
+Tickless idle would save at most the tick's 0.05 %. It would remove no wake-ups: SysTick has to wake
+the core every millisecond anyway, for `board_millis`, the UTC clock and USB. A real power saving
+would need Stop mode, which cannot run while the I/Q stream runs. So, as the plan says for phase 5
+("only if a measurement shows a gain"), tickless idle is left out.
+
+What came of it: the DWT cycle counter stops while the core sleeps, so the `tasks:` line added up to
+only about 50 %. It now ends with `asleep N%`, the rest of the window. Its `idle` figure is the idle
+task awake, which means the interrupts that land while the idle task is current.
+
+
 ## 2. Design
 
 ### Principles
@@ -411,7 +434,7 @@ No phase is called good without them.
 | 2. Supervisor | `wdog` task with check-ins; the hang record in a backup register and in `status`; the bench busy-waits become `vTaskDelay` | a forced hang (console test command) resets the radio and names the task |
 | 3. Decode task | FT8/FT4/WSPR decodes and the NN inference move to `decode`; the results queue | during an FT8 decode the knobs, touch and waterfall keep working (mirror timing); decode counts on recorded slots are the same as `main` |
 | 4. Stream task | the ring drains move to `stream`, woken from the SAI interrupt; ring overruns logged | no new overruns in RS41, AIS, mesh or POCSAG on the bench; CPU load the same or lower |
-| 5. Out of the main loop | 5a `tud_task` as a task (1g); 5b the audio decoders in the stream task (1h); 5c tickless idle, measured | the main loop only does the UI; no new losses; CPU the same or lower |
+| 5. Out of the main loop | 5a `tud_task` as a task (1g); 5b the audio decoders in the stream task (1h); 5c tickless idle, measured and left out (1i) | the main loop only does the UI; no new losses; CPU the same or lower |
 
 Phases 1 and 2 are not visible to the user. Phase 3 is the first real improvement: the
 screen no longer freezes for 1.5 s every 15 s while FT8 runs.
