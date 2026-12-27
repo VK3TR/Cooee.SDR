@@ -1,6 +1,7 @@
 # Malahit open firmware — target build (arm-none-eabi-gcc 13+).
 #   make            -> build/malahit.elf / .bin / .hex
 #   make test       -> host tests (DSP, decoders, drivers vs stock golden vectors)
+#   make sim        -> build-sim/cooee-sim: the screen on the desktop (SDL2)
 #   make flash-swd  -> ST-Link on J2 (OpenOCD)
 #   make dfu        -> ask the running open firmware to restart into USB DFU
 #   make flash-dfu  -> program over USB DFU (radio in DFU: `make dfu`, or hold the
@@ -102,6 +103,10 @@ smoke:
 	$(MAKE) BUILD=build-smoke FPU=fpv5-sp-d16 all
 	$(PYTHON) tools/fw_smoke.py build-smoke/$(TARGET).elf build-smoke/$(TARGET).bin
 
+# the screen on the desktop (SDL2): build-sim/cooee-sim
+sim:
+	$(MAKE) -C sim
+
 filters:
 	python3 tools/design_filters.py > dsp/filters_gen.h
 
@@ -141,7 +146,7 @@ rtt:
 	  -c "init; rtt setup 0x20000000 0x20000 \"SEGGER RTT\"; rtt start; rtt server start 9090 0"
 
 clean:
-	rm -rf $(BUILD) build-smoke
+	rm -rf $(BUILD) build-smoke build-sim
 	$(MAKE) -C host clean
 -include $(OBJ:.o=.d)
-.PHONY: settime all smoke test filters flash-swd flash-dfu dfu rtt clean
+.PHONY: settime all smoke test sim filters flash-swd flash-dfu dfu rtt clean

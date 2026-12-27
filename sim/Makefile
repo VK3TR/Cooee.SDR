@@ -1,0 +1,21 @@
+# Desktop simulator of the Cooee SDR screen (SDL2). From the top: make sim
+#   ../build-sim/cooee-sim      run it (see cooee_sim.c for the keys)
+# Needs a host C compiler and SDL2 (Debian/Ubuntu: libsdl2-dev; macOS: brew install sdl2).
+CC      ?= cc
+OUT     = ../build-sim
+SDL_CF  := $(shell sdl2-config --cflags)
+SDL_LD  := $(shell sdl2-config --libs)
+# as the default firmware build (Makefile: NN=0, HN=1)
+CFLAGS  = -O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DCOOEE_NN=0 -DCOOEE_HN=1 -DCOOEE_CNR=1 -I. -I../app -I../ui -I../dsp -I../drivers -I../decoders
+UI_SRC  = ../ui/ui.c ../ui/wspr_map.c ../ui/world_map_gen.c ../decoders/geo.c ../ui/spec_snap.c ../ui/stations.c \
+          ../ui/stations_gen.c ../decoders/ncdxf.c ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c \
+          ../ui/spectrum.c ../ui/mirror.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
+SRC     = cooee_sim.c sim_radio.c $(UI_SRC)
+
+$(OUT)/cooee-sim: $(SRC) sim_radio.h | $(OUT)
+	$(CC) $(CFLAGS) $(SDL_CF) $(SRC) $(SDL_LD) -lm -o $@
+$(OUT):
+	mkdir -p $@
+clean:
+	rm -rf $(OUT)
+.PHONY: clean

@@ -456,7 +456,12 @@ make smoke        # boot the firmware in Unicorn and compare its hardware set-up
 make dfu          # ask the running open firmware to enter DFU
 make flash-dfu    # write build/malahit.bin over USB DFU, then set the clock (make settime)
 make settime      # set the radio's clock and date from the PC
+make sim          # the screen on the desktop: build-sim/cooee-sim (needs SDL2)
 ```
+
+**Desktop simulator:** `make sim` builds the radio's own screen and menus as a desktop
+program. The mouse is the touch screen; the wheel and the arrow keys are the knobs. The
+band is synthetic: there is no audio and nothing is decoded. See `docs/SIMULATOR.md`.
 
 **First flash from stock:** switch the radio off. Hold the volume-knob button, connect
 USB, press the power button, then release the knob. Then run `make flash-dfu`.
@@ -478,6 +483,7 @@ ui/         graphics, fonts, spectrum/waterfall, screens and menus, console,
 decoders/   FT8/FT4, WSPR, CW, RTTY, NAVTEX, WEFAX, RS41, iMet-4, SRS-C50, Horus, APRS, AIS, POCSAG, SSTV, M17,
             ISM (433.92 MHz OOK), LoRa/Meshtastic, NCDXF beacons, WWV/WWVH, time sync, geometry
 host/       PC tests (make test)
+sim/        desktop simulator of the screen (make sim, SDL2)
 web/        browser pages: screen mirror (index.html) and firmware update (flash.html), with their tests
 tools/      filter design, font generation, Unicorn boot test
 third_party/  pinned copies: ft8_lib, TinyUSB, CMSIS (see third_party/VERSIONS.txt)
@@ -489,6 +495,7 @@ docs/       verified stock findings, roadmap, bench bring-up guide
   the radio, decoders, USB connections, building).
 - `docs/BENCH-BRINGUP.md`: back up, flash, controls, console commands, decoders.
 - `docs/ROADMAP.md`: feature status.
+- `docs/SIMULATOR.md`: the desktop simulator (keys, scripts, what it does not do).
 - `docs/stock-1.10d-verified-findings.md`: hardware facts recovered from the stock
   firmware. Where older documents disagree with it, this document is correct.
 
