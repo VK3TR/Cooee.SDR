@@ -2323,7 +2323,7 @@ typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; floa
 static pan_job_t s_pan_job;                  /* written by the ui task before it wakes the pan task */
 static volatile bool s_pan_busy;             /* a job posted, its result not yet taken (ui task) */
 static volatile bool s_pan_done;             /* the pan task: s_pan_cols holds the job's columns */
-static float s_pan_cols[SPEC_COLS];
+__attribute__((section(".d2_ram"))) static float s_pan_cols[SPEC_COLS];   /* 1.25 KB; DTCM is full (CPU only, so D2 is fine) */
 __attribute__((section(".itcm_bss"))) static StackType_t s_pant_stack[2560 / sizeof(StackType_t)];   /* 536 B by analysis; 1,308 B measured */
 __attribute__((section(".itcm_bss"))) static StaticTask_t s_pant_tcb;   /* DTCM is full */
 static TaskHandle_t s_pant;
