@@ -16,7 +16,7 @@
 #define SET_VERSION     1u
 enum { NR_TYPE_SPECTRAL = 0, NR_TYPE_NEURAL, NR_TYPE_COUNT };
 #ifndef COOEE_HN
-#define COOEE_HN 1                           /* 0: no neural NR in this build (make HN=0, NN=1) */
+#define COOEE_HN 1                           /* 0: no neural NR in this build (make HN=0) */
 #endif
 #define SET_NMEM        64u                  /* BAND memory cells: 4 pages of 16 (BAND > MEMORIES) */
 #define SET_NMEM_A      50u                  /* the first 50 in mem[] (the first records' layout), the rest in mem_b[] */

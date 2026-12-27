@@ -13,13 +13,12 @@ radios, so a bad change can stop a radio from starting. Take care in proportion.
 make              # firmware: build/malahit.{elf,bin,hex}
 make test         # host tests (host/): drivers, DSP, UI, settings, every decoder
 make smoke        # boot the firmware in Unicorn and compare the hardware set-up with stock
-make NN=1         # the build with the neural decoders (CI builds it too)
 ```
 
 - Toolchain: `arm-none-eabi-gcc` 13 or newer. CI and the images in `firmware/` use
   14.2.Rel1.
 - Before you send a change, all three must pass: `make`, `make test` and `make smoke`.
-  CI runs the same, and also `make NN=1`.
+  CI runs the same.
 - Our code must build with no warnings (`-Wall -Wextra`). Warnings in `third_party/`
   are not ours; do not fix them there.
 

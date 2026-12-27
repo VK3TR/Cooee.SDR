@@ -197,7 +197,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->rtc_trim_dppm, -2000, 2000);
     if (s->sonde_type >= SONDE_COUNT) s->sonde_type = SONDE_RS41;
     if (s->haptic >= HAPTIC_COUNT) s->haptic = HAPTIC_OFF;
-    if (s->cw_deep > 1 || !COOEE_NN) s->cw_deep = 0;       /* not in this build (make NN=1) */
+    if (s->cw_deep > 1 || !COOEE_NN) s->cw_deep = 0;       /* not in this build (COOEE_NN) */
     if (s->rtty_deep > 1 || !COOEE_NN) s->rtty_deep = 0;
     if (s->dc_show > 1) s->dc_show = 0;
     CLAMP(s->min_snr, -30, 30);

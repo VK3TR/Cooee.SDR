@@ -5,7 +5,7 @@
 #define COOEE_STATIONS 1
 #endif
 #if !COOEE_STATIONS
-/* built without the schedule (make NN=1: ui/stations_gen.c left out to stay under 1 MB): an
+/* built without the schedule (COOEE_STATIONS=0: ui/stations_gen.c left out, as the retired NN=1 did): an
  * empty one, so no names show; never out of date */
 const stn_entry_t stn_entries[1];
 const int stn_count = 0;

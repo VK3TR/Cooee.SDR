@@ -18,7 +18,7 @@
 #include <stddef.h>
 
 #ifndef COOEE_HN
-#define COOEE_HN 1                  /* 0: no network linked (make HN=0, NN=1): Neural = bypass */
+#define COOEE_HN 1                  /* 0: no network linked (make HN=0): Neural = bypass */
 #endif
 #ifndef COOEE_CNR
 #define COOEE_CNR COOEE_HN

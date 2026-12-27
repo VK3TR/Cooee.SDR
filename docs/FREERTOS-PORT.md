@@ -199,10 +199,10 @@ The whole main loop runs as one task, `main`, at priority 1. On the radio:
 normally, with no faults.
 
 **Open points**
-- **NN=1 is 32 B under 1 MB.** Before the port it had about 7 KB spare; the kernel plus tasks cost about
-  the same. To fit, NN=1 leaves out the kernel checks (`configASSERT`) and the stack overflow check, and
-  the kernel is `-Os` in all builds. NN=1 needs a real decision (drop something else from it) before
-  more code goes in.
+- **NN=1 retired** (maintainer's decision, 2026-12-27). It was 32 B under 1 MB: before the port it had
+  about 7 KB spare, and the kernel plus tasks cost about the same. The neural decoders stay in the repo,
+  host-tested; their firmware glue is under `COOEE_NN` (0). The NN-only trims (no kernel checks, no
+  stack overflow check) are gone with it. The kernel stays `-Os`.
 - **The clock loses about 0.15-0.5 s at each reboot** (measured 6 times with `utc` from an NTP-synced PC).
   About 15 reboots this morning took it 3.3 s off, and FT8 decoded nothing until I set it. The RTC code is
   unchanged by the port, so this is probably in `main` too; not yet checked there. Between reboots the

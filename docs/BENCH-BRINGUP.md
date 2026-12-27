@@ -249,11 +249,10 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   (cache misses while the audio runs too), largest slice 0.42 ms. Slices in k cycles:
   81 200 74 200 74 200 74 200 74 99. Time-slice parts in k cycles: t_ih 60, t_hh 61,
   t_fc 24, GRU update 40, layer norm 9.
-- **Neural decoders (RTTY-DEEP, nnbench):** only in a firmware built with
-  `make NN=1`; the default build and the released images leave them out. To stay
-  under the 1 MB the ROM DFU loader can write, `NN=1` also leaves out the neural NR and
-  the station-name schedule (no names over the spectrum): 1036 KB, against 895 KB for the
-  default build (2026-12-26). The host tests always build them.
+- **Neural decoders (RTTY-DEEP, nnbench):** not in the firmware. The `make NN=1` build that
+  added them (without the neural NR and the station-name schedule, 1036 KB on 2026-12-26)
+  was retired on the FreeRTOS port (2026-12-27), when it reached the 1 MB the ROM DFU loader
+  can write. The host tests still build and test them; the firmware glue is under `COOEE_NN`.
 - **nnbench** (console): stops the decoder, times one 8 s run of each neural network on
   a fixed input with the cycle counter, per stage, then starts the decoder again. Bench
   2026-12-16: RTTY-DEEP 980 ms
@@ -381,8 +380,8 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
   WSPR, SONDE >, APRS, AIS, POCSAG, SSTV, MESH, NAVTEX, WEFAX, M17, ISM, NCDXF, WWV; a tap chooses and
   returns to the main screen (the volume knob steps through them there); SONDE > opens
   a second screen: RS41, iMet-4, C50 and HORUS (amateur balloons; the SONDE button is
-  lit for it too), and Back. In an `NN=1` build, a tap on RTTY while RTTY is the decoder
-  switches between RTTY and RTTY-DEEP.
+  lit for it too), and Back. (With the retired `NN=1` build, a tap on RTTY while RTTY was the
+  decoder switched between RTTY and RTTY-DEEP.)
   MENU > Decoders > Min SNR filters FT8/FT4/WSPR lines. `status` shows heap use.
 - **Spot map (FT8/FT4/WSPR):** the info line's SCOPE / MAP / AZIMUTH switches (a long
   press on the scope gives MAP, on a map the scope). AZIMUTH: 284 px azimuthal

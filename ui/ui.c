@@ -828,7 +828,7 @@ static void draw_keypad(void)
 /* ---------------------------------------------------------------- decoder choice
  * DECODE: one button per decoder, a tap selects and goes back to the main screen;
  * the volume knob steps through. SONDE opens the radiosonde screen (V_SONDE). The CW
- * and RTTY buttons toggle (only in a build with make NN=1): a tap on CW while CW is
+ * and RTTY buttons toggle (only with COOEE_NN, the retired NN=1 build): a tap on CW while CW is
  * the decoder swaps CW and CW-DEEP (the DeepCW neural decoder), on RTTY while RTTY is
  * the decoder RTTY and RTTY-DEEP (our neural RTTY model); otherwise they select it as
  * it was last. */

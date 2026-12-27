@@ -40,7 +40,6 @@ static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
 
 /* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
-#if !COOEE_NN
 #define CPU_SLOTS 5                 /* main, decode, wdog, idle, other */
 static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
 static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
@@ -67,10 +66,6 @@ void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
         k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", name[i], (double)(c[i] / tot));
 }
 static void cpu_slot(int i, TaskHandle_t h) { s_cpu_h[i] = h; }
-#else
-static void cpu_slot(int i, void *h) { (void)i; (void)h; }
-void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms) { (void)window_ms; if (n) out[0] = 0; }
-#endif
 
 /* ---- watchdog supervisor ---- */
 #define WD_SLOTS     4

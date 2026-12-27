@@ -177,5 +177,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
   keying (dsp/cw_beep.c, host/test_cw_beep); console `ar` plays it, on the radio 2026-12-26
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
+- ✅ (freertos-port) `NN=1` retired: with the FreeRTOS port it reached 1 MB. The neural decoders
+  stay host-tested; CI no longer builds an NN image
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

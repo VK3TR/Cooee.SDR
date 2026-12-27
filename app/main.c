@@ -22,7 +22,7 @@
 #include "audio_out.h"
 #include "ftx_rx.h"
 #include "cw_rx.h"
-#if COOEE_NN                                    /* CW-DEEP and RTTY-DEEP: only with make NN=1 */
+#if COOEE_NN                                    /* CW-DEEP and RTTY-DEEP: not built (NN=1 retired; host-tested) */
 #include "deepcw_rx.h"
 #include "rttynn_rx.h"
 #include "deepcw_net.h"
@@ -2063,9 +2063,6 @@ static StaticQueue_t s_decq_q;
 __attribute__((section(".itcm_bss"))) static uint8_t s_decq_buf[DECQ_N * sizeof(decq_msg_t)];
 static QueueHandle_t s_decq;
 static StaticTask_t s_dect_tcb;
-#if COOEE_NN   /* NN=1: DTCM is full with the neural decoders' state; ITCM has room (CPU only, no DMA on a stack) */
-__attribute__((section(".itcm_bss")))
-#endif
 static StackType_t s_dect_stack[8192 / sizeof(StackType_t)];   /* FT8 needs 6.6 KB (-fcallgraph-info=su), WSPR 4.6 KB */
 static TaskHandle_t s_dect;
 static volatile uint8_t s_dec_job;   /* JOB_IDLE, or JOB_FTX / JOB_WSPR while a decode runs */
@@ -3139,9 +3136,7 @@ static void main_task(void *arg)
             s_isr_blocks = 0; s_isr_cycles = 0;
             float load = blocks ? (float)cyc / blocks / ((float)clock_cpu_hz() * SAI_FRAMES / HAL_SAI_FS_HZ) * 100.0f : 0.0f;
             int32_t opk = s_out_peak; s_out_peak = 0;
-#if !COOEE_NN
             { char cb[120]; rtos_cpu_report(cb, sizeof cb, 5000u); rtt_printf("tasks: %s (interrupts within each)\n", cb); }
-#endif
             rtt_printf("stat: SAI blocks %lu (expect %lu), DSP load %.1f%%, IQ peak %.1f dBFS, S %.0f dBm, SNR %.0f dB, AGC %.1f dB%s, out peak %.1f dBFS, underruns %lu, IF gain %d%s\n",
                        (unsigned long)blocks, (unsigned long)(5u * HAL_SAI_FS_HZ / SAI_FRAMES), (double)load,
                        (double)(20.0f * log10f(s_iq_peak + 1e-6f)), (double)s_st.smeter_dbm, (double)s_st.snr_db,

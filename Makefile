@@ -44,35 +44,21 @@ SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c
       $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c \
       $(RTOS)/tasks.c $(RTOS)/list.c $(RTOS)/queue.c $(RTOS)/portable/GCC/ARM_CM4F/port.c
 ASM = $(TP)/cmsis_device_h7/Source/Templates/gcc/startup_stm32h743xx.s
-# NN=1 builds the neural decoders CW-DEEP and RTTY-DEEP (decoders/deepcw_*, rttynn_*) into
-# the image; the default leaves them out (their code stays in the repo, host-tested)
-NN     ?= 0
-DEFS   += -DCOOEE_NN=$(NN)
-ifeq ($(NN),0)
+# The neural decoders CW-DEEP and RTTY-DEEP (decoders/deepcw_*, rttynn_*) are not built into the
+# firmware: the NN=1 build that added them was retired on the FreeRTOS port (2026-12-27), when it
+# reached the 1 MB the ROM DFU loader can write. Their code stays in the repo and host/ tests it;
+# the firmware glue is under COOEE_NN (0 here).
+DEFS   += -DCOOEE_NN=0
 SRC := $(filter-out decoders/deepcw_% decoders/rttynn_%,$(SRC))
-endif
-# NN=1 also leaves out the station-name schedule (ui/stations_gen.c, ~125 KB): with the two
-# neural decoders the image would pass the 1 MB the ROM DFU loader can write. No names then.
-ifeq ($(NN),1)
-SRC := $(filter-out ui/stations_gen.c,$(SRC))
-DEFS += -DCOOEE_STATIONS=0
-endif
 # HN=1 builds the neural noise reduction (NR type Neural: the Cooee NR voice and CW networks,
-# int8; about 155 KB). It is
-# on by default and off with NN=1 (both would pass the 1 MB the ROM DFU loader can write);
-# without it the NR type stays Spectral
-ifeq ($(NN),1)
-HN     ?= 0
-else
+# int8; about 155 KB), on by default; without it the NR type stays Spectral
 HN     ?= 1
-endif
 DEFS   += -DCOOEE_HN=$(HN) -DCOOEE_CNR=$(HN)
 ifeq ($(HN),0)
 SRC := $(filter-out dsp/ap_cnr.c,$(SRC))
 endif
 OBJ = $(addprefix $(BUILD)/,$(SRC:.c=.o)) $(addprefix $(BUILD)/,$(ASM:.s=.o))
-# the FreeRTOS kernel for size: nothing in it is on a hot path (the context switch is assembly in port.c);
-# -O2 there would push the NN=1 image past the 1 MB the ROM DFU loader can write
+# the FreeRTOS kernel for size: nothing in it is on a hot path (the context switch is assembly in port.c)
 $(BUILD)/$(RTOS)/%.o: CFLAGS += -Os
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).hex
