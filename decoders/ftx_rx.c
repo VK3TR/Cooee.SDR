@@ -97,6 +97,7 @@ static struct {
     int64_t    slot_start_ms;  /* slot being captured, or -1 */
     bool       capturing;
     bool       pending;
+    int        late_ms;        /* the capture under way began this late (silence padded) */
 } S;
 
 bool ftx_rx_start(ftx_rx_proto_t proto, int fs, float f_min, float f_max)
@@ -150,6 +151,7 @@ bool ftx_rx_push(const float *x, size_t n, int64_t t0_ms)
             ftxbb_slot_start(S.bb);
             S.slot_start_ms = slot_idx * S.slot_ms;
             S.capturing = true;
+            S.late_ms = (int)(phase_us / 1000);
             int64_t missed = phase_us * S.fs / 1000000;
             while (missed-- > 0) ftxbb_put(S.bb, 0.0f, true);
         }
@@ -166,6 +168,7 @@ bool ftx_rx_push(const float *x, size_t n, int64_t t0_ms)
 }
 
 bool ftx_rx_decode_pending(void) { return S.active && S.pending; }
+bool ftx_rx_wants_audio(void) { return !(S.active && S.pending); }
 
 /* WSJT-X-like SNR (2500 Hz reference): mean power on the decoded tone bins
  * minus the noise floor, over the noise floor. The floor is the median of all
@@ -300,6 +303,8 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
     int ndec = 0, ntried = 0;
     const uint32_t t_start = s_opts.clock_ms ? s_opts.clock_ms() : 0;
 #define OVER_BUDGET() (s_opts.clock_ms && s_opts.budget_ms && (uint32_t)(s_opts.clock_ms() - t_start) >= s_opts.budget_ms)
+#define PAST_DEADLINE() (s_opts.clock_ms && s_opts.deadline_ms && (uint32_t)(s_opts.clock_ms() - t_start) >= s_opts.deadline_ms \
+                         && (s_stats.deadline_hit = true))
 
     /* AP bit sets available this slot */
     static ftxd_ap_t ap[FTXD_AP_MAX];
@@ -312,11 +317,12 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
     const bool use_fine = s_opts.fine_candidates > 0;
 
     memset(&s_stats, 0, sizeof s_stats);
+    s_stats.late_ms = S.late_ms;
     PROF_T0();
     estimate_noise_floor(wf);
 
     for (int pass = 0; pass < s_opts.max_passes; ++pass) {
-        if (pass > 0 && OVER_BUDGET()) break;
+        if (pass > 0 && OVER_BUDGET()) { s_stats.over_budget = true; break; }
         s_stats.passes = pass + 1;
         const int first_new = ndec;
         /* pass 2+: only where a subtraction changed the waterfall */
@@ -328,6 +334,7 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
         /* stage 1: bit metrics straight from the waterfall (ft8_lib style) */
         int nfine = 0;
         for (int i = 0; i < nc && ndec < MAX_DECODED; ++i) {
+            if (PAST_DEADLINE()) goto done;
             pos_t p = cand_pos(wf, &cand[i]);
             bool skip = false;   /* same spot as a message decoded in this pass: a duplicate */
             for (int k = first_new; k < ndec && !skip; ++k) skip = near(p, cand_pos(wf, &dec[k].cand), 1, 1);
@@ -358,7 +365,8 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
         /* stage 2: fine demodulation from the stored baseband, for the
          * strongest candidates stage 1 could not decode */
         for (int i = 0; i < nfine && ndec < MAX_DECODED; ++i) {
-            if (OVER_BUDGET()) break;
+            if (OVER_BUDGET()) { s_stats.over_budget = true; break; }
+            if (PAST_DEADLINE()) goto done;
             pos_t p = cand_pos(wf, &fine[i]);
             bool skip = false;
             for (int k = 0; k < ndec && !skip; ++k) skip = near(p, cand_pos(wf, &dec[k].cand), 2, 2);
@@ -381,6 +389,8 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
         PROF_ADD(2);
 
         if (ndec == first_new || pass + 1 >= s_opts.max_passes) break;
+        /* out of time: no next pass, so no subtraction and waterfall rebuild for it either */
+        if (OVER_BUDGET()) { s_stats.over_budget = true; break; }
         /* subtract this pass's messages, then search again */
         memset(s_touched, 0, sizeof s_touched);
         for (int k = first_new; k < ndec; ++k) {
@@ -395,7 +405,9 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
         estimate_noise_floor(wf);
         PROF_ADD(4);
     }
+done:
 #undef OVER_BUDGET
+#undef PAST_DEADLINE
     S.pending = false;
     return ndec;
 }

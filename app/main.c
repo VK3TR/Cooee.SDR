@@ -2008,11 +2008,16 @@ static void start_decoder(int dec)
     ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);   /* the map's spots: heap, only while they decode */
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;
-    {   /* FT8/FT4 time budget: the decoder ring holds 2.05 s of audio (agent measurement:
-         * crowded FT8 slot ~1.1-2.0 s on the M7 without a budget) */
+    {   /* FT8/FT4 time budget (soft: no new pass or AP try after it). 1.8 s found no more decodes than
+         * 1.5 s on 40 m (60 + 60 slots, 2026-12-28), so 1.5 s keeps the panorama's pause short. The
+         * deadline is the hard stop: the stream task holds the next slot's audio in a 2.05 s ring while
+         * a decode runs, from the slot's start, about 1 s after the decode began (14.0 s of 15; FT4 6.3
+         * of 7.5), so 1.85 s leaves over 1 s of margin. With the soft budget alone, decodes timed by
+         * the ui task took up to 2.05 s; none reached the deadline in 480 slots */
         ftx_rx_opts_t o; ftx_rx_default_opts(&o);
         o.clock_ms = dec_clock;
         o.budget_ms = dec == DEC_FT4 ? 900u : 1500u;
+        o.deadline_ms = 1850u;
         ftx_rx_set_opts(&o);
         ftx_rx_set_mycall(s_set.mycall);
     }
@@ -2985,10 +2990,15 @@ static void stream_audio(void)
     static uint32_t rd;
     const int d = s_strm_dec;
     if (d == DEC_OFF) { rd = s_dw; return; }
+    /* FT8/FT4: while a captured slot waits for its decode, leave the audio in the ring and catch up
+     * afterwards (up to 128 ms a pass), as the bare-metal loop did; pushed now, the decoder would drop
+     * it and start the next slot late. The ring's 2.05 s bounds the decode (deadline 1.85 s) */
+    const bool ftx = d == DEC_FT8 || d == DEC_FT4;
+    if (ftx && !ftx_rx_wants_audio()) return;
     uint32_t seq, w; int64_t w_utc;
     do { seq = s_dw_seq; w = s_dw; w_utc = s_dw_utc; } while (seq != s_dw_seq || (seq & 1u));
     if (w - rd > DRING) { s_dring_lost += w - rd - DRING; rd = w - DRING; }   /* fell 2 s behind */
-    for (int k = 0; k < 8 && w != rd; ++k) {          /* up to 128 ms of audio a pass */
+    for (int k = 0; k < 8 && w != rd && (!ftx || ftx_rx_wants_audio()); ++k) {   /* up to 128 ms of audio a pass */
         const uint32_t avail = w - rd;
         const uint32_t n = avail > 256 ? 256 : avail;
         for (uint32_t i = 0; i < n; ++i) buf[i] = s_dring[(rd + i) % DRING];
@@ -3141,9 +3151,11 @@ static void ui_task(void *arg)
                     if (m.k >= TS_MIN_DECODES && ts_state() == TS_LOCKED && corr == 0) rtc_from_timesync();   /* locked on this slot */
                     s_st.decoder_busy = false;
                     ftx_rx_stats_t fst; ftx_rx_last_stats(&fst);
-                    rtt_printf("-- %d decodes in %lu ms (%d passes), time sync %s, correction %+ld ms\n", m.k, (unsigned long)m.ms,
-                               fst.passes, ts_state() == TS_LOCKED ? "LOCKED" : ts_state() == TS_ACQUIRING ? "acquiring" : "unsynced",
-                               (long)corr);
+                    rtt_printf("-- %d decodes in %lu ms (%d passes%s), time sync %s, correction %+ld ms%s\n", m.k, (unsigned long)m.ms,
+                               fst.passes, fst.over_budget ? ", budget ended it" : "",
+                               ts_state() == TS_LOCKED ? "LOCKED" : ts_state() == TS_ACQUIRING ? "acquiring" : "unsynced",
+                               (long)corr, fst.late_ms ? ", slot capture began late" : "");
+                    if (fst.late_ms) rtt_printf("   (%d ms of silence at the slot's start)\n", fst.late_ms);
                 } else {
                     s_st.decoder_busy = false;
                     rtt_printf("-- WSPR: %d decodes in %lu ms\n", m.k, (unsigned long)m.ms);

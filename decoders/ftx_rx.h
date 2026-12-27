@@ -48,6 +48,10 @@ void ftx_rx_stop(void);
 /* Push audio. t0_ms = UTC milliseconds of x[0]. Cheap per sample; runs one
  * STFT block per symbol period. Returns true if a decode became pending. */
 bool ftx_rx_push(const float *x, size_t n, int64_t t0_ms);
+/* false while a captured slot waits for its decode. A caller that holds its audio meanwhile (a ring)
+ * and feeds it afterwards loses nothing of the next slot; audio pushed during the decode is dropped,
+ * and the next capture starts late, padded with silence (late_ms in the stats). */
+bool ftx_rx_wants_audio(void);
 
 bool ftx_rx_decode_pending(void);
 /* Run the decode for the captured slot; calls cb for each unique message.
@@ -70,6 +74,10 @@ typedef struct {
      * clock_ms() - start >= budget_ms. clock_ms = NULL: no budget. */
     uint32_t (*clock_ms)(void);
     uint32_t budget_ms;
+    /* Optional hard stop (with clock_ms): once clock_ms() - start >= deadline_ms the decode ends at the
+     * next candidate, also in the first pass. The firmware holds the next slot's audio in a 2.05 s ring
+     * meanwhile, so the decode must end in time. 0: none */
+    uint32_t deadline_ms;
 } ftx_rx_opts_t;
 
 void ftx_rx_default_opts(ftx_rx_opts_t *o);
@@ -90,6 +98,10 @@ typedef struct {
     /* CPU time per phase (only in builds with -DFTX_RX_PROFILE, uses clock()):
      * candidate search, waterfall LLR+LDPC, fine demod+LDPC+AP, subtraction, waterfall rebuild */
     float prof_ms[5];
+    int late_ms;               /* the capture began this late in its slot, padded with silence: audio fed
+                                * after a decode rather than during it keeps it at 0 (ftx_rx_wants_audio) */
+    bool over_budget;          /* the time budget ended the decode (a pass or candidates left out) */
+    bool deadline_hit;         /* the hard stop ended it, within a pass */
 } ftx_rx_stats_t;
 void ftx_rx_last_stats(ftx_rx_stats_t *st);
 
