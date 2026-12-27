@@ -84,6 +84,10 @@ uint32_t fault_stack_size(void);
 /* FreeRTOS glue (hal/rtos.c) */
 #define FAULT_RTOS_ASSERT 0xFEu
 #define FAULT_RTOS_STACK  0xFDu
+#define FAULT_RTOS_HANG   0xFCu
+void     fault_task_hang(uint32_t name4, uint32_t late_ms, uint32_t pc, uint32_t lr);
+void     rtos_checkin(void);              /* wdg_kick() under FreeRTOS */
+void     rtos_sleep_ms(uint32_t ms);      /* in a task only */
 void     fault_rtos(uint32_t kind, uint32_t a, uint32_t b);
 void     rtos_systick(void);
 void     rtos_start(void (*fn)(void *), const char *name, unsigned long prio);

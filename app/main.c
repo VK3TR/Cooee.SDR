@@ -973,7 +973,7 @@ static void rtty_work(void)
 static bool wait_flag(volatile bool *f, uint32_t ms)
 {
     uint32_t t0 = board_millis();
-    while (!*f) { wdg_kick(); if (board_millis() - t0 > ms) return false; }
+    while (!*f) { wdg_kick(); if (board_millis() - t0 > ms) return false; rtos_sleep_ms(1); }
     return true;
 }
 
@@ -1036,7 +1036,7 @@ static void iq_shape(void)
         spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, 1, 0.0f, cols);
         for (int c = 0; c < SPEC_COLS; ++c) acc[c] += powf(10.0f, cols[c] / 10.0f);
         n++;
-        uint32_t t0 = board_millis(); while (board_millis() - t0 < 80) wdg_kick();   /* independent noise */
+        uint32_t t0 = board_millis(); while (board_millis() - t0 < 80) { wdg_kick(); rtos_sleep_ms(1); }   /* independent noise */
     }
     s_snap_ready = false;
     spec_fft_dc_reject(!s_set.dc_show);
@@ -1086,15 +1086,15 @@ static void hop_test(int khz)
     const float mhz = (float)clock_cpu_hz() / 1e6f;
     for (int rep = 0; rep < 8; ++rep) {
         msi001_tune(away, &g);
-        uint32_t t0 = board_millis(); while (board_millis() - t0 < 30) wdg_kick();
+        uint32_t t0 = board_millis(); while (board_millis() - t0 < 30) { wdg_kick(); rtos_sleep_ms(1); }
         hop_meas_arm(&s_hop, f, fs, s_rx.iq_swap, s_rx.q_invert);
         uint32_t t1 = board_millis();
-        while (s_hop.nblk < 1 && board_millis() - t1 < 100) wdg_kick();
+        while (s_hop.nblk < 1 && board_millis() - t1 < 100) { wdg_kick(); rtos_sleep_ms(1); }
         uint32_t c0 = DWT->CYCCNT;
         msi001_tune(home, &g);
         uint32_t c1 = DWT->CYCCNT;
         t1 = board_millis();
-        while (!hop_meas_done(&s_hop) && board_millis() - t1 < 200) wdg_kick();
+        while (!hop_meas_done(&s_hop) && board_millis() - t1 < 200) { wdg_kick(); rtos_sleep_ms(1); }
         if (!hop_meas_done(&s_hop)) { s_hop.armed = false; rtt_printf("  %d: capture timed out\n", rep + 1); continue; }
         hop_result_t r;
         hop_meas_analyse(&s_hop, c0, (float)clock_cpu_hz(), fs, &r);
@@ -2274,6 +2274,14 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("AR played (%.0f wpm, %.0f Hz)\n> ", (double)AR_WPM, (double)AR_PITCH_HZ);
         return;
     case CMD_EMI: s_emi_req = (uint16_t)(0x100u | (uint32_t)ra); return;   /* the main loop applies it */
+    case CMD_HANGTEST: {                              /* the watchdog test: this never returns, the radio resets */
+        rtt_printf("hangtest %ld: the main task stops %s; reset in about 8 s\n", (long)ra,
+                   ra == 2 ? "with interrupts off (the IWDG alone resets: no record)" : "(the supervisor records it)");
+        const uint32_t t0 = board_millis();
+        while (board_millis() - t0 < 300u) {}         /* the USB pump sends the line meanwhile */
+        if (ra == 2) __disable_irq();
+        for (;;) { __asm volatile("nop"); }
+    }
     case CMD_HOPTEST: hop_test((int)ra); rtt_printf("> "); return;
     case CMD_IQSHAPE: iq_shape(); rtt_printf("> "); return;
     case CMD_FLASHINFO: {                            /* registers only: nothing is erased or written */

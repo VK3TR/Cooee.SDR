@@ -125,6 +125,22 @@ The whole main loop runs as one task, `main`, at priority 1. On the radio:
 - V11.1.0 quirk: `configKERNEL_PROVIDED_STATIC_MEMORY` also needs the timer task settings, so
   `hal/rtos.c` provides the idle task's memory itself. The kernel is not modified.
 
+## 1c. Phase 2 results (watchdog supervisor, 2026-12-27)
+
+- The `wdog` task (highest priority, 1 KB stack in ITCM) kicks the IWDG every 250 ms, but only
+  while every registered task has checked in (`wdg_kick()`) within its limit. The main task's limit is
+  8 s, as the old watchdog, because it still runs the FT8 and WSPR decodes.
+- A missed check-in is recorded in RTC BKP2-6: the task name, the time since its last check-in, and the
+  PC and LR from the task's saved context. Then the radio resets. The next boot shows the record and
+  starts in safe boot (decoder off), as after any hang.
+- `hangtest 1`: `last reset: HANG, task main no check-in for 8141 ms, at PC 08015014 LR 08015007`.
+  `addr2line` resolves that to the hang loop (`main.c:2283`).
+- `hangtest 2` (interrupts off): `last reset: watchdog (hang)`. The IWDG resets alone. No record means
+  the hang was in an interrupt or with interrupts off.
+- FT8 for 95 s and a WSPR slot: no false resets. Main task stack peak 10,160 of 17,296 B.
+- Image 905,916 B. Power cycles by the maintainer: no hangs; "last reset: power on / brown-out".
+- The bench routines sleep 1 ms (`rtos_sleep_ms`) between check-ins instead of spinning.
+
 ## 2. Design
 
 ### Principles

@@ -45,6 +45,21 @@ void fault_rtos(uint32_t kind, uint32_t a, uint32_t b)
     NVIC_SystemReset();
 }
 
+/* the watchdog supervisor found a task that stopped checking in (hal/rtos.c) */
+void fault_task_hang(uint32_t name4, uint32_t late_ms, uint32_t pc, uint32_t lr)
+{
+    __disable_irq();
+    bkp();
+    RTC->BKP2R = FAULT_MAGIC | FAULT_RTOS_HANG;
+    RTC->BKP3R = pc;
+    RTC->BKP4R = lr;
+    RTC->BKP5R = name4;
+    RTC->BKP6R = late_ms;
+    RTC->BKP7R = 0;
+    __DSB();
+    NVIC_SystemReset();
+}
+
 #define FAULT_ENTRY(name) \
     __attribute__((naked)) void name(void) { \
         __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n mrs r1, ipsr\n b fault_record\n"); }
@@ -71,6 +86,13 @@ const char *fault_report(void)
         const uint32_t f = RTC->BKP4R;           /* a string in this image's flash, if the image is the same */
         const bool ok = f >= 0x08000000u && f < 0x08100000u;
         snprintf(s_why, sizeof s_why, "last reset: RTOS check failed at %s:%lu", ok ? (const char *)f : "?", (unsigned long)RTC->BKP3R);
+        RTC->BKP2R = 0;
+        s_crashed = true;
+    } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_HANG) {
+        const uint32_t n = RTC->BKP5R;
+        snprintf(s_why, sizeof s_why, "last reset: HANG, task %c%c%c%c no check-in for %lu ms, at PC %08lx LR %08lx",
+                 (int)(n & 0x7f), (int)((n >> 8) & 0x7f), (int)((n >> 16) & 0x7f), (int)((n >> 24) & 0x7f),
+                 (unsigned long)RTC->BKP6R, (unsigned long)RTC->BKP3R, (unsigned long)RTC->BKP4R);
         RTC->BKP2R = 0;
         s_crashed = true;
     } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_STACK) {
@@ -101,7 +123,7 @@ void wdg_start(void)
     for (uint32_t t = 0; IWDG1->SR && t < 1000000u; ++t) {}
     IWDG1->KR = 0xAAAA;
 }
-void wdg_kick(void) { IWDG1->KR = 0xAAAA; }
+void wdg_kick(void) { rtos_checkin(); }          /* FreeRTOS: the calling task checks in (hal/rtos.c) */
 
 /* ---- stack high-water mark ---- */
 extern uint32_t _ebss, _estack;

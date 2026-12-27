@@ -11,7 +11,15 @@
  * interrupts), the rest below is the main task's stack. No RAM moves.
  *
  * Heap: newlib malloc (AXI SRAM, hal/syscalls.c) stays the only heap; __malloc_lock
- * suspends the scheduler so tasks can share it. The kernel itself allocates nothing. */
+ * suspends the scheduler so tasks can share it. The kernel itself allocates nothing.
+ *
+ * Watchdog supervisor (phase 2): the IWDG (about 8 s) is kicked only by the `wdog` task, at
+ * the highest priority, every 250 ms, and only while every registered task has checked in
+ * (wdg_kick()) within its own limit. A task that misses is recorded before the reset (name,
+ * time since its last check-in, and the PC and LR saved in its context when it was last
+ * switched out), so `status` shows where it hung. A hang inside an interrupt, or with
+ * interrupts off, stops the `wdog` task too: then the IWDG resets alone, as before ("watchdog
+ * (hang)" with no record), which itself says the hang was not in a task. */
 #include "hal.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -27,6 +35,68 @@ static uint32_t s_kt;               /* board_millis() the kernel has counted up 
 static StaticTask_t s_main_tcb;
 static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
+
+/* ---- watchdog supervisor ---- */
+#define WD_SLOTS     4
+#define WD_PERIOD_MS 250u
+typedef struct {
+    const char *name;
+    TaskHandle_t h;
+    StaticTask_t *tcb;
+    uint32_t limit_ms;
+    volatile uint32_t seen;          /* board_millis() of the last check-in */
+} wd_slot_t;
+static wd_slot_t s_wd[WD_SLOTS];
+static int s_wd_n;
+static StaticTask_t s_wd_tcb;
+__attribute__((section(".itcm_bss"))) static StackType_t s_wd_stack[256];   /* ITCM: DTCM is for the big stacks */
+
+static void wd_register(TaskHandle_t h, StaticTask_t *tcb, const char *name, uint32_t limit_ms)
+{
+    if (s_wd_n >= WD_SLOTS) return;
+    s_wd[s_wd_n] = (wd_slot_t){ name, h, tcb, limit_ms, board_millis() };
+    s_wd_n++;
+}
+
+/* the PC and LR a switched-out task resumes at: its context as the CM4F port's PendSV saved it,
+ * from pxTopOfStack (the TCB's first word) up: r4-r11, EXC_RETURN, s16-s31 if the task used the
+ * FPU (EXC_RETURN bit 4 clear), then the hardware frame r0-r3, r12, LR, PC, xPSR */
+static void wd_task_pc(const StaticTask_t *tcb, uint32_t *pc, uint32_t *lr)
+{
+    const uint32_t *sp = *(uint32_t *const *)tcb;
+    const uint32_t *hw = sp + 9 + ((sp[8] & 0x10u) ? 0 : 16);
+    *lr = hw[5]; *pc = hw[6];
+}
+
+static void wd_task(void *arg)
+{
+    (void)arg;
+    TickType_t wake = xTaskGetTickCount();
+    for (;;) {
+        const uint32_t now = board_millis();
+        for (int i = 0; i < s_wd_n; ++i) {
+            const uint32_t late = now - s_wd[i].seen;
+            if (late > s_wd[i].limit_ms) {
+                uint32_t pc, lr, n = 0;
+                wd_task_pc(s_wd[i].tcb, &pc, &lr);
+                for (int k = 0; k < 4 && s_wd[i].name[k]; ++k) n |= (uint32_t)(uint8_t)s_wd[i].name[k] << (8 * k);
+                fault_task_hang(n, late, pc, lr);          /* records and resets */
+            }
+        }
+        IWDG1->KR = 0xAAAA;
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(WD_PERIOD_MS));
+    }
+}
+
+/* wdg_kick() from a task: that task checks in (before the scheduler: the IWDG directly) */
+void rtos_checkin(void)
+{
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) { IWDG1->KR = 0xAAAA; return; }
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    for (int i = 0; i < s_wd_n; ++i) if (s_wd[i].h == me) { s_wd[i].seen = board_millis(); return; }
+}
+
+void rtos_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
 void rtos_systick(void) { if (s_kt_on) NVIC_SetPendingIRQ(KTICK_IRQn); }
 
@@ -81,6 +151,11 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
     uint32_t *top = (uint32_t *)(((uintptr_t)&_estack - RTOS_MSP_BYTES) & ~7u);
     s_msp_floor = top;
     s_main = xTaskCreateStatic(fn, name, (uint32_t)(top - lo), NULL, prio, (StackType_t *)lo, &s_main_tcb);
+    /* the main loop's limit stays the old watchdog's 8 s: it still runs the FT8 and WSPR
+     * decodes (up to about 4 s measured) until phase 3 moves them out */
+    wd_register(s_main, &s_main_tcb, name, 8000u);
+    xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL, configMAX_PRIORITIES - 1,
+                      s_wd_stack, &s_wd_tcb);
     vTaskStartScheduler();
     for (;;) {}                     /* not reached */
 }
