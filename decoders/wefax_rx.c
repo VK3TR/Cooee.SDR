@@ -111,7 +111,7 @@ static int phasing_pos(const float *v, int w)
 static void line_done(wefax_rx_t *rx)
 {
     const int w = rx->cfg.width;
-    float v[WEFAX_MAX_W];
+    float *const v = rx->line;
     float last = 0, sum = 0;
     for (int x = 0; x < w; ++x) {
         v[x] = rx->cnt[x] ? rx->acc[x] / rx->cnt[x] : last;

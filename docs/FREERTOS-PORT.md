@@ -246,8 +246,8 @@ decoders to their own task followed (1f).
   rings into RS41, iMet, C50, POCSAG, M17, ISM, AIS, WWV and MESH every 4 ms. A slow pass of the main
   loop (a redraw, the screen mirror waiting for USB, a long console reply) no longer holds them up.
 - The decoders on the 2 s audio ring (CW, RTTY, NAVTEX, SSTV, WEFAX, APRS, Horus, NCDXF, the FT8/WSPR
-  slot buffers) stay in the main loop: their ring is 20 times deeper, and moving them would add their
-  callbacks (SSTV and WEFAX picture rows among them) to the shared state for no gain.
+  slot buffers) stayed in the main loop in phase 4: their ring is 20 times deeper. Phase 5b moved them
+  too (1h).
 - **Shared state.** A recursive mutex guards the I/Q decoders and their rings. The stream task holds it
   while it drains; the main loop takes it wherever it makes, frees, resets or retunes them
   (`start_decoder`, `retune`, `siq_open`/`siq_stop`, the WWV clock step, the 5 s stats). Priority
@@ -307,6 +307,37 @@ disconnect: starts every time.
   over 1 s (the FT8 decodes stop the main loop there). Decode counts were alike (2-12 a slot on
   `main`, 6-13 on the port), but the slots were different, so this does not compare sensitivity.
 - Image 913,876 B.
+
+
+## 1h. Phase 5b results (the audio decoders in the stream task, 2026-12-28)
+
+**What changed**
+- The stream task also drains the 2 s decoder audio ring, into CW, RTTY, NAVTEX, NCDXF, WEFAX, SSTV,
+  Horus and APRS, and into the FT8/FT4 and WSPR slot buffers (the decode task still decodes them). The
+  main loop no longer feeds any decoder.
+- The stream task feeds the decoder in `s_strm_dec`, which `start_decoder` sets under the lock. It does
+  not use the settings, which change as soon as the user picks a decoder, before the old one stops.
+- **Results.** The text decoders, NCDXF, Horus and APRS send their results through the results ring,
+  like the I/Q decoders; the ring now runs with every decoder but FT8/FT4/WSPR (those use the decode
+  task's queue). SSTV and WEFAX write the picture themselves and send only "these rows changed", the
+  status lines and the log lines through the ring. A row the screen draws while the decoder fills it can
+  show torn for one frame.
+- The main loop takes the lock to read the RTTY, SSTV and Horus status, and `retune` resets SSTV, APRS
+  and Horus under it.
+- Stack: WEFAX kept a 2.5 KB line on the stack; it is now in the decoder's own (heap) struct. The audio
+  read buffer went from 1,024 samples (4 KB) to 256 in ITCM; the drain catches up in up to 8 chunks a
+  pass. ITCM has 3.8 KB free now.
+- With no decoder and no I/Q ring running, the stream task wakes every 50 ms, not every 4 ms.
+
+**Measured on the radio** (HF antenna, 45 s per decoder)
+- No samples lost and no audio underruns with CW, RTTY, NAVTEX, NCDXF, WEFAX, SSTV and WSPR.
+- FT8: 3-7 decodes a slot, about 1.5 s each. CPU: main loop 21.6 % (was 24.5 %), stream task 2.2 %
+  (was 0.1 %). NAVTEX: stream task 1.3 %; NCDXF and WSPR 0.6 %.
+- WEFAX (7.5331 MHz, no chart on the air): rows drawn on the screen and the status line updated through
+  the ring. CW (7.030 MHz): text on the screen through the ring.
+- Main loop reply: WEFAX p99 6 ms, max 10 ms; SSTV p99 6 ms, max 8 ms (60 s each).
+- 42 decoder changes 0.4 s apart: no reset. Stream task stack 1,324 of 3,072 B at most.
+- Image 914,980 B; `_heap_start` unchanged.
 
 
 ## 2. Design
@@ -380,7 +411,7 @@ No phase is called good without them.
 | 2. Supervisor | `wdog` task with check-ins; the hang record in a backup register and in `status`; the bench busy-waits become `vTaskDelay` | a forced hang (console test command) resets the radio and names the task |
 | 3. Decode task | FT8/FT4/WSPR decodes and the NN inference move to `decode`; the results queue | during an FT8 decode the knobs, touch and waterfall keep working (mirror timing); decode counts on recorded slots are the same as `main` |
 | 4. Stream task | the ring drains move to `stream`, woken from the SAI interrupt; ring overruns logged | no new overruns in RS41, AIS, mesh or POCSAG on the bench; CPU load the same or lower |
-| 5. Optional | `tud_task` as a task; tickless idle; per-task CPU stats in `status` | each change only if a measurement shows a gain |
+| 5. Out of the main loop | 5a `tud_task` as a task (1g); 5b the audio decoders in the stream task (1h); 5c tickless idle, measured | the main loop only does the UI; no new losses; CPU the same or lower |
 
 Phases 1 and 2 are not visible to the user. Phase 3 is the first real improvement: the
 screen no longer freezes for 1.5 s every 15 s while FT8 runs.

@@ -99,6 +99,8 @@ typedef struct {
     uint32_t start_lines;                    /* lines since the start tone */
     uint32_t lines, charts, phasings;
     float level;
+    float line[WEFAX_MAX_W];                 /* line_done's scratch: here, not on the stack (2.5 KB; the
+                                              * firmware runs the decoder in a 3 KB task) */
 } wefax_rx_t;
 
 void wefax_rx_default_cfg(wefax_rx_cfg_t *cfg);

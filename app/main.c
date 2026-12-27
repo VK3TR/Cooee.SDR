@@ -495,11 +495,14 @@ static void apply_if_gain(void)
 
 /* RTTY on the audio scope: dashed guides on the mark and space tones the decoder uses (found or fixed),
  * so the signal can be tuned onto them. None while it searches, in RF view, or with another decoder. */
+static void iq_lock(void);
+static void iq_unlock(void);
 static void rtty_guides(void)
 {
     int g[2] = { -1, -1 };
     if (s_st.audio_scope && s_set.decoder == DEC_RTTY && s_rtty) {
-        rtty_auto_status_t st; rtty_auto_get_status(s_rtty, &st);
+        rtty_auto_status_t st;
+        iq_lock(); rtty_auto_get_status(s_rtty, &st); iq_unlock();   /* the stream task runs it */
         if (st.locked && st.shift_hz > 0) {
             const float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, lo = st.centre_hz - 0.5f * st.shift_hz, hi = st.centre_hz + 0.5f * st.shift_hz;
             const float f[2] = { st.reversed ? hi : lo, st.reversed ? lo : hi };   /* mark, space */
@@ -520,8 +523,6 @@ static void spec_scale(void)
     s_spec.range_db = s_set.fft_scale; s_spec.ref_db = bottom + s_set.fft_scale;
 }
 
-static void iq_lock(void);
-static void iq_unlock(void);
 static void retune(void)
 {
     wide_cancel();
@@ -550,10 +551,10 @@ static void retune(void)
     if (s_ism) ism_rx_reset(s_ism);
     for (int i = 0; i < 2; ++i) if (s_ais[i]) ais_rx_reset(s_ais[i]);
     if (s_mesh) lora_rx_reset(mesh_rx_phy(s_mesh));
-    iq_unlock();
     if (s_sstv) sstv_rx_reset(s_sstv);
     if (s_aprs) aprs_rx_reset(s_aprs);
     if (s_horus) horus_rx_reset(s_horus);
+    iq_unlock();
     float hpc = zoom_wide(s_set.zoom) ? (float)(zoom_wide_segs(s_set.zoom) * SPEC_WIDE_STEP_HZ) / SPEC_COLS : spec_fft_hz_per_col(s_set.zoom);
     /* Spectrum centre: at 1x the whole +-80 kHz I/Q band around the LO fills the screen and
      * the dial marker sits right of centre by the IF shift; at 2x/4x it is centred on the dial. */
@@ -603,6 +604,9 @@ static StaticSemaphore_t s_iq_mx_buf;
 static SemaphoreHandle_t s_iq_mx;
 static TaskHandle_t s_strm;
 static volatile bool s_strm_hang;     /* hangtest 3 */
+/* the decoder the stream task feeds from the audio ring: set by start_decoder under s_iq_mx. Not
+ * dec_run(): s_set changes as soon as the user picks, before the old decoder has stopped */
+static int s_strm_dec = DEC_OFF;
 static bool rtos_up(void) { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED; }
 static void iq_lock(void) { if (s_iq_mx && rtos_up()) xSemaphoreTakeRecursive(s_iq_mx, portMAX_DELAY); }
 static void iq_unlock(void) { if (s_iq_mx && rtos_up()) xSemaphoreGiveRecursive(s_iq_mx); }
@@ -634,6 +638,35 @@ static void dfr_alloc(void)
     { if (in_stream()) dfr_put(dfh_##name, v, sizeof *v, NULL, 0); else on_##name(v, u); }
 
 static void on_text(const char *t, void *u) { (void)u; ui_decode_text(t); rtt_printf("%s", t); }
+/* CW, RTTY and NAVTEX text */
+static void dfh_text(void *p, uint32_t n) { (void)n; on_text(p, NULL); }
+static void dfr_text(const char *t, void *u)
+{
+    if (in_stream()) dfr_put(dfh_text, t, (uint32_t)strlen(t) + 1u, NULL, 0); else on_text(t, u);
+}
+
+/* For the SSTV and WEFAX callbacks, which keep the picture themselves (in the stream task: a row the
+ * screen draws while it fills shows torn for one frame at most) and tell the UI: the rows changed, a
+ * status line, a log line. From the stream task these go to the main loop in order; else at once. */
+typedef struct { int a, b; } dfr_rows_t;
+static void dfh_rows(void *p, uint32_t n) { (void)n; const dfr_rows_t *r = p; ui_sstv_rows(r->a, r->b); }
+static void ui_rows_d(int a, int b)
+{
+    if (in_stream()) { dfr_rows_t r = { a, b }; dfr_put(dfh_rows, &r, sizeof r, NULL, 0); } else ui_sstv_rows(a, b);
+}
+static void dfh_stext(void *p, uint32_t n) { (void)n; const int *i = p; ui_sstv_text(*i, (const char *)(i + 1)); }
+static void ui_text_d(int line, const char *t)
+{
+    if (in_stream()) dfr_put(dfh_stext, &line, sizeof line, t, (uint32_t)strlen(t) + 1u); else ui_sstv_text(line, t);
+}
+static void dfh_log(void *p, uint32_t n) { (void)n; rtt_printf("%s", (const char *)p); }
+static void log_d(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void log_d(const char *fmt, ...)
+{
+    char b[160];
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    if (in_stream()) dfr_put(dfh_log, b, (uint32_t)strlen(b) + 1u, NULL, 0); else rtt_printf("%s", b);
+}
 
 static void on_wspr(const wspr_decode_t *d, void *u)
 {
@@ -682,6 +715,15 @@ static void on_ncdxf(int band, int beacon, int dashes, float snr_db, void *u)
         snprintf(spot, sizeof spot, "%s %.4s %.0f", b->call, b->grid, (double)snr_db);
         ui_wspr_spot(spot, snr_db, t);
     }
+}
+
+typedef struct { int band, beacon, dashes; float snr_db; } dfr_ncdxf_t;
+static void dfh_ncdxf(void *p, uint32_t n) { (void)n; const dfr_ncdxf_t *b = p; on_ncdxf(b->band, b->beacon, b->dashes, b->snr_db, NULL); }
+static void dfr_ncdxf(int band, int beacon, int dashes, float snr_db, void *u)
+{
+    if (!in_stream()) { on_ncdxf(band, beacon, dashes, snr_db, u); return; }
+    const dfr_ncdxf_t b = { band, beacon, dashes, snr_db };
+    dfr_put(dfh_ncdxf, &b, sizeof b, NULL, 0);
 }
 
 /* the info strip: who is on the air now, and for how long ("VK6RBP 7s") */
@@ -809,6 +851,8 @@ static void on_horus(const horus_rx_packet_t *p, void *u)
     if (p->fmt == HORUS_FMT_RTTY) rtt_printf("  $$%s\n", p->text);
 }
 
+DFR_STRUCT(horus, horus_rx_packet_t)
+
 static void horus_stop(void) { horus_rx_destroy(s_horus); s_horus = NULL; }
 
 static bool horus_start(void)
@@ -816,7 +860,7 @@ static bool horus_start(void)
     horus_stop();
     horus_rx_cfg_t c; horus_rx_default_cfg(&c);
     c.sample_rate = RX_FS_OUT;
-    s_horus = horus_rx_create(&c, on_horus, NULL);
+    s_horus = horus_rx_create(&c, dfr_horus, NULL);
     if (s_horus) rtt_printf("horus: %lu bytes of heap; USB, dial ~1.5 kHz below the payload frequency\n",
                             (unsigned long)horus_rx_mem_bytes(&c));
     return s_horus != NULL;
@@ -1007,7 +1051,8 @@ static void rtty_work(void)
 {
     if (s_set.decoder != DEC_RTTY || !s_rtty) return;
     rtty_guides();
-    rtty_auto_status_t st; rtty_auto_get_status(s_rtty, &st);
+    rtty_auto_status_t st;
+    iq_lock(); rtty_auto_get_status(s_rtty, &st); iq_unlock();   /* the stream task runs it */
     if (!st.locked) {
         if (strcmp(s_st.dec_info, "search")) snprintf(s_st.dec_info, sizeof s_st.dec_info, "search");
         return;
@@ -1353,12 +1398,12 @@ static void sstv_on_start(const sstv_image_info_t *in, void *u)
     s_sstv_w = in->width > 0 ? in->width : UI_SSTV_W;
     s_sstv_h = in->height > 0 ? in->height : UI_SSTV_H;
     memset(s_sstv_img, 0, UI_SSTV_W * UI_SSTV_H * sizeof *s_sstv_img);
-    ui_sstv_rows(0, UI_SSTV_H);
+    ui_rows_d(0, UI_SSTV_H);
     char t[32]; snprintf(t, sizeof t, "SSTV %s", in->name);
-    ui_sstv_text(0, t);
-    ui_sstv_text(5, "");
-    rtt_printf("SSTV start: %s %dx%d (sent %d wide), VIS %d, offset %+.0f Hz\n", in->name, in->width, in->height,
-               in->native_width, in->vis, (double)in->foff_hz);
+    ui_text_d(0, t);
+    ui_text_d(5, "");
+    log_d("SSTV start: %s %dx%d (sent %d wide), VIS %d, offset %+.0f Hz\n", in->name, in->width, in->height,
+          in->native_width, in->vis, (double)in->foff_hz);
 }
 
 static void sstv_on_line(int line, int width, const uint8_t *rgb, void *u)
@@ -1371,15 +1416,15 @@ static void sstv_on_line(int line, int width, const uint8_t *rgb, void *u)
         const uint8_t *p = rgb + 3 * (x * width / UI_SSTV_W);
         d[x] = (uint16_t)(((p[0] & 0xf8) << 8) | ((p[1] & 0xfc) << 3) | (p[2] >> 3));
     }
-    ui_sstv_rows(row, row + 1);
+    ui_rows_d(row, row + 1);
 }
 
 static void sstv_on_end(bool complete, int lines, void *u)
 {
     (void)u;
     char t[32]; snprintf(t, sizeof t, "%s, %d lines", complete ? "complete" : "stopped", lines);
-    ui_sstv_text(5, t);
-    rtt_printf("SSTV %s after %d lines\n", complete ? "complete" : "aborted", lines);
+    ui_text_d(5, t);
+    log_d("SSTV %s after %d lines\n", complete ? "complete" : "aborted", lines);
 }
 
 static void sstv_stop(void)
@@ -1430,8 +1475,8 @@ static void wefax_row_out(void)
         s_wf_acc[x] = 0;
     }
     s_wf_n = 0;
-    if (s_wf_rows_done++ >= UI_SSTV_H) ui_sstv_rows(0, UI_SSTV_H);
-    else ui_sstv_rows(row, row + 1);
+    if (s_wf_rows_done++ >= UI_SSTV_H) ui_rows_d(0, UI_SSTV_H);
+    else ui_rows_d(row, row + 1);
 }
 
 static void wefax_clear(void)
@@ -1439,18 +1484,18 @@ static void wefax_clear(void)
     memset(s_sstv_img, 0xff, UI_SSTV_W * UI_SSTV_H * sizeof *s_sstv_img);   /* white */
     memset(s_wf_acc, 0, sizeof s_wf_acc);
     s_wf_n = 0; s_wf_row = 0; s_wf_rows_done = 0; s_wf_lines = 0;
-    ui_sstv_rows(0, UI_SSTV_H);
+    ui_rows_d(0, UI_SSTV_H);
 }
 
 static void wefax_on_start(int ioc, void *u)
 {
     (void)u;
     wefax_clear();
-    ui_sstv_text(0, ioc ? "WEFAX chart (start tone)" : "WEFAX chart (phasing)");
-    ui_sstv_text(1, ioc ? "start tone, then phasing" : "phasing");
-    ui_sstv_text(2, ioc == 288 ? "IOC 288: drawn as 576" : "");
-    ui_sstv_text(5, "");
-    rtt_printf("WEFAX: new chart (%s)\n", ioc ? (ioc == 576 ? "start tone, IOC 576" : "start tone, IOC 288") : "phasing");
+    ui_text_d(0, ioc ? "WEFAX chart (start tone)" : "WEFAX chart (phasing)");
+    ui_text_d(1, ioc ? "start tone, then phasing" : "phasing");
+    ui_text_d(2, ioc == 288 ? "IOC 288: drawn as 576" : "");
+    ui_text_d(5, "");
+    log_d("WEFAX: new chart (%s)\n", ioc ? (ioc == 576 ? "start tone, IOC 576" : "start tone, IOC 288") : "phasing");
 }
 
 static void wefax_on_line(const uint8_t *px, int width, void *u)
@@ -1465,7 +1510,7 @@ static void wefax_on_line(const uint8_t *px, int width, void *u)
     if (s_wf_lines % 20u == 0) {
         wefax_rx_status_t st; wefax_rx_get_status(s_wefax, &st);
         char t[32]; snprintf(t, sizeof t, "%s, line %lu", wefax_state_name(st.state), (unsigned long)s_wf_lines);
-        ui_sstv_text(1, t);
+        ui_text_d(1, t);
     }
 }
 
@@ -1474,9 +1519,9 @@ static void wefax_on_end(void *u)
     (void)u;
     wefax_row_out();
     char t[32]; snprintf(t, sizeof t, "complete, %lu lines", (unsigned long)s_wf_lines);
-    ui_sstv_text(1, "done: waiting for the next");
-    ui_sstv_text(5, t);
-    rtt_printf("WEFAX: stop tone after %lu lines\n", (unsigned long)s_wf_lines);
+    ui_text_d(1, "done: waiting for the next");
+    ui_text_d(5, t);
+    log_d("WEFAX: stop tone after %lu lines\n", (unsigned long)s_wf_lines);
 }
 
 static void wefax_stop(void)
@@ -1534,12 +1579,14 @@ static void on_aprs(const aprs_packet_t *p, void *u)
 
 static void aprs_stop(void) { aprs_rx_destroy(s_aprs); s_aprs = NULL; }
 
+DFR_STRUCT(aprs, aprs_packet_t)
+
 static bool aprs_start(void)
 {
     aprs_stop();
     aprs_rx_cfg_t c; aprs_rx_default_cfg(&c);
     c.sample_rate = RX_FS_OUT;
-    s_aprs = aprs_rx_create(&c, on_aprs, NULL);
+    s_aprs = aprs_rx_create(&c, dfr_aprs, NULL);
     if (s_aprs) rtt_printf("aprs: %lu bytes of heap; NFM 145.175 MHz (AU)\n", (unsigned long)aprs_rx_mem_bytes(&c));
     return s_aprs != NULL;
 }
@@ -1968,7 +2015,7 @@ static void start_decoder(int dec)
         int m = s_set.mode;
         c.pitch_hz = (m == DM_CW || m == DM_USB || m == DM_LSB) ? 0.5f * (s_set.bw_lo[m] + s_set.bw_hi[m]) : 700.0f;
         if (m != DM_CW) c.auto_pitch = true;            /* SSB passband: find the tone */
-        cw_rx_init(&s_cw, &c, on_text, NULL);
+        cw_rx_init(&s_cw, &c, dfr_text, NULL);
     } else if (dec == DEC_WSPR) {
         /* WSPR: dial 1.5 kHz below the band's WSPR window (e.g. 14.0956 USB), audio 1400-1600 Hz */
         if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) rtt_printf("decoder: WSPR start failed\n");
@@ -1989,7 +2036,7 @@ static void start_decoder(int dec)
         c.reverse = s_set.rtty_rev == 2 ? -1 : (int)(usb ^ (s_set.rtty_rev != 0));
         c.reverse_guess = usb;
         s_rtty = malloc(sizeof *s_rtty);            /* before RTTY-DEEP's block */
-        if (s_rtty) rtty_auto_init(s_rtty, &c, on_text, NULL);
+        if (s_rtty) rtty_auto_init(s_rtty, &c, dfr_text, NULL);
         else rtt_printf("decoder: RTTY start failed (heap)\n");
         s_rtty_gen = ~0u;
 #if COOEE_NN
@@ -2000,10 +2047,10 @@ static void start_decoder(int dec)
     } else if (dec == DEC_NAVTEX) {
         navtex_rx_cfg_t c; navtex_rx_default_cfg(&c);       /* USB, dial 1 kHz below: tones 915 / 1085 Hz */
         c.sample_rate = RX_FS_OUT;
-        navtex_rx_init(&s_navtex, &c, on_text, NULL);
+        navtex_rx_init(&s_navtex, &c, dfr_text, NULL);
     } else if (dec == DEC_NCDXF) {
         s_ncdxf = malloc(sizeof *s_ncdxf);
-        if (s_ncdxf) ncdxf_rx_init(s_ncdxf, RX_FS_OUT, on_ncdxf, NULL);
+        if (s_ncdxf) ncdxf_rx_init(s_ncdxf, RX_FS_OUT, dfr_ncdxf, NULL);
         else rtt_printf("decoder: NCDXF start failed (heap)\n");
     }
     if (dec == DEC_FT8 || dec == DEC_FT4) {
@@ -2023,7 +2070,9 @@ static void start_decoder(int dec)
     if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
     if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
     if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
-    if (s_rs41 || s_imet || s_c50 || s_pocsag || s_m17 || s_ism || s_ais[0] || s_mesh || s_wwv) dfr_alloc();
+    /* every decoder but FT8/FT4/WSPR (their results come through s_decq) sends results this way */
+    if (dec != DEC_OFF && dec != DEC_FT8 && dec != DEC_FT4 && dec != DEC_WSPR) dfr_alloc();
+    s_strm_dec = dec;
     ring_loss_clear();
     iq_unlock();
     rtt_printf("decoder: %s\n", dec == DEC_OFF ? "off" : dec == DEC_FT8 ? "FT8" : dec == DEC_FT4 ? "FT4" :
@@ -2845,8 +2894,49 @@ int main(void)
     rtos_start(main_task, "main", 2);
 }
 
+/* the decoder audio ring (2 s) into the decoder that runs: s_strm_dec (see its declaration) */
+static void stream_audio(void)
+{
+    /* ITCM (CPU only, zero-wait). 256 samples (16 ms; was 1024 in the main loop): a 4 ms pass
+     * takes 64, and the loop below catches up after a delay. The rest of the old buffer's ITCM
+     * went to the stream task's stack. */
+    __attribute__((section(".itcm_bss"))) static float buf[256];
+    static uint32_t rd;
+    const int d = s_strm_dec;
+    if (d == DEC_OFF) { rd = s_dw; return; }
+    uint32_t seq, w; int64_t w_utc;
+    do { seq = s_dw_seq; w = s_dw; w_utc = s_dw_utc; } while (seq != s_dw_seq || (seq & 1u));
+    if (w - rd > DRING) { s_dring_lost += w - rd - DRING; rd = w - DRING; }   /* fell 2 s behind */
+    for (int k = 0; k < 8 && w != rd; ++k) {          /* up to 128 ms of audio a pass */
+        const uint32_t avail = w - rd;
+        const uint32_t n = avail > 256 ? 256 : avail;
+        for (uint32_t i = 0; i < n; ++i) buf[i] = s_dring[(rd + i) % DRING];
+        int64_t t0 = w_utc - (int64_t)(w - rd) * 1000 / RX_FS_OUT;
+        if (d == DEC_FT8 || d == DEC_FT4) ftx_rx_push(buf, n, t0);
+#if COOEE_NN
+        else if (d == DEC_CW && s_deepcw) deepcw_rx_push(s_deepcw, buf, n);
+#endif
+        else if (d == DEC_CW) cw_rx_push(&s_cw, buf, n);
+        else if (d == DEC_RTTY) {
+            if (s_rtty) rtty_auto_push(s_rtty, buf, n);   /* also when muted: it finds the tones and polarity */
+#if COOEE_NN
+            if (s_rttynn) rttynn_rx_push(s_rttynn, buf, n);
+#endif
+        }
+        else if (d == DEC_NAVTEX) navtex_rx_push(&s_navtex, buf, n);
+        else if (d == DEC_NCDXF && s_ncdxf) ncdxf_rx_push(s_ncdxf, buf, n, t0, s_clock_set ? ncdxf_band_now() : -1);
+        else if (d == DEC_WEFAX && s_wefax) wefax_rx_push(s_wefax, buf, n);
+        else if (d == DEC_WSPR) wspr_rx_push(buf, n, t0);
+        else if (d == DEC_HORUS && s_horus) horus_rx_push(s_horus, buf, n);
+        else if (d == DEC_SSTV && s_sstv) sstv_rx_push(s_sstv, buf, n);
+        else if (d == DEC_APRS && s_aprs) aprs_rx_push(s_aprs, buf, n);
+        rd += n;
+    }
+}
+
 static void stream_drain(void)
 {
+    stream_audio();
     if (s_siq_ring) {                                /* 32 kHz I/Q decoders */
         /* ITCM: CPU only, zero-wait. 256 samples (was 512 in the main loop): its other 1 KB went to the
          * stream task's stack; twice the reads a pass keep the same 8192 samples at most */
@@ -2888,7 +2978,8 @@ static void stream_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(STREAM_POLL_MS));
+        /* every 4 ms while a decoder or an I/Q ring runs; else every 50 ms */
+        vTaskDelay(pdMS_TO_TICKS(s_siq_ring || s_wiq_ring || s_strm_dec != DEC_OFF ? STREAM_POLL_MS : 50u));
         while (s_strm_hang) vTaskDelay(pdMS_TO_TICKS(1000));   /* hangtest 3: no check-in, nothing held */
         wdg_kick();
         iq_lock();
@@ -2929,48 +3020,17 @@ static void main_task(void *arg)
     ui_hw_attach(&s_hwv.hw);
     clock_warning(s_set.decoder);                    /* ui_init() cleared what start_decoder() put up */
 
-    uint32_t rd = 0, last_report = 0, last_spec = 0, last_status = 0, last_touch = 0, last_input = 0, last_batt = 0;
+    uint32_t last_report = 0, last_spec = 0, last_status = 0, last_touch = 0, last_input = 0, last_batt = 0;
     uint32_t last_activity = board_millis(), wf_skip = 0, pwr_down_at = 0;
     bool lcd_off = false, pwr_prev = input_power_button(), pwr_down = false;
     touch_t tp = {0};
     button_t btn = {0}, btn_vol = {0}, btn_both = {0};
-    /* in ITCM (CPU only, zero-wait like DTCM): DTCM is kept for the stacks (FreeRTOS port) */
-    __attribute__((section(".itcm_bss"))) static float buf[1024];
     for (;;) {
         uint32_t now_ms = board_millis();
         s_st.now_ms = now_ms;
 
         rds_clock_poll();
 
-        /* decoder ring -> active decoder */
-        uint32_t seq, w; int64_t w_utc;
-        do { seq = s_dw_seq; w = s_dw; w_utc = s_dw_utc; } while (seq != s_dw_seq || (seq & 1u));
-        if (w - rd > DRING) { s_dring_lost += w - rd - DRING; rd = w - DRING; }   /* the loop fell 2 s behind */
-        uint32_t avail = w - rd;
-        if (avail) {
-            uint32_t n = avail > 1024 ? 1024 : avail;
-            for (uint32_t i = 0; i < n; ++i) buf[i] = s_dring[(rd + i) % DRING];
-            int64_t t0 = w_utc - (int64_t)(w - rd) * 1000 / RX_FS_OUT;
-            if (dec_run() == DEC_FT8 || dec_run() == DEC_FT4) ftx_rx_push(buf, n, t0);
-#if COOEE_NN
-            else if (dec_run() == DEC_CW && s_deepcw) deepcw_rx_push(s_deepcw, buf, n);
-#endif
-            else if (dec_run() == DEC_CW) cw_rx_push(&s_cw, buf, n);
-            else if (dec_run() == DEC_RTTY) {
-                if (s_rtty) rtty_auto_push(s_rtty, buf, n);   /* also when muted: it finds the tones and polarity */
-#if COOEE_NN
-                if (s_rttynn) rttynn_rx_push(s_rttynn, buf, n);
-#endif
-            }
-            else if (dec_run() == DEC_NAVTEX) navtex_rx_push(&s_navtex, buf, n);
-            else if (dec_run() == DEC_NCDXF && s_ncdxf) ncdxf_rx_push(s_ncdxf, buf, n, t0, s_clock_set ? ncdxf_band_now() : -1);
-            else if (dec_run() == DEC_WEFAX && s_wefax) wefax_rx_push(s_wefax, buf, n);
-            else if (dec_run() == DEC_WSPR) wspr_rx_push(buf, n, t0);
-            else if (dec_run() == DEC_HORUS && s_horus) horus_rx_push(s_horus, buf, n);
-            else if (dec_run() == DEC_SSTV && s_sstv) sstv_rx_push(s_sstv, buf, n);
-            else if (dec_run() == DEC_APRS && s_aprs) aprs_rx_push(s_aprs, buf, n);
-            rd += n;
-        }
 #if COOEE_NN
         deepcw_work();
 #endif
@@ -3056,7 +3116,8 @@ static void main_task(void *arg)
         if (now_ms - last_status >= 250) {
             last_status = now_ms;
             if (s_sstv) {
-                sstv_rx_status_t q; sstv_rx_get_status(s_sstv, &q);
+                sstv_rx_status_t q;
+                iq_lock(); sstv_rx_get_status(s_sstv, &q); iq_unlock();   /* the stream task runs it */
                 char t[32];
                 if (q.state == SSTV_RECEIVING) snprintf(t, sizeof t, "line %d of %d", q.line, q.height);
                 else snprintf(t, sizeof t, "waiting for VIS/sync");
@@ -3362,7 +3423,8 @@ static void main_task(void *arg)
                            (unsigned long)q.full, (unsigned long)(2u * q.n));
             }
             if (s_horus) {
-                horus_rx_status_t hs; horus_rx_get_status(s_horus, &hs);
+                horus_rx_status_t hs;
+                iq_lock(); horus_rx_get_status(s_horus, &hs); iq_unlock();   /* the stream task runs it */
                 rtt_printf("horus: 4FSK tones %.0f %.0f %.0f %.0f Hz SNR %.1f dB | RTTY tones %.0f %.0f SNR %.1f dB | packets %lu, CRC fail %lu, sync %lu\n",
                            (double)hs.bin_tone_hz[0], (double)hs.bin_tone_hz[1], (double)hs.bin_tone_hz[2], (double)hs.bin_tone_hz[3],
                            (double)hs.bin_snr_db, (double)hs.rtty_tone_hz[0], (double)hs.rtty_tone_hz[1], (double)hs.rtty_snr_db,
