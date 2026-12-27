@@ -78,8 +78,8 @@ Pass for each: results on screen and in the log as on `main`; 0 samples lost; 0 
 | Decoder | Signal | Antenna | Status |
 |---|---|---|---|
 | FT8 | 14.074 MHz | HF | done: decodes, times, no freeze (1d, 1k) |
-| FT4 | 14.080 MHz | HF | to do |
-| WSPR | 14.0956 MHz, a 2 min slot with spots | HF | noise (no loss, 1h); spots to do |
+| FT4 | 14.080 MHz | HF | decodes every slot on 40 m, quiet band (1l); a busy band to do |
+| WSPR | 14.0956 MHz, a 2 min slot with spots | HF | noise (no loss, 1h); 1 spot on 40 m with the panorama on (1l) |
 | CW | A CW contest or beacon | HF | noise (text via the ring, 1h) |
 | RTTY | A RTTY contest, or DWD Pinneberg | HF | noise (no loss, 1h) |
 | NAVTEX | 518 kHz at night | HF | noise (no loss, 1h) |
@@ -102,7 +102,7 @@ Also:
 | Check | How | Pass when | Who | Status |
 |---|---|---|---|---|
 | Decoder changes | 42 quick changes; 18 in a narrow view | No reset | Claude | done (1h, 1k) |
-| Change during a WSPR decode | `dec off` mid-decode | Waits for the decode (up to about 3 s), then changes | Claude | done (1d) |
+| Change during a WSPR decode | `dec off` mid-decode | Stops at once (2 ms measured), then changes | Claude | done (1l) |
 | Map and azimuth views | A decoder with positions (APRS, AIS, a sonde) | Map draws; long press toggles the audio scope | You | to do |
 
 ## 5. USB

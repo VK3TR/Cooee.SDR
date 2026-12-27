@@ -403,6 +403,53 @@ so the NUL after "ui" ended the text and the time, PC and LR were lost (`last re
 - 18 decoder changes 0.4 s apart in the 5 kHz view (the tap opened and freed): no reset.
 - Image 915,652 B.
 
+## 1l. Decoder pauses: FT8 hold, WSPR panorama, WSPR abort (2026-12-28)
+
+**What changed**
+- **FT8/FT4 hold.** On the port the stream task pushed audio while a captured slot waited for its
+  decode, and the decoder dropped it. The next slot's capture then began late, padded with silence.
+  Now the stream task leaves the audio in the 2.05 s ring while a slot waits (`ftx_rx_wants_audio()`)
+  and catches up after the decode. The bare-metal loop never had this problem: it could not push during
+  a decode.
+- **FT8/FT4 hard stop.** A 1.85 s deadline, checked per candidate. The hold begins at the next slot's
+  start, about 1 s after the decode began, so the ring keeps over 1 s of margin. The soft budget stays
+  at 1.5 s (FT4 0.9 s): 1.8 s gave no more decodes (5.67 against 5.88 a slot, 60 + 60 slots).
+- **WSPR: the panorama runs during the decode.** A WSPR decode takes about 4 s and has nearly 2 min to
+  spare.
+- **WSPR abort.** A decoder change during a WSPR decode stops it at the next check (about 23 checks in
+  a full decode) instead of waiting up to about 3 s.
+- The decode log line says when the budget ended a decode, and when a capture began late.
+- `s_pan_cols` (1,280 B) moved from DTCM to D2: DTCM overflowed by 8 B in the smoke build.
+
+**FT8: the panorama during the decode (A/B on 40 m, HF antenna)**
+
+The slot number picked the arm, in turn. Decodes per slot:
+
+| Run | Paused | On, 10 fps | On, 5 fps |
+|---|---|---|---|
+| 45 min | 5.88 | 5.60 | - |
+| 12 min, then 12 min later | 7.31, 5.27 | 6.50, 4.94 | - |
+| 60 min | 7.16 | 6.90 | 6.81 |
+| 60 min, arm order swapped | 6.18 | 5.94 | - |
+
+- With the panorama on, the decodes fell by about 0.25 a slot (4 %) in every run, at 10 and at 5 fps.
+  Each paired difference is 1-2 standard errors; the runs agree. So the panorama still pauses during
+  FT8/FT4 decodes, for 1.5-1.9 s in 15.
+- Port against `main`, in interleaved 12 min blocks: the same decodes with the pause (the band changed
+  between blocks, so the comparison uses the blocks on either side).
+- Screen: the worst console reply on the port was 52 ms (p99 10-24 ms). On `main` p99 was 1.35-1.4 s:
+  the loop stops for each decode.
+
+**Measured on the radio**
+- 755 FT8 slots: no ring loss; no late start except the first slot after a reflash (the decoder began
+  mid-slot). The deadline ended 4 decodes, all with the panorama on and a 1.8 s budget; none in the 240
+  slots with the final settings.
+- FT4 on 40 m: decodes every slot in about 0.9 s. The band was nearly empty, so FT4 decode counts were
+  not compared.
+- WSPR on 40 m: 1 decode in 4,267 ms with the panorama on; worst console reply 33 ms during it.
+- `dec off` 1.5 s into a WSPR decode: "WSPR decode stopped for the change (2 ms)".
+- Image 916,252 B; `_heap_start` unchanged.
+
 
 ## 2. Design as built (after phase 6, 2026-12-28)
 
@@ -476,6 +523,7 @@ power-on and a battery-disconnect test by the maintainer.
 | 5b. Audio decoders | the audio-ring decoders in `strm` | done (1h) |
 | 5c. Tickless idle | measured | left out (1i) |
 | 6. Panorama task | the FFTs in `pan` | done (1k) |
+| 7. Decoder pauses | FT8 hold, WSPR panorama, WSPR abort | done (1l) |
 
 ## 4. Open points
 
@@ -483,10 +531,10 @@ Answered: the stack placement (above); `board_delay_ms` after the scheduler star
 task, 2026-12-28); the smoke test (it stops at `vTaskStartScheduler`).
 
 Still open:
-- **Memory.** DTCM has 16 B free, ITCM about 850 B, D2 5.1 KB, D3 1.7 KB; FT8's spare heap is about
+- **Memory.** DTCM has about 1.5 KB free, ITCM about 850 B, D2 3.5 KB, D3 1.7 KB; FT8's spare heap is about
   21 KB. A new feature needs RAM found elsewhere first.
-- **A decoder change during a WSPR decode** waits for the decode to run out (up to about 3 s). WSPR has
-  no abort hook.
+- **The panorama pauses during FT8/FT4 decodes** (1.5-1.9 s in 15). Running it cost about 4 % of the
+  decodes (1l).
 - **`rtc_read_ms()`** can read a stale date (minor, found during the clock work).
 - **Not yet tested on the port with real traffic:** SSTV and WEFAX pictures, Horus, APRS, the sondes,
   M17; WFM stereo and the RDS clock; CAT with a logging program; the web pages; LCD sleep and the beeps.
