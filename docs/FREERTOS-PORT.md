@@ -212,6 +212,33 @@ normally, with no faults.
 - A decoder change during a WSPR decode freezes the screen until the decode ends (up to about 3 s).
   WSPR has no abort hook (its Fano budget could serve as one).
 
+## 1e. Phase 4 measurements (ring overruns, 2026-12-28)
+
+**What changed**
+- Every 5 s the log reports the samples a decoder never saw because the main loop fell behind a
+  ring: `rings: samples lost in 5 s: decoder audio N, 32 kHz I/Q N (AIS B N), 160 kHz I/Q N`. The
+  line appears only when something was lost. The I/Q rings already counted their overruns, but
+  nothing read them; the decoder audio ring (2 s) dropped silently.
+- A decoder change is not counted for 1 s. In that time the decoder is made, the mode changes and
+  the new screen is drawn, and the 160 kHz ring (102 ms) overflows once (12,000-14,000 samples
+  before the clear; 2,048 after it).
+
+**Measured on the radio** (3 min per decoder, VHF/UHF antenna, screen mirror running throughout)
+
+| Decoder | Traffic | Lost after the first second | Main loop CPU |
+|---|---|---|---|
+| ISM 433.92 MHz | Nexus sensor readings | 0 | 34 % |
+| POCSAG 148.3375 MHz | 12 messages | 0 | 35 % |
+| APRS 145.175 MHz | none heard | 0 | 36 % |
+| AIS 162 MHz | 111 messages | 0 | 39 % |
+| Mesh 919.875 MHz | none heard | 6,144 once (38 ms), then 0 for 170 s | 50 % |
+| RS41, M17 (HF antenna, noise) | | 0 | 28-29 % |
+
+Ring depths: decoder audio 2 s, 32 kHz I/Q 256 ms, 160 kHz I/Q 102 ms. The main loop's worst reply
+in phase 3 was 34-48 ms. The one loss was probably the screen mirror: it waits up to 50 ms a frame
+for USB room inside the main loop (907 ms of waiting in that 5 s window). Moving the streaming
+decoders to their own task is not done yet (see the open decision in the phase table).
+
 ## 2. Design
 
 ### Principles

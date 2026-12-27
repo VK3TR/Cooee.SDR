@@ -1803,6 +1803,21 @@ static void clock_warning(int dec)
 static void dec_quiesce(void);                       /* the decode task (below) lets go */
 static uint32_t dec_clock(void);
 
+/* samples the decoders never saw because the main loop fell behind a ring (the 5 s log) */
+static uint32_t s_dring_lost;
+/* a new decoder: what its ring drops while the decoder is made, the mode changes and the new
+ * screen is first drawn is not counted: 12,000-14,000 samples at 160 kHz before this, 2,048 (13 ms)
+ * with the clear after apply_settings (2026-12-28), once. Losses count from 1 s after the start. */
+static uint32_t s_ring_from;
+static void ring_loss_clear(void)
+{
+    s_ring_from = board_millis() + 1000u;
+    s_dring_lost = 0;
+    if (s_siq_ring) (void)sonde_iq_take_overruns(&s_siq);
+    if (s_siq2_ring) (void)sonde_iq_take_overruns(&s_siq2);
+    if (s_wiq_ring) (void)wide_iq_take_overruns(&s_wiq);
+}
+
 static void start_decoder(int dec)
 {
     ui_geo_clear();                                  /* a balloon's QR code belongs to its decoder */
@@ -1898,6 +1913,7 @@ static void start_decoder(int dec)
     if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
     if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
     if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
+    ring_loss_clear();
     rtt_printf("decoder: %s\n", dec == DEC_OFF ? "off" : dec == DEC_FT8 ? "FT8" : dec == DEC_FT4 ? "FT4" :
                dec == DEC_CW ? (s_set.cw_deep ? "CW-DEEP (DeepCW neural model; text a word at a time, ~2 s behind)" : "CW") : dec == DEC_RTTY ? (NN_ON(s_rttynn) ? "RTTY-DEEP (neural model; text a few characters at a time, 2-6 s behind)" : "RTTY") : dec == DEC_SONDE ? (s_set.sonde_type == SONDE_IMET4 ? "SONDE iMet-4 (AFSK 1200, 400-406 MHz, NFM to listen)" :
                                                     s_set.sonde_type == SONDE_C50 ? "SONDE SRS-C50 (AFSK 2400, NFM to listen)" :
@@ -1986,6 +2002,7 @@ static void apply_settings(void)
         apply_audio();                                /* squelch threshold follows the S-meter band */
     if (s_hw_valid && CH(usb_audio)) rtt_printf("USB audio %s: takes effect at the next power-on\n", s_set.usb_audio ? "on" : "off");
     if (CH(enc1_rev) || CH(enc2_rev)) { g_enc_tune.reverse = s_set.enc1_rev; g_enc_vol.reverse = s_set.enc2_rev; }
+    if (CH(decoder)) ring_loss_clear();               /* the mode change after it (apply_audio, ~90 ms for ISM's AM) */
     if (s_hw_valid && memcmp(&s_set, &s_hw, sizeof s_set) != 0) s_changed_at = board_millis() | 1u;
     s_hw = s_set;
     s_hw_valid = true;
@@ -2697,6 +2714,21 @@ int main(void)
     rtos_start(main_task, "main", 2);
 }
 
+static void ring_loss_report(void)
+{
+    const uint32_t a = s_dring_lost;
+    const uint32_t b = s_siq_ring && s_siq_dec ? sonde_iq_take_overruns(&s_siq) : (s_siq_ring ? (void)sonde_iq_take_overruns(&s_siq), 0u : 0u), c = s_siq2_ring ? sonde_iq_take_overruns(&s_siq2) : 0u;
+    const uint32_t d = s_wiq_ring ? wide_iq_take_overruns(&s_wiq) : 0u;
+    s_dring_lost = 0;
+    static uint32_t since;                               /* this window's start */
+    const uint32_t now = board_millis(), from = since;
+    since = now;
+    if ((int32_t)(from - s_ring_from) < 0) return;      /* the window began before the 1 s after a start */
+    if (a | b | c | d)
+        rtt_printf("rings: samples lost in 5 s: decoder audio %lu, 32 kHz I/Q %lu (AIS B %lu), 160 kHz I/Q %lu\n",
+                   (unsigned long)a, (unsigned long)b, (unsigned long)c, (unsigned long)d);
+}
+
 static void main_task(void *arg)
 {
     (void)arg;
@@ -2728,7 +2760,7 @@ static void main_task(void *arg)
         /* decoder ring -> active decoder */
         uint32_t seq, w; int64_t w_utc;
         do { seq = s_dw_seq; w = s_dw; w_utc = s_dw_utc; } while (seq != s_dw_seq || (seq & 1u));
-        if (w - rd > DRING) rd = w - DRING;
+        if (w - rd > DRING) { s_dring_lost += w - rd - DRING; rd = w - DRING; }   /* the loop fell 2 s behind */
         uint32_t avail = w - rd;
         if (avail) {
             uint32_t n = avail > 1024 ? 1024 : avail;
@@ -3141,6 +3173,7 @@ static void main_task(void *arg)
             float load = blocks ? (float)cyc / blocks / ((float)clock_cpu_hz() * SAI_FRAMES / HAL_SAI_FS_HZ) * 100.0f : 0.0f;
             int32_t opk = s_out_peak; s_out_peak = 0;
             { char cb[120]; rtos_cpu_report(cb, sizeof cb, 5000u); rtt_printf("tasks: %s (interrupts within each)\n", cb); }
+            ring_loss_report();
             rtt_printf("stat: SAI blocks %lu (expect %lu), DSP load %.1f%%, IQ peak %.1f dBFS, S %.0f dBm, SNR %.0f dB, AGC %.1f dB%s, out peak %.1f dBFS, underruns %lu, IF gain %d%s\n",
                        (unsigned long)blocks, (unsigned long)(5u * HAL_SAI_FS_HZ / SAI_FRAMES), (double)load,
                        (double)(20.0f * log10f(s_iq_peak + 1e-6f)), (double)s_st.smeter_dbm, (double)s_st.snr_db,
