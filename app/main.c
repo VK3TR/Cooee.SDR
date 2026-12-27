@@ -119,6 +119,15 @@ static volatile uint32_t s_dw_seq;
 /* panorama snapshot: ISR copies SPEC_FFT_N IQ frames when the main loop asks */
 __attribute__((section(".axisram"))) static int16_t s_snap[SPEC_FFT_N * 2];
 static volatile bool s_snap_req, s_snap_ready;
+/* the panorama lock: the spectrum FFT code (dsp/spec_fft.c keeps its buffers and DC state in statics),
+ * the snapshot flags and the wide view's blocks. Held by the pan task while it computes, and by the
+ * ui task's own users (the iqshape and hoptest benches, wide_mem, a DC relearn). Lock order: this one,
+ * then s_iq_mx (the pan task's 20/10/5 kHz views read the 32 kHz tap) */
+static bool rtos_up(void) { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED; }
+static SemaphoreHandle_t s_pan_mx;
+__attribute__((section(".itcm_bss"))) static StaticSemaphore_t s_pan_mx_buf;   /* DTCM is full */
+static void pan_lock(void) { if (s_pan_mx && rtos_up()) xSemaphoreTake(s_pan_mx, portMAX_DELAY); }
+static void pan_unlock(void) { if (s_pan_mx && rtos_up()) xSemaphoreGive(s_pan_mx); }
 __attribute__((section(".axisram"))) static spec_t s_spec;
 
 /* stats */
@@ -607,7 +616,6 @@ static volatile bool s_strm_hang;     /* hangtest 3 */
 /* the decoder the stream task feeds from the audio ring: set by start_decoder under s_iq_mx. Not
  * dec_run(): s_set changes as soon as the user picks, before the old decoder has stopped */
 static int s_strm_dec = DEC_OFF;
-static bool rtos_up(void) { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED; }
 static void iq_lock(void) { if (s_iq_mx && rtos_up()) xSemaphoreTakeRecursive(s_iq_mx, portMAX_DELAY); }
 static void iq_unlock(void) { if (s_iq_mx && rtos_up()) xSemaphoreGiveRecursive(s_iq_mx); }
 static bool in_stream(void) { return s_strm && rtos_up() && xTaskGetCurrentTaskHandle() == s_strm; }
@@ -1092,16 +1100,18 @@ static bool wait_flag(volatile bool *f, uint32_t ms)
 static void wide_mem(bool want)
 {
     if (want == (s_wmem != NULL)) return;
+    pan_lock();                                      /* the pan task may be reading the blocks */
     wide_cancel();
     if (s_wsw_stage == WS_DONE) s_wsw_stage = WS_IDLE;
     if (want) {
         s_wmem = malloc((SPEC_WIDE_SEGS_MAX - 1) * sizeof s_snap);
-        if (!s_wmem) { rtt_printf("wide spectrum: no heap for %u bytes\n", (unsigned)((SPEC_WIDE_SEGS_MAX - 1) * sizeof s_snap)); return; }
+        if (!s_wmem) { rtt_printf("wide spectrum: no heap for %u bytes\n", (unsigned)((SPEC_WIDE_SEGS_MAX - 1) * sizeof s_snap)); pan_unlock(); return; }
         for (int k = 1; k < SPEC_WIDE_SEGS_MAX; ++k) s_wseg[k] = (int16_t *)s_wmem + (size_t)(k - 1) * (sizeof s_snap / sizeof s_snap[0]);
     } else {
         free(s_wmem); s_wmem = NULL;
         for (int k = 1; k < SPEC_WIDE_SEGS_MAX; ++k) s_wseg[k] = NULL;
     }
+    pan_unlock();
 }
 
 /* Wide spectrum: start a sweep (the ISR runs it: 4 blocks = 51 ms, or 8 = 102 ms), and turn a finished
@@ -1133,7 +1143,9 @@ static void wide_columns(float *cols)
  * do not count; the strongest column too), relative to the median of the middle +-40 kHz. With an
  * antenna or a 50 ohm load. */
 static int cmp_f(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
-static void iq_shape(void)
+static void iq_shape_run(void);
+static void iq_shape(void) { pan_lock(); iq_shape_run(); pan_unlock(); }   /* the pan task waits meanwhile */
+static void iq_shape_run(void)
 {
     wide_cancel(); apply_if_gain();
     __attribute__((section(".axisram"))) static float acc[SPEC_COLS], cols[SPEC_COLS];
@@ -1172,7 +1184,9 @@ static void iq_shape(void)
  * Needs a steady carrier 3-70 kHz from the LO (a generator through an attenuator). 8 times: jump
  * KHZ up (the carrier leaves the band), wait 30 ms, start the capture, jump back home after its
  * first block, and time the carrier's return. Ends with a full retune(). Audio glitches meanwhile. */
-static void hop_test(int khz)
+static void hop_test_run(int khz);
+static void hop_test(int khz) { pan_lock(); hop_test_run(khz); pan_unlock(); }   /* the pan task waits meanwhile */
+static void hop_test_run(int khz)
 {
     wide_cancel();
     const float fs = (float)HAL_SAI_FS_HZ;
@@ -2147,7 +2161,7 @@ static void apply_settings(void)
         start_decoder(dec_run());
     else if (CH(zoom) && (zoom_wide(s_set.zoom) || zoom_wide(s_hw.zoom))) start_decoder(dec_run());   /* wide on / off */
     if (CH(zoom) && zoom_wide(s_set.zoom)) wide_mem(true);   /* after the decoder has stopped */
-    if (CH(zoom)) spec_fft_dc_relearn();
+    if (CH(zoom)) { pan_lock(); spec_fft_dc_relearn(); pan_unlock(); }
     if (CH(wfm_stereo)) rx_locked(rx_set_stereo, s_set.wfm_stereo);
     if (CH(notch_on) || CH(notch_hz)) {
         NVIC_DisableIRQ(DMA2_Stream5_IRQn);
@@ -2297,6 +2311,66 @@ static void dec_start(uint8_t job)
     s_dec_job = job;
     s_st.decoder_busy = true;
     xTaskNotifyGive(s_dect);
+}
+
+/* ---- the pan task: the panorama's FFTs (FreeRTOS port phase 6) ----
+ * The ui task posts one job at a time (about 10 a second) with the settings it needs; the pan task
+ * turns the I/Q snapshot, the 32 kHz tap, the audio ring or a finished wide sweep into raw columns in
+ * s_pan_cols. The ui task then scales them (gain, audio floor), pushes the waterfall row and takes the
+ * SNR, since s_spec and the gains are its own. Below the ui task, so a slow FFT never holds up input. */
+enum { PAN_RF, PAN_NARROW, PAN_AUDIO, PAN_WIDE };
+typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; } pan_job_t;
+static pan_job_t s_pan_job;                  /* written by the ui task before it wakes the pan task */
+static volatile bool s_pan_busy;             /* a job posted, its result not yet taken (ui task) */
+static volatile bool s_pan_done;             /* the pan task: s_pan_cols holds the job's columns */
+static float s_pan_cols[SPEC_COLS];
+__attribute__((section(".itcm_bss"))) static StackType_t s_pant_stack[2560 / sizeof(StackType_t)];   /* 536 B by analysis; 1,308 B measured */
+__attribute__((section(".itcm_bss"))) static StaticTask_t s_pant_tcb;   /* DTCM is full */
+static TaskHandle_t s_pant;
+
+static void pan_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        rtos_wd_arm(false);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        pan_lock();                                  /* a bench may hold it for seconds: not supervised yet */
+        rtos_wd_arm(true);
+        const pan_job_t j = s_pan_job;
+        float *const cols = s_pan_cols;
+        if (j.kind == PAN_WIDE) {
+            spec_fft_dc_reject(j.dc_reject);
+            wide_columns(cols);
+        } else if (j.kind == PAN_AUDIO) {            /* the newest SPEC_AUD_N samples of the decoder ring (it holds 2 s) */
+            uint32_t seq, w;
+            do { seq = s_dw_seq; w = s_dw; } while (seq != s_dw_seq || (seq & 1u));
+            spec_fft_audio_columns(s_dring, DRING, w - SPEC_AUD_N, RX_FS_OUT, cols);
+        } else if (j.kind == PAN_NARROW) {           /* 20/10/5 kHz: the newest of the 32 kHz tap */
+            iq_lock();                               /* start_decoder may free the tap */
+            const uint32_t end = s_siq_ring ? atomic_load_explicit(&s_siq.head, memory_order_acquire) : 0u;
+            if (s_siq_ring && end >= (uint32_t)spec_fft_narrow_need(j.zoom))   /* a new ring: enough written */
+                spec_fft_columns_narrow((const int16_t *)s_siq_ring, s_siq_n, end, j.zoom, s_siq.out_scale / 32768.0f, cols);
+            else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;   /* starting, or no heap for the tap */
+            iq_unlock();
+        } else {                                     /* the I/Q band: a fresh snapshot from the SAI interrupt */
+            s_snap_ready = false; s_snap_req = true;
+            if (wait_flag(&s_snap_ready, 200)) {
+                spec_fft_dc_reject(j.dc_reject);
+                spec_fft_columns(s_snap, j.iq_swap, j.q_invert, j.zoom, j.off_hz, cols);
+            } else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;
+            s_snap_req = false; s_snap_ready = false;
+        }
+        pan_unlock();
+        __atomic_store_n(&s_pan_done, true, __ATOMIC_RELEASE);
+    }
+}
+
+static void pan_post(uint8_t kind)
+{
+    s_pan_job = (pan_job_t){ kind, s_set.zoom, !s_set.dc_show, s_rx.iq_swap, s_rx.q_invert, s_spec_off_hz };
+    s_pan_done = false;
+    s_pan_busy = true;
+    xTaskNotifyGive(s_pant);
 }
 
 /* before a decoder stops, starts or changes: wait for the decode task to finish (FT8/FT4 stop at
@@ -2527,13 +2601,17 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: interrupts %lu of %lu bytes, ui task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu, usb task %lu of %lu bytes used at most\n",
+        /* two lines: rtt_printf formats into 160 bytes */
+        rtt_printf("stack: interrupts %lu of %lu bytes, ui task %lu of %lu, decode task %lu of %lu,\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
                    (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
                    (unsigned long)(sizeof s_dect_stack - uxTaskGetStackHighWaterMark(s_dect) * sizeof(StackType_t)),
-                   (unsigned long)sizeof s_dect_stack,
+                   (unsigned long)sizeof s_dect_stack);
+        rtt_printf("       stream task %lu of %lu, usb task %lu of %lu, pan task %lu of %lu bytes used at most\n",
                    (unsigned long)(sizeof s_strm_stack - uxTaskGetStackHighWaterMark(s_strm) * sizeof(StackType_t)),
-                   (unsigned long)sizeof s_strm_stack, (unsigned long)usb_task_stack_used(), (unsigned long)usb_task_stack_size());
+                   (unsigned long)sizeof s_strm_stack, (unsigned long)usb_task_stack_used(), (unsigned long)usb_task_stack_size(),
+                   (unsigned long)(sizeof s_pant_stack - uxTaskGetStackHighWaterMark(s_pant) * sizeof(StackType_t)),
+                   (unsigned long)sizeof s_pant_stack);
         { struct mallinfo mi = mallinfo();
           rtt_printf("heap: %lu bytes in use, %lu free (%lu in the arena + %lu never claimed)\n", (unsigned long)mi.uordblks,
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
@@ -2889,7 +2967,9 @@ int main(void)
     /* the decode task below the main loop; supervised only while it decodes (12 s: WSPR took up to 4.2 s) */
     s_dect = rtos_task_add(dec_task, "deco", 1, s_dect_stack, sizeof s_dect_stack, &s_dect_tcb, 12000u, false);
     s_iq_mx = xSemaphoreCreateRecursiveMutexStatic(&s_iq_mx_buf);
+    s_pan_mx = xSemaphoreCreateMutexStatic(&s_pan_mx_buf);
     s_strm = rtos_task_add(stream_task, "strm", 3, s_strm_stack, sizeof s_strm_stack, &s_strm_tcb, 3000u, true);
+    s_pant = rtos_task_add(pan_task, "pan", 1, s_pant_stack, sizeof s_pant_stack, &s_pant_tcb, 3000u, false);
     usb_task_start();
     rtos_start(ui_task, "ui", 2);   /* the main loop: what is left there is the UI */
 }
@@ -3070,46 +3150,35 @@ static void ui_task(void *arg)
             }
         }
 
-        /* panorama (~10 fps; "WTF delay" skips waterfall rows) */
-        static float cols[SPEC_COLS];
+        /* panorama (~10 fps; "WTF delay" skips waterfall rows): the pan task does the FFTs; the scale,
+         * the waterfall row and the SNR are done here, with s_spec and the gains */
         const bool wide = zoom_wide(s_set.zoom) && !audio_scope();
-        if (wide && s_wsw_stage == WS_DONE) {
-            spec_fft_dc_reject(!s_set.dc_show);
-            wide_columns(cols);
-            spec_to_dbm(cols);
-            s_spec.au_c0 = s_spec.au_c1 = 0;
-            s_wsw_stage = WS_IDLE;
-            if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
-        }   /* the SNR is held too, like the S-meter */
-        if (!wide && s_snap_ready) {
-            s_spec.au_c0 = s_spec.au_c1 = 0;      /* all columns; audio_to_scale narrows it */
-            if (audio_scope()) {
-                /* the newest SPEC_AUD_N samples of the decoder ring (it holds 2 s) */
-                uint32_t seq, w;
-                do { seq = s_dw_seq; w = s_dw; } while (seq != s_dw_seq || (seq & 1u));
-                spec_fft_audio_columns(s_dring, DRING, w - SPEC_AUD_N, RX_FS_OUT, cols);
-                audio_to_scale(cols);
-            } else if (narrow_view()) {               /* 20/10/5 kHz: the newest of the 32 kHz tap */
-                const uint32_t end = s_siq_ring ? atomic_load_explicit(&s_siq.head, memory_order_acquire) : 0u;
-                if (s_siq_ring && end >= (uint32_t)spec_fft_narrow_need(s_set.zoom)) {   /* a new ring: enough written */
-                    spec_fft_columns_narrow((const int16_t *)s_siq_ring, s_siq_n, end, s_set.zoom, s_siq.out_scale / 32768.0f, cols);
-                    spec_to_dbm(cols);
-                } else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;   /* starting, or no heap for the tap */
-            } else {
-                spec_fft_dc_reject(!s_set.dc_show);
-                spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, s_set.zoom, s_spec_off_hz, cols);
-                spec_to_dbm(cols);
+        if (s_pan_busy && __atomic_load_n(&s_pan_done, __ATOMIC_ACQUIRE)) {
+            const pan_job_t *j = &s_pan_job;
+            float *const cols = s_pan_cols;
+            if (j->kind == PAN_WIDE && s_wsw_stage == WS_DONE) s_wsw_stage = WS_IDLE;
+            /* a view changed while the FFT ran: drop the frame (it belongs to the old view) */
+            const bool same = j->zoom == s_set.zoom && (j->kind == PAN_AUDIO) == audio_scope() && (j->kind == PAN_WIDE) == wide;
+            if (same) {
+                s_spec.au_c0 = s_spec.au_c1 = 0;      /* all columns; audio_to_scale narrows it */
+                if (j->kind == PAN_AUDIO) audio_to_scale(cols); else spec_to_dbm(cols);
+                if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
+                if (j->kind != PAN_WIDE) s_st.snr_db = snr_from_columns(cols);   /* wide: the SNR is held, like the S-meter */
             }
-            s_snap_ready = false;
-            if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
-            s_st.snr_db = snr_from_columns(cols);
+            s_pan_busy = false;
         }
         /* while an FT8/WSPR decode runs (about 1 s in 15) the panorama pauses: its FFT and waterfall would
          * take the CPU the decoder needs within its 1.5 s budget (at 5 fps, crowded FT8 slots stopped after
-         * one pass, 2026-12-27). Knobs, touch, menus, the S-meter and the decode list stay live. */
-        if (s_dec_job == JOB_IDLE && now_ms - last_spec >= 100) {
-            if (!wide) { last_spec = now_ms; s_snap_req = true; }
-            else if (s_wsw_stage == WS_IDLE) { last_spec = now_ms; wide_start(); }
+         * one pass, 2026-12-27). Knobs, touch, menus, the S-meter and the decode list stay live. One job
+         * at a time: the snapshot buffer is also the wide sweep's first block. */
+        if (!s_pan_busy && s_dec_job == JOB_IDLE) {
+            if (wide) {
+                if (s_wsw_stage == WS_DONE) pan_post(PAN_WIDE);
+                else if (s_wsw_stage == WS_IDLE && now_ms - last_spec >= 100) { last_spec = now_ms; wide_start(); }
+            } else if (now_ms - last_spec >= 100) {
+                last_spec = now_ms;
+                pan_post(audio_scope() ? PAN_AUDIO : narrow_view() ? PAN_NARROW : PAN_RF);
+            }
         }
 
         /* status values */

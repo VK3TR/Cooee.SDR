@@ -371,6 +371,34 @@ line, a hang record (`task ui no check-in`) and `hangtest 1`. The measurements a
 before the rename and say `main`.
 
 
+## 1k. Phase 6 results (the panorama FFTs in their own task, 2026-12-28)
+
+**What changed**
+- A **pan task** (priority 1, below the ui task) does the panorama's FFTs: the I/Q band (x1, x2, x4),
+  the 20/10/5 kHz views from the 32 kHz tap, the audio scope, and the wide sweeps (480 and 960 kHz).
+- The ui task posts one job at a time, about 10 a second, with the settings the FFT needs. It then
+  scales the columns (gain to dBm, the audio scope's floor), pushes the waterfall row and takes the
+  SNR, because `s_spec` and the gains are its own. A frame whose view changed while the FFT ran is
+  dropped. The panorama still pauses while an FT8/WSPR decode runs.
+- A mutex guards the FFT code's statics, the snapshot flags and the wide view's blocks. The pan task
+  holds it while it computes; the `iqshape` and `hoptest` benches, `wide_mem` and a DC relearn take it
+  in the ui task. The narrow views also take the I/Q lock, after it, because `start_decoder` frees the
+  32 kHz tap.
+- Stack: 2.5 KB in ITCM (536 B by analysis, 1,308 B measured at most). The task's control block and
+  the mutex are in ITCM too. DTCM grew 48 B, which came off the ui task's stack (9,232 B; peak
+  5,052 B, during `iqshape`). `_heap_start` unchanged.
+- The `status` stack report is now two lines (`rtt_printf` formats into 160 bytes).
+
+**Measured on the radio** (HF antenna)
+- Every view draws: x1, x2, x4, 20 and 5 kHz, wide 480 and 960 kHz, and the audio scope with FT8.
+- The FFTs cost 2-4 % of the CPU (pan 2.0 % at x1, 3.8 % with the FT8 audio scope). The ui task
+  went from about 21.7 % to 19.5-20 % with FT8; the total awake time is the same.
+- FT8: decodes in 1.0-1.5 s; main loop reply p99 8 ms, max 39 ms (150 s).
+- `iqshape` (it holds the lock for about 3 s): runs normally, and the pan task waits.
+- 18 decoder changes 0.4 s apart in the 5 kHz view (the tap opened and freed): no reset.
+- Image 915,652 B.
+
+
 ## 2. Design
 
 ### Principles
@@ -443,6 +471,7 @@ No phase is called good without them.
 | 3. Decode task | FT8/FT4/WSPR decodes and the NN inference move to `decode`; the results queue | during an FT8 decode the knobs, touch and waterfall keep working (mirror timing); decode counts on recorded slots are the same as `main` |
 | 4. Stream task | the ring drains move to `stream`, woken from the SAI interrupt; ring overruns logged | no new overruns in RS41, AIS, mesh or POCSAG on the bench; CPU load the same or lower |
 | 5. Out of the main loop | 5a `tud_task` as a task (1g); 5b the audio decoders in the stream task (1h); 5c tickless idle, measured and left out (1i) | the main loop only does the UI; no new losses; CPU the same or lower |
+| 6. Panorama task | the panorama FFTs in a `pan` task (1k) | every view draws; no slower input; CPU the same or lower |
 
 Phases 1 and 2 are not visible to the user. Phase 3 is the first real improvement: the
 screen no longer freezes for 1.5 s every 15 s while FT8 runs.
