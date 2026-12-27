@@ -10,6 +10,8 @@
  * --script runs one command a line, then quits (for screenshots and tests; # starts a comment):
  *   wait MS | tap X Y | hold X Y MS | drag X0 Y0 X1 Y1 MS | wheel X Y DETENTS
  *   knobs TUNE VOL | press 1|2|3 short|long | shot FILE.bmp | quit
+ *   mouse WX WY down|move|up   (a real SDL mouse event, in window pixels: tests the mouse path)
+ *   expect X Y RRGGBB          (the screen pixel must have this colour, else exit 1)
  *
  * Mouse: click or drag = touch; Ctrl+drag adds a second finger (mirrored across the
  * screen) for the two-finger gestures. Wheel = tuning (over a frequency digit it steps
@@ -199,6 +201,7 @@ static void usage(void)
 
 /* ---- --script: one command at a time; a touch lasts over several 20 ms polls ---- */
 static FILE *s_script;
+static SDL_Window *s_win;
 static uint32_t s_busy_until;                        /* the current command runs until then */
 static struct { bool on; int x0, y0, x1, y1; uint32_t t0, ms; } s_stroke;   /* a scripted finger */
 static bool script_step(uint32_t now, bool *quit)
@@ -221,6 +224,22 @@ static bool script_step(uint32_t now, bool *quit)
         else if (!strcmp(cmd, "press") && sscanf(line, "%*s %d %199s", &a, arg) == 2)
             do_action(ui_knob_button(a, !strcmp(arg, "long") ? UIB_LONG : UIB_SHORT));
         else if (!strcmp(cmd, "shot") && sscanf(line, "%*s %199s", arg) == 1) { ui_draw(); save_bmp(arg); }
+        else if (!strcmp(cmd, "mouse") && sscanf(line, "%*s %d %d %199s", &a, &b, arg) == 3) {
+            SDL_Event ev; memset(&ev, 0, sizeof ev);
+            const bool mv = !strcmp(arg, "move");
+            ev.type = mv ? SDL_MOUSEMOTION : !strcmp(arg, "down") ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+            if (mv) { ev.motion.windowID = SDL_GetWindowID(s_win); ev.motion.x = a; ev.motion.y = b; }
+            else { ev.button.windowID = SDL_GetWindowID(s_win); ev.button.button = SDL_BUTTON_LEFT; ev.button.x = a; ev.button.y = b;
+                   ev.button.state = ev.type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED; ev.button.clicks = 1; }
+            SDL_PushEvent(&ev);
+            s_busy_until = now + 60;                 /* a few touch polls before the next command */
+        }
+        else if (!strcmp(cmd, "expect") && sscanf(line, "%*s %d %d %x", &a, &b, (unsigned *)&c) == 3 && a >= 0 && a < LCD_W && b >= 0 && b < LCD_H) {
+            ui_draw();
+            const unsigned got = (unsigned)fb[b][a][0] << 16 | (unsigned)fb[b][a][1] << 8 | fb[b][a][2];
+            if (got != (unsigned)c) { fprintf(stderr, "cooee-sim: expect %d,%d: %06x, not %06x\n", a, b, got, (unsigned)c); exit(1); }
+            printf("expect %d,%d: ok\n", a, b);
+        }
         else if (!strcmp(cmd, "quit")) { *quit = true; }
         else { fprintf(stderr, "cooee-sim: script: cannot read \"%s\"\n", cmd); exit(2); }
         return true;                                 /* one command per pass, so the UI sees each */
@@ -255,7 +274,7 @@ int main(int argc, char **argv)
     if (scale < 1 || scale > 6 || (shot && after < 0)) usage();
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { fprintf(stderr, "cooee-sim: SDL: %s\n", SDL_GetError()); return 1; }
-    SDL_Window *win = SDL_CreateWindow("Cooee SDR simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    SDL_Window *win = s_win = SDL_CreateWindow("Cooee SDR simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        LCD_W * scale, LCD_H * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
     SDL_Texture *tex = ren ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, LCD_W, LCD_H) : NULL;
@@ -298,8 +317,7 @@ int main(int argc, char **argv)
                 const int d = e.wheel.y * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
                 if (!d) break;
                 if (SDL_GetModState() & KMOD_SHIFT) vol += d;
-                else { int wx, wy; SDL_GetMouseState(&wx, &wy); float lx, ly; SDL_RenderWindowToLogical(ren, wx, wy, &lx, &ly);
-                       do_action(ui_wheel_at((int)lx, (int)ly, d)); }
+                else do_action(ui_wheel_at(mx, my, d));      /* the pointer's last screen position */
                 break; }
             case SDL_KEYDOWN: {
                 const SDL_Keycode k = e.key.keysym.sym; const bool ctrl = e.key.keysym.mod & KMOD_CTRL;
@@ -330,8 +348,9 @@ int main(int argc, char **argv)
         if (now - last_touch >= 20) {
             static bool was_down;
             last_touch = now;
-            float lx, ly; SDL_RenderWindowToLogical(ren, mx, my, &lx, &ly);
-            int x = (int)lx, y = (int)ly;
+            /* SDL already gives mouse events in screen pixels (SDL_RenderSetLogicalSize scales them);
+             * converting them again halved every position at --scale 2 */
+            int x = mx, y = my;
             static bool s_was_scripted;
             const bool scripted = script_touch(now, &x, &y);
             if (scripted || s_was_scripted) mouse_down = scripted;   /* the script's finger, while it lasts */

@@ -16,6 +16,10 @@ $(OUT)/cooee-sim: $(SRC) sim_radio.h | $(OUT)
 	$(CC) $(CFLAGS) $(SDL_CF) $(SRC) $(SDL_LD) -lm -o $@
 $(OUT):
 	mkdir -p $@
+# no window: the real mouse path through SDL's event scaling, at --scale 2
+check: $(OUT)/cooee-sim
+	SDL_VIDEODRIVER=dummy $(OUT)/cooee-sim --scale 2 --fram $(OUT)/check_fram.bin --script check_mouse.txt
+	rm -f $(OUT)/check_fram.bin
 clean:
 	rm -rf $(OUT)
-.PHONY: clean
+.PHONY: clean check

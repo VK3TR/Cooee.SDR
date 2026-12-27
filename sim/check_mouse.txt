@@ -1,0 +1,14 @@
+# make -C sim check: clicks through real SDL mouse events at --scale 2 must land where they
+# are aimed (window pixel = 2 x screen pixel). A double scaling once put them at half the distance.
+wait 2300
+mouse 48 580 down         # MENU (24, 290)
+wait 100
+mouse 48 580 up
+wait 300
+expect 40 272 18303a      # MENU highlighted
+mouse 190 228 down        # Display (95, 114) in the menu's list
+wait 100
+mouse 190 228 up
+wait 300
+expect 135 104 18303a     # Display highlighted
+expect 135 136 0a0e13     # Spectrum, below it, not

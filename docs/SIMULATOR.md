@@ -67,6 +67,8 @@ radio's FRAM. They save 4 s after a change, as on the radio, and when you quit. 
 | `wheel X Y N` | N wheel detents at X, Y |
 | `knobs T V` | turns the tuning knob T and the volume knob V detents |
 | `press 1\|2\|3 short\|long` | a knob press (3: both knobs) |
+| `mouse WX WY down\|move\|up` | a real mouse event, in window pixels (screen pixels times `--scale`) |
+| `expect X Y RRGGBB` | the screen pixel must have this colour, else the simulator exits with status 1 |
 | `shot FILE.bmp` | saves the screen |
 | `quit` | quits |
 
@@ -88,3 +90,6 @@ SDL_VIDEODRIVER=dummy build-sim/cooee-sim --fram /tmp/sim.bin --script band.txt
 `host/test_sim_radio.c` (in `make test`) checks that the simulator gives the UI the same
 spectrum geometry as the firmware (`app/main.c` `retune()`), and that the synthetic band
 stays put when the view moves.
+
+`make -C sim check` (needs SDL2, no window) clicks MENU, then Display, through real mouse
+events at `--scale 2`, and checks that each one lands where it was aimed.
