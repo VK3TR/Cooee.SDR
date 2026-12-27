@@ -21,12 +21,14 @@ MCU     = -mcpu=cortex-m7 -mthumb -mfpu=$(FPU) -mfloat-abi=hard
 DEFS    = -DSTM32H743xx '-DGFX_DMA_SECTION=__attribute__((section(".d2_dma")))' '-DBULK_RAM_SECTION=__attribute__((section(".d2_ram")))' \
           '-DMIRROR_RAM_SECTION=__attribute__((section(".d3_ram")))' $(EXTRA_DEFS)
 TUSB    = $(TP)/tinyusb/src
+RTOS    = $(TP)/FreeRTOS-Kernel
 GIT_REV := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
 DEFS   += -DFW_GIT_REV='"$(GIT_REV)"'
 # rebuild main.o and usb_cdc.o (they print the label) whenever the revision changes
 REV_STAMP := $(shell mkdir -p build && if [ "$$(cat build/.git_rev 2>/dev/null)" != "$(GIT_REV)" ]; then echo "$(GIT_REV)" > build/.git_rev; fi; echo build/.git_rev)
 INC     = -Iapp -Ihal -Idrivers -Idsp -Idecoders -Iui -I$(FT8) -I$(TUSB) \
-          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include
+          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include \
+          -I$(RTOS)/include -I$(RTOS)/portable/GCC/ARM_CM4F
 CFLAGS  = $(MCU) $(DEFS) $(INC) -std=gnu11 -O2 -g3 -Wall -Wextra -Wno-unused-parameter \
           -ffunction-sections -fdata-sections -fsingle-precision-constant -MMD -MP
 LDFLAGS = $(MCU) -T linker/STM32H743VITx_FLASH.ld -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map \
@@ -39,7 +41,8 @@ SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c
       $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c \
       $(TP)/cmsis_device_h7/Source/Templates/system_stm32h7xx.c \
       $(TUSB)/tusb.c $(TUSB)/common/tusb_fifo.c $(TUSB)/device/usbd.c $(TUSB)/class/cdc/cdc_device.c \
-      $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c
+      $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c \
+      $(RTOS)/tasks.c $(RTOS)/list.c $(RTOS)/queue.c $(RTOS)/portable/GCC/ARM_CM4F/port.c
 ASM = $(TP)/cmsis_device_h7/Source/Templates/gcc/startup_stm32h743xx.s
 # NN=1 builds the neural decoders CW-DEEP and RTTY-DEEP (decoders/deepcw_*, rttynn_*) into
 # the image; the default leaves them out (their code stays in the repo, host-tested)

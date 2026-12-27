@@ -81,6 +81,15 @@ void     wdg_kick(void);
 void     stack_paint(void);
 uint32_t fault_stack_used(void);
 uint32_t fault_stack_size(void);
+/* FreeRTOS glue (hal/rtos.c) */
+#define FAULT_RTOS_ASSERT 0xFEu
+#define FAULT_RTOS_STACK  0xFDu
+void     fault_rtos(uint32_t kind, uint32_t a, uint32_t b);
+void     rtos_systick(void);
+void     rtos_start(void (*fn)(void *), const char *name, unsigned long prio);
+uint32_t rtos_msp_floor(void);          /* 0 before rtos_start */
+uint32_t rtos_task_stack_used(void);
+uint32_t rtos_task_stack_size(void);
 /* ---- USB audio test boot (hal/usb_audio.c) ---- */
 extern bool g_usb_audio;
 void     usb_audio_boot_check(void);       /* before usb_init: one-shot flag -> audio layout + IWDG */

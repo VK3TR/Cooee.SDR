@@ -2244,7 +2244,9 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: %lu of %lu bytes used at most\n", (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size());
+        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu bytes used at most\n",
+                   (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
+                   (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size());
         { struct mallinfo mi = mallinfo();
           rtt_printf("heap: %lu bytes in use, %lu free (%lu in the arena + %lu never claimed)\n", (unsigned long)mi.uordblks,
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
@@ -2407,7 +2409,8 @@ static void hw_fill(uint32_t now)
     if (s_hwv.load >= 0) hwl(R[0], "DSP load %.1f %%", (double)s_hwv.load);
     else hwl(R[0], "DSP load ...");
     hwl(R[1], "Heap     %lu of %lu KB", (hu + 1023) / 1024, (hu + hf) / 1024);
-    hwl(R[2], "Stack    %.1f of %.1f KB", (double)fault_stack_used() / 1024.0, (double)fault_stack_size() / 1024.0);
+    hwl(R[2], "Stack    %.1f/%.1f, %.1f/%.1f KB", (double)fault_stack_used() / 1024.0, (double)fault_stack_size() / 1024.0,
+        (double)rtos_task_stack_used() / 1024.0, (double)rtos_task_stack_size() / 1024.0);
     hwl(R[3], "FW size  %lu of 1024 KB", (unsigned long)((img + 1023) / 1024));
     if (rate) hwl(R[4], "I/Q      %lu kHz, %lu/s", (unsigned long)(HAL_SAI_FS_HZ / 1000u), (unsigned long)rate);
     else hwl(R[4], "I/Q      %lu kHz", (unsigned long)(HAL_SAI_FS_HZ / 1000u));
@@ -2420,6 +2423,12 @@ static void hw_fill(uint32_t now)
     uint32_t up = now / 1000u;
     hwl(R[8], "Uptime   %luh %02lum %02lus", (unsigned long)(up / 3600u), (unsigned long)(up / 60u % 60u), (unsigned long)(up % 60u));
 }
+
+/* main() hands these to the main task (FreeRTOS: main's own stack frame is gone by then) */
+static bool s_boot_tid;
+static ft6x36_info_t s_boot_ti;
+static uint32_t s_boot_splash_at;
+static void main_task(void *arg);
 
 int main(void)
 {
@@ -2529,7 +2538,6 @@ int main(void)
     gfx_font_set(s_set.font);         /* VISUAL > Font, the splash too */
     ui_splash_show();                 /* drawn before the backlight comes on */
     uint32_t splash_at = board_millis();
-    bool splash = true;
     lcd_backlight(s_set.bright_max);
     spec_init(&s_spec);
     spec_fft_init();
@@ -2570,6 +2578,18 @@ int main(void)
     wdg_start();
     rtt_printf("tune dial %lu Hz %s\n", (unsigned long)s_set.freq_hz, ui_mode_name(s_set.mode));
 
+    /* FreeRTOS (branch freertos-port, phase 1): the main loop below runs as the one task, on the
+     * lower part of the old stack area; the scheduler takes over the main stack for interrupts */
+    s_boot_tid = tid; s_boot_ti = ti; s_boot_splash_at = splash_at;
+    rtos_start(main_task, "main", 1);
+}
+
+static void main_task(void *arg)
+{
+    (void)arg;
+    bool tid = s_boot_tid; ft6x36_info_t ti = s_boot_ti;
+    uint32_t splash_at = s_boot_splash_at;
+    bool splash = true;
     s_st.batt_pct = -1;
     s_st.now_ms = board_millis();
     s_st.utc_ms = utc_now_ms(); s_st.clock_set = s_clock_set;
@@ -2584,7 +2604,8 @@ int main(void)
     bool lcd_off = false, pwr_prev = input_power_button(), pwr_down = false;
     touch_t tp = {0};
     button_t btn = {0}, btn_vol = {0}, btn_both = {0};
-    static float buf[1024];
+    /* in ITCM (CPU only, zero-wait like DTCM): DTCM is kept for the stacks (FreeRTOS port) */
+    __attribute__((section(".itcm_bss"))) static float buf[1024];
     for (;;) {
         uint32_t now_ms = board_millis();
         s_st.now_ms = now_ms;
@@ -2632,7 +2653,7 @@ int main(void)
         rttynn_work();
 #endif
         if (s_siq_ring) {                                /* 32 kHz I/Q decoders */
-            static sonde_iq_sample_t sb[512];
+            __attribute__((section(".itcm_bss"))) static sonde_iq_sample_t sb[512];   /* ITCM: see buf */
             size_t k;
             for (int lim = 0; lim < 16; ++lim) {
                 const uint32_t tl = atomic_load_explicit(&s_siq.tail, memory_order_relaxed);   /* the first sample's count */

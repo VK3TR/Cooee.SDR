@@ -101,6 +101,30 @@ loop answers, every 200 ms and times the reply over USB.
   (that would cut into the FT8 block). If DTCM is too tight, use the free 12 KB of ITCM: decoders
   do not use DMA.
 
+## 1b. Phase 1 results (kernel only, 2026-12-27)
+
+The whole main loop runs as one task, `main`, at priority 1. On the radio:
+
+| Check | `main` | Phase 1 |
+|---|---|---|
+| `make test`, `make smoke`, `make NN=1` | pass | pass (smoke stops at `vTaskStartScheduler`) |
+| Image | 900,596 B | 904,572 B (+3,976 B); NN=1 1,045,112 B |
+| `_heap_start` | 0x24025f88 | same |
+| DSP load | 29.1 % | 28.9 % |
+| Loop reply, decoder off | median 2 ms, max 4 ms | median 0-1 ms, max 6 ms |
+| FT8 | stall = decode time (493-972 ms) | stall = decode time (434-1164 ms, a different band minute) |
+| WSPR | 4161 ms | 2084 ms (a different slot; decode time depends on the band) |
+| Stack peak | 10,036 of 18,456 B, one stack | interrupts 3,612 of 6,144 B; main task 10,128 of 17,456 B |
+
+- Screen, touch, knobs and the browser mirror were checked.
+- Power cycles, including one with the battery disconnected, were done by the maintainer: no hangs.
+  `status` reported "last reset: power on / brown-out".
+- The first build gave the task 11,312 B, leaving only 1.2 KB spare under FT8. The 4 KB decoder-feed
+  buffer and the 2 KB I/Q buffer of the main loop moved from DTCM to ITCM (CPU only; DMA cannot reach
+  DTCM, so they never were DMA buffers). That added 6 KB to the stack area. ITCM is now 57,840 of 64 KB.
+- V11.1.0 quirk: `configKERNEL_PROVIDED_STATIC_MEMORY` also needs the timer task settings, so
+  `hal/rtos.c` provides the idle task's memory itself. The kernel is not modified.
+
 ## 2. Design
 
 ### Principles

@@ -73,7 +73,8 @@ def boot_to_rom(**kw):
         hit['sp'] = uc.reg_read(UC_ARM_REG_SP); uc.emu_stop()
     mu.hook_add(UC_HOOK_CODE, on_rom, begin=ROM_ENTRY & ~1, end=(ROM_ENTRY & ~1) + 1)
     def on_main_loop(uc, addr, size, ud): uc.emu_stop()
-    mu.hook_add(UC_HOOK_CODE, on_main_loop, begin=syms['ftx_rx_decode_pending'], end=syms['ftx_rx_decode_pending'])
+    # FreeRTOS: start-up ends where the scheduler starts (Unicorn cannot run the context switch)
+    mu.hook_add(UC_HOOK_CODE, on_main_loop, begin=syms['vTaskStartScheduler'], end=syms['vTaskStartScheduler'])
     try:
         mu.emu_start(reset, 0xFFFFFFFF, count=60_000_000)
     except UcError as e:
@@ -93,9 +94,10 @@ def on_code(uc, addr, size, ud):
             log.append(('LCD', r0, bytes(uc.mem_read(r1, n)) if n else b''))
         else:
             log.append((taps[addr], r0, r1))
-    if addr == syms['usb_take_request']: main_loop_hit[0] = True; uc.emu_stop()
+    if addr == syms['vTaskStartScheduler']: main_loop_hit[0] = True; uc.emu_stop()
 for a in taps: mu.hook_add(UC_HOOK_CODE, on_code, begin=a, end=a)
-mu.hook_add(UC_HOOK_CODE, on_code, begin=syms['usb_take_request'], end=syms['usb_take_request'])   # first call is in the main loop
+# FreeRTOS: all hardware set-up is done before the scheduler starts the main task; stop there
+mu.hook_add(UC_HOOK_CODE, on_code, begin=syms['vTaskStartScheduler'], end=syms['vTaskStartScheduler'])
 # Unicorn does not deliver IRQs: fake one SAI block so the DSP path runs once
 try:
     mu.emu_start(reset, 0xFFFFFFFF, count=60_000_000)
@@ -109,7 +111,7 @@ def check(name, got, want):
     print(f"  {'OK ' if good else 'BAD'} {name:34s} {got!s:>14} {'' if good else '(stock: '+str(want)+')'}")
 
 ok = True
-print('reached main loop:', 'yes' if main_loop_hit[0] else 'NO')
+print('reached main loop (scheduler start):', 'yes' if main_loop_hit[0] else 'NO')
 ok &= main_loop_hit[0]
 r = lambda a: regs.get(a)
 SAIA, SAIB = 0x40015804, 0x40015824

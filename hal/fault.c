@@ -30,6 +30,21 @@ __attribute__((used)) void fault_record(uint32_t *frame, uint32_t exc)
     NVIC_SystemReset();
 }
 
+/* a failed FreeRTOS check or a task stack overflow (hal/rtos.c): recorded like a fault, then reset.
+ * The exception field holds the kind (0xFE check: a = line, b = the file name's address in flash;
+ * 0xFD stack overflow: a = the task name's first 4 characters). */
+void fault_rtos(uint32_t kind, uint32_t a, uint32_t b)
+{
+    __disable_irq();
+    bkp();
+    RTC->BKP2R = FAULT_MAGIC | (kind & 0xffu);
+    RTC->BKP3R = a;
+    RTC->BKP4R = b;
+    RTC->BKP5R = RTC->BKP6R = RTC->BKP7R = 0;
+    __DSB();
+    NVIC_SystemReset();
+}
+
 #define FAULT_ENTRY(name) \
     __attribute__((naked)) void name(void) { \
         __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n mrs r1, ipsr\n b fault_record\n"); }
@@ -51,7 +66,20 @@ const char *fault_report(void)
                         (rsr & RCC_RSR_BORRSTF) ? "power on / brown-out" : (rsr & RCC_RSR_PINRSTF) ? "reset pin" : "other";
     s_crashed = (rsr & RCC_RSR_IWDG1RSTF) != 0;
     RCC->RSR |= RCC_RSR_RMVF;
-    if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC) {
+    const uint32_t kind = RTC->BKP2R & 0xffu;
+    if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_ASSERT) {
+        const uint32_t f = RTC->BKP4R;           /* a string in this image's flash, if the image is the same */
+        const bool ok = f >= 0x08000000u && f < 0x08100000u;
+        snprintf(s_why, sizeof s_why, "last reset: RTOS check failed at %s:%lu", ok ? (const char *)f : "?", (unsigned long)RTC->BKP3R);
+        RTC->BKP2R = 0;
+        s_crashed = true;
+    } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_STACK) {
+        const uint32_t n = RTC->BKP3R;
+        snprintf(s_why, sizeof s_why, "last reset: stack overflow in task %c%c%c%c", (int)(n & 0x7f), (int)((n >> 8) & 0x7f),
+                 (int)((n >> 16) & 0x7f), (int)((n >> 24) & 0x7f));
+        RTC->BKP2R = 0;
+        s_crashed = true;
+    } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC) {
         snprintf(s_why, sizeof s_why, "last reset: FAULT (exception %lu) at PC %08lx LR %08lx CFSR %08lx HFSR %08lx addr %08lx",
                  (unsigned long)(RTC->BKP2R & 0xffu), (unsigned long)RTC->BKP3R, (unsigned long)RTC->BKP4R,
                  (unsigned long)RTC->BKP5R, (unsigned long)RTC->BKP6R, (unsigned long)RTC->BKP7R);
@@ -83,10 +111,12 @@ void stack_paint(void)
     uint32_t sp; __asm volatile("mov %0, sp" : "=r"(sp));
     for (uint32_t *p = &_ebss; (uint32_t)p < sp - 64u; ++p) *p = PAINT;
 }
+/* the main stack (MSP) only: under FreeRTOS the area below rtos_msp_floor() is the main task's */
+static const uint32_t *stack_floor(void) { uint32_t f = rtos_msp_floor(); return f ? (const uint32_t *)f : &_ebss; }
 uint32_t fault_stack_used(void)
 {
-    const uint32_t *p = &_ebss;
+    const uint32_t *p = stack_floor();
     while (p < &_estack && *p == PAINT) ++p;
     return (uint32_t)((uintptr_t)&_estack - (uintptr_t)p);
 }
-uint32_t fault_stack_size(void) { return (uint32_t)((uintptr_t)&_estack - (uintptr_t)&_ebss); }
+uint32_t fault_stack_size(void) { return (uint32_t)((uintptr_t)&_estack - (uintptr_t)stack_floor()); }
