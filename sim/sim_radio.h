@@ -3,10 +3,8 @@
  * The firmware's UI edits a settings_t, and app/main.c turns the settings into what
  * the UI shows: the spectrum's centre and scale, the dial marker and the passband
  * (retune()), the panorama's scale settings (apply_settings(), spec_scale()), the
- * decoder preset. These functions do the same for the simulator, and make a
- * synthetic band in place of the receiver: noise, broadcast and amateur signals
- * that stay at fixed frequencies, so tuning and zooming behave as on the radio.
- * Nothing here is received or decoded. */
+ * decoder preset. These functions do the same for the simulator (the receiver
+ * itself is sim_rx.c). */
 #ifndef SIM_RADIO_H
 #define SIM_RADIO_H
 #include <stdint.h>
@@ -23,8 +21,11 @@
 int  sim_dec_run(const settings_t *s);
 bool sim_audio_scope(const settings_t *s);
 
-/* the spectrum geometry and status fields for the settings (as retune()) */
-void sim_view(const settings_t *s, ui_status_t *st, spec_t *sp);
+/* the tuner's LO for the settings: the dial minus the IF shift (as retune()) */
+uint32_t sim_default_lo(const settings_t *s);
+
+/* the spectrum geometry and status fields for the settings with the tuner at lo (as retune()) */
+void sim_view(const settings_t *s, uint32_t lo, ui_status_t *st, spec_t *sp);
 
 /* the panorama settings that apply_settings() copies into the spectrum: average,
  * scale, auto level, palette, waterfall gain and gamma */
@@ -32,12 +33,6 @@ void sim_spec_settings(const settings_t *s, spec_t *sp);
 
 /* a decoder was picked: move to its frequency and mode in this band (decoder_preset()) */
 void sim_decoder_preset(settings_t *s);
-
-/* one panorama frame in dBm per column, for the current view, at time t_ms */
-void sim_columns(const settings_t *s, const ui_status_t *st, uint32_t t_ms, float *cols);
-
-/* the signal level in the receive passband (dBm) */
-float sim_smeter_dbm(const settings_t *s, uint32_t t_ms);
 
 /* SNR as app/main.c snr_from_columns(): the strongest column in the passband over the
  * panorama's median; 0 with no dial on screen (the audio scope) */

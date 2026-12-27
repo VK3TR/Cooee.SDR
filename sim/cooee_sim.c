@@ -1,11 +1,13 @@
 /* cooee_sim.c: the Cooee SDR screen on the desktop (SDL2).
  *
  * Runs the firmware's own UI code (ui/, the ILI9488 driver, the settings and the band
- * plan) in a window. The mouse is the touch screen, the wheel and the keys are the
- * knobs, as on the browser mirror page. The band is synthetic (sim_radio.c): no audio,
- * no receiver, no decoders. The settings are kept in a file that stands in for the FRAM.
+ * plan) in a window, and its receive DSP (sim_rx.c) on a synthetic band (sim_band.c) or
+ * an I/Q recording, with the audio on the computer's speakers. The mouse is the touch
+ * screen, the wheel and the keys are the knobs, as on the browser mirror page. No
+ * decoders run. The settings are kept in a file that stands in for the FRAM.
  *
- *   build-sim/cooee-sim [--scale N] [--fram FILE] [--shot FILE.bmp --after MS] [--script FILE]
+ *   build-sim/cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]
+ *                       [--shot FILE.bmp --after MS] [--script FILE]
  *
  * --script runs one command a line, then quits (for screenshots and tests; # starts a comment):
  *   wait MS | tap X Y | hold X Y MS | drag X0 Y0 X1 Y1 MS | wheel X Y DETENTS
@@ -30,6 +32,8 @@
 #include "ui.h"
 #include "band_plan.h"
 #include "sim_radio.h"
+#include "sim_rx.h"
+#include "sim_iqfile.h"
 
 #define SPLASH_MS     2000u            /* app/main.c */
 #define SAVE_DELAY_MS 4000u            /* app/main.c: the settings save 4 s after the last change */
@@ -129,11 +133,12 @@ static void apply_settings(void)
         spec_auto_settle(&SP);
     if (CH(decoder) || (CH(zoom) && (zoom_wide(S.zoom) || zoom_wide(S_hw.zoom)))) {
         ui_clear_decodes();
-        if (sim_dec_run(&S) != DEC_OFF) ui_decode_line("simulator: no receiver, so nothing to decode");
+        if (sim_dec_run(&S) != DEC_OFF) ui_decode_line("simulator: the decoders do not run here");
     }
 #undef CH
-    sim_view(&S, &ST, &SP);
+    sim_view(&S, sim_rx_lo(&S), &ST, &SP);
     sim_spec_settings(&S, &SP);
+    sim_rx_apply(&S, s_hw_valid ? &S_hw : NULL);
     if (s_hw_valid && memcmp(&S, &S_saved, sizeof S)) s_changed_at = ST.now_ms ? ST.now_ms : 1;
     S_hw = S; s_hw_valid = true;
 }
@@ -164,7 +169,7 @@ static void do_action(ui_action_t a)
 
 static void hw_fill(void)
 {
-    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver none (synthetic)", "Audio    none", "Decoders none",
+    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver firmware DSP", "Antenna  synthetic band", "Decoders none",
                                                 "Settings file (FRAM)", "", "", "", "" };
     memset(&HW, 0, sizeof HW);
     for (int i = 0; i < UI_HW_ROWS; ++i) snprintf(HW.line[0][i], sizeof HW.line[0][i], "%s", L0[i]);
@@ -195,7 +200,8 @@ static void save_bmp(const char *path)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: cooee-sim [--scale N] [--fram FILE] [--shot FILE.bmp --after MS] [--script FILE]\n");
+    fprintf(stderr, "usage: cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]\n"
+                    "                 [--shot FILE.bmp --after MS] [--script FILE]\n");
     exit(2);
 }
 
@@ -260,12 +266,17 @@ static bool script_touch(uint32_t now, int *x, int *y)
 
 int main(int argc, char **argv)
 {
-    int scale = 2; const char *fram = NULL, *shot = NULL; long after = -1;
+    int scale = 2; const char *fram = NULL, *shot = NULL, *iq = NULL; long after = -1; bool mute = false;
+    uint32_t iq_hz = 0; float iq_gain_db = 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--fram") && i + 1 < argc) fram = argv[++i];
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--mute")) mute = true;
+        else if (!strcmp(argv[i], "--iq") && i + 1 < argc) iq = argv[++i];
+        else if (!strcmp(argv[i], "--iq-hz") && i + 1 < argc) iq_hz = (uint32_t)strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--iq-gain") && i + 1 < argc) iq_gain_db = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) {
             if (!(s_script = fopen(argv[++i], "r"))) { fprintf(stderr, "cooee-sim: %s: %s\n", argv[i], strerror(errno)); return 2; }
         }
@@ -273,7 +284,25 @@ int main(int argc, char **argv)
     }
     if (scale < 1 || scale > 6 || (shot && after < 0)) usage();
 
+    sim_rx_init();
+    if (iq) {
+        char err[300];
+        sim_iqfile_t *f = sim_iqfile_open(iq, err, sizeof err);
+        if (!f) { fprintf(stderr, "cooee-sim: %s\n", err); return 2; }
+        if (!iq_hz) iq_hz = sim_iqfile_name_hz(iq);
+        if (!iq_hz) { fprintf(stderr, "cooee-sim: give the recording's centre frequency with --iq-hz (none in its name)\n"); return 2; }
+        sim_rx_use_file(f, iq_hz, powf(10.0f, iq_gain_db / 20.0f));
+        printf("recording: %s, %u Hz, %.1f s, centre %u Hz\n", iq, sim_iqfile_rate(f), sim_iqfile_seconds(f), iq_hz);
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { fprintf(stderr, "cooee-sim: SDL: %s\n", SDL_GetError()); return 1; }
+    /* the audio: 16 kHz stereo float, as the receive chain gives it (SDL converts for the device) */
+    SDL_AudioDeviceID audio = 0;
+    if (!mute && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+        SDL_AudioSpec want = { .freq = 16000, .format = AUDIO_F32SYS, .channels = 2, .samples = 512 }, have;
+        audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+        if (audio) SDL_PauseAudioDevice(audio, 0);
+        else fprintf(stderr, "cooee-sim: no audio (%s); running silent\n", SDL_GetError());
+    }
     SDL_Window *win = s_win = SDL_CreateWindow("Cooee SDR simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        LCD_W * scale, LCD_H * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
@@ -283,6 +312,7 @@ int main(int argc, char **argv)
 
     fram_open(fram);
     const set_load_t ld = settings_load(&S, fram_rd);
+    if (iq) S.freq_hz = iq_hz + 3000u;                  /* start inside the recording */
     printf("settings: %s (%s)\n", ld == SET_LOADED ? "loaded" : "defaults", s_fram_path);
     S_saved = S;
 
@@ -301,6 +331,9 @@ int main(int argc, char **argv)
     bool mouse_down = false, quit = false;
     int mx = 0, my = 0;
     uint32_t last_spec = 0, last_status = 0, last_touch = 0, wf_skip = 0;
+    /* the radio's own clock: I/Q frames made so far, from the UTC second of day at the start */
+    const double t_start = (double)(utc_ms() % 86400000) / 1000.0;
+    uint64_t frames_done = 0;
     bool hw_shown = false; uint32_t hw_at = 0;
     while (!quit) {
         const uint32_t now = SDL_GetTicks() - t0 + 1;
@@ -369,11 +402,25 @@ int main(int argc, char **argv)
         ST.dirty_settings = memcmp(&S, &S_saved, sizeof S) != 0;
         if (splash && now >= SPLASH_MS) { splash = false; ui_splash_end(); }
 
+        /* the receiver: blocks of I/Q through the DSP, paced by the audio device (about 150 ms queued),
+         * or by the wall clock when there is no audio */
+        for (int k = 0; k < 40; ++k) {
+            if (audio ? SDL_GetQueuedAudioSize(audio) >= 16000u * 8u * 15u / 100u
+                      : frames_done >= (uint64_t)(now - 1) * 160u) break;
+            static float l[SIM_RX_AUDIO_MAX], r[SIM_RX_AUDIO_MAX], lr[2 * SIM_RX_AUDIO_MAX];
+            const size_t n = sim_rx_block(&S, t_start + (double)frames_done / 160000.0, l, r);
+            frames_done += SIM_RX_FRAMES;
+            if (audio) {
+                for (size_t i = 0; i < n; ++i) { lr[2 * i] = l[i]; lr[2 * i + 1] = r[i]; }
+                SDL_QueueAudio(audio, lr, (Uint32)(n * 2 * sizeof lr[0]));
+            }
+        }
+
         /* the panorama, about 10 a second ("WTF delay" skips waterfall rows) */
         if (now - last_spec >= 100) {
             static float cols[SPEC_W];
             last_spec = now;
-            sim_columns(&S, &ST, (uint32_t)(utc_ms() % 86400000), cols);
+            sim_rx_columns(&S, &SP, t_start + (double)frames_done / 160000.0, cols);
             if (wf_skip++ >= S.wtf_delay) { spec_push(&SP, cols); wf_skip = 0; ui_spectrum_updated(); }
             if (!zoom_wide(S.zoom)) ST.snr_db = sim_snr_db(&SP, cols);   /* wide: held, as on the radio */
             sim_spec_settings(&S, &SP);
@@ -381,7 +428,7 @@ int main(int argc, char **argv)
         if (now - last_status >= 250) {
             last_status = now;
             ST.utc_ms = utc_ms();
-            ST.smeter_dbm = sim_smeter_dbm(&S, (uint32_t)(ST.utc_ms % 86400000));
+            sim_rx_status(&S, &ST);
         }
         {   /* HARD > HW Status */
             const bool sh = ui_hw_shown();
@@ -406,6 +453,7 @@ int main(int argc, char **argv)
         SDL_Delay(10);
     }
     if (memcmp(&S, &S_saved, sizeof S)) save_settings("quit");
+    if (audio) SDL_CloseAudioDevice(audio);
     SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
     return 0;
 }

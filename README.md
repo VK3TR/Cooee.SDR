@@ -459,9 +459,10 @@ make settime      # set the radio's clock and date from the PC
 make sim          # the screen on the desktop: build-sim/cooee-sim (needs SDL2)
 ```
 
-**Desktop simulator:** `make sim` builds the radio's own screen and menus as a desktop
-program. The mouse is the touch screen; the wheel and the arrow keys are the knobs. The
-band is synthetic: there is no audio and nothing is decoded. See `docs/SIMULATOR.md`.
+**Desktop simulator:** `make sim` builds the radio's own screen, menus and receive DSP
+as a desktop program, with the audio on the computer's speakers. The mouse is the touch
+screen; the wheel and the arrow keys are the knobs. The I/Q comes from a synthetic band
+or an I/Q recording (WAV). The decoders do not run. See `docs/SIMULATOR.md`.
 
 **First flash from stock:** switch the radio off. Hold the volume-knob button, connect
 USB, press the power button, then release the knob. Then run `make flash-dfu`.
@@ -483,7 +484,7 @@ ui/         graphics, fonts, spectrum/waterfall, screens and menus, console,
 decoders/   FT8/FT4, WSPR, CW, RTTY, NAVTEX, WEFAX, RS41, iMet-4, SRS-C50, Horus, APRS, AIS, POCSAG, SSTV, M17,
             ISM (433.92 MHz OOK), LoRa/Meshtastic, NCDXF beacons, WWV/WWVH, time sync, geometry
 host/       PC tests (make test)
-sim/        desktop simulator of the screen (make sim, SDL2)
+sim/        desktop simulator: screen and receiver (make sim, SDL2)
 web/        browser pages: screen mirror (index.html) and firmware update (flash.html), with their tests
 tools/      filter design, font generation, Unicorn boot test
 third_party/  pinned copies: ft8_lib, TinyUSB, CMSIS (see third_party/VERSIONS.txt)

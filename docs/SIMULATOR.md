@@ -1,8 +1,16 @@
 # Desktop simulator
 
-`make sim` builds `build-sim/cooee-sim`: the radio's screen, menus and settings as a
-desktop program. It runs the firmware's own UI code (`ui/`, the ILI9488 driver, the
-settings and the band plan), so a screen looks and behaves as on the radio.
+`make sim` builds `build-sim/cooee-sim`: the radio's screen, menus, settings and receiver
+as a desktop program. It runs the firmware's own code:
+
+- the UI (`ui/`, the ILI9488 driver, the settings and the band plan), so a screen looks
+  and behaves as on the radio;
+- the receive DSP (`dsp/`): the noise blanker, every demodulator, the notch, WFM stereo
+  and RDS, the NR, AGC, EQ and squelch, the panorama FFT and the 32 kHz tap for the
+  narrow views. The S-meter, the SNR and the overload back-off work as on the radio.
+
+The I/Q comes from a synthetic band, or from a recording. The audio plays on the
+computer's speakers.
 
 ## What it is for
 
@@ -10,14 +18,42 @@ settings and the band plan), so a screen looks and behaves as on the radio.
 - Checking a UI change before flashing.
 - Screenshots for the documentation (`--script`, below).
 
+## The synthetic band
+
+Each signal is a real waveform at a fixed frequency, so you can tune to it, change the
+mode and the filter, and hear it:
+
+| Where | What |
+|---|---|
+| Medium wave (9 kHz steps), the short-wave broadcast bands (5 kHz) | AM stations: music, or talk |
+| 87.7-108 MHz | WFM stations: music with a stereo pilot (no RDS) |
+| The HF amateur bands | CW (Morse "CQ CQ DE SIMxx K", 14-28 WPM) in the first 60 kHz; SSB voices above it (LSB below 10 MHz) |
+| The FT8 and FT4 frequencies | 8-FSK and 4-FSK signals in their slots |
+| 146-148 MHz, 438-440 MHz | NFM voices on 25 kHz channels |
+| Everywhere | a few steady carriers, and noise that rises toward the low bands |
+
+The voices are synthetic: a pitch and its harmonics, shaped by two moving formants, in
+syllables. They sound like speech but have no words. The FT8 and FT4 signals have random
+symbols, not messages. Strong stations can overload the receiver, and the overload
+back-off then lowers the IF gain, as on the radio.
+
+## A recording
+
+```bash
+build-sim/cooee-sim --iq recording.wav --iq-hz 14074000
+```
+
+A two-channel WAV (I left, Q right), 16-bit or 32-bit float, at any sample rate. The
+simulator resamples it to 160 kHz and loops it. The centre frequency comes from
+`--iq-hz`, or from the file name (SDR# style `..._14074000Hz_...`, or `..._14.074MHz...`,
+`..._7074kHz...`). The recording cannot be retuned: its centre stays the LO, and the dial
+moves inside the recorded band (at most +-80 kHz). `--iq-gain DB` scales it.
+
 ## What it does not do
 
-- There is no receiver. The panorama shows a synthetic band: noise, broadcast stations,
-  amateur CW and SSB, and FT8/FT4 tones in their slots. The signals stay at fixed
-  frequencies, so tuning and zooming work as on the radio. The S-meter and SNR follow
-  the synthetic signals.
-- There is no audio, and the decoders do not run. With a decoder on, the text area says
-  so.
+- The decoders do not run. With a decoder on, the text area says so.
+- The synthetic band is not a real band: there is no propagation and no fading, and
+  nothing in it is sent by anyone.
 - Radio timing, RF behaviour and the hardware are not simulated. Test those on a radio.
 
 ## Build
@@ -29,7 +65,7 @@ You need a C compiler, GNU make and SDL2:
 
 ```bash
 make sim
-build-sim/cooee-sim             # window at 2x; --scale 3 for a larger one
+build-sim/cooee-sim             # window at 2x; --scale 3 for a larger one; --mute for no sound
 ```
 
 ## Controls
@@ -87,9 +123,15 @@ SDL_VIDEODRIVER=dummy build-sim/cooee-sim --fram /tmp/sim.bin --script band.txt
 
 ## Tests
 
-`host/test_sim_radio.c` (in `make test`) checks that the simulator gives the UI the same
-spectrum geometry as the firmware (`app/main.c` `retune()`), and that the synthetic band
-stays put when the view moves.
+In `make test`:
+
+- `host/test_sim_radio.c`: the simulator gives the UI the same spectrum geometry as the
+  firmware (`app/main.c` `retune()`), also with a recording's fixed LO.
+- `host/test_sim_rx.c`: the receiver on the synthetic band and on a recording. The
+  S-meter and the panorama read a carrier's level within 3 dB, USB gives the expected
+  note, a CW note follows the Morse keying, an AM station gives its music notes, an SSB
+  voice stays in its passband, the WFM pilot locks and its music comes through, an NFM
+  voice stays in the audio band, and a 48 kHz recording plays at the right pitch.
 
 `make -C sim check` (needs SDL2, no window) clicks MENU, then Display, through real mouse
 events at `--scale 2`, and checks that each one lands where it was aimed.
