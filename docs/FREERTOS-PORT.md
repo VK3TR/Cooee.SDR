@@ -399,89 +399,89 @@ before the rename and say `main`.
 - Image 915,652 B.
 
 
-## 2. Design
+## 2. Design as built (after phase 6, 2026-12-28)
+
+Section 1 records the plan's survey and each phase's measurements as they were. This section and the
+next describe the firmware as it is now.
 
 ### Principles
 
-1. **Leave the interrupt-level DSP alone.** SAI DMA (3), OTG_FS (2) and the encoders (4) stay
-   *above* the kernel. `configMAX_SYSCALL_INTERRUPT_PRIORITY` = 5, so the kernel never masks them
-   and they never call FreeRTOS APIs. Audio timing does not change.
-2. **One heap.** FreeRTOS uses `heap_3` (newlib `malloc`). `__malloc_lock` and `__malloc_unlock`
-   suspend the scheduler. There is no second heap, so the 328 KB FT8 block is still possible.
-3. **Static task stacks** (`configSUPPORT_STATIC_ALLOCATION`), placed on purpose:
-   - DTCM for the tasks and the interrupt stack: the current 18 KB stack is divided up, with no new DTCM;
-   - ITCM (12 KB free) as the fallback for `decode`. AXI is not used, because it would cut into the FT8 heap.
-   - Size each stack from `-fstack-usage` plus a watermark, and check it with
-     `configCHECK_FOR_STACK_OVERFLOW` 2.
-4. **Port:** `portable/GCC/ARM_CM4F`. The H743 core is Cortex-M7 r1p1, so the CM7 r0p1 errata port
-   is not needed. Single-precision FPU, with lazy stacking (FPCCR LSPEN, as now).
-5. **Ticks:** 1 kHz.
-   - `board_millis()` keeps counting in `SysTick_Handler`, which then calls
-     `xPortSysTickHandler()` once the scheduler runs. `board_delay_ms()` and the boot code before the
-     scheduler work as now.
-   - SysTick and PendSV go to priority 15. The USB pump (15) only re-pends.
-6. **The watchdog becomes a supervisor.** A high-priority task kicks the IWDG only when every
-   registered task has checked in within its own deadline. The UI task gets 1 s. A long decode
-   checks in from inside its loop.
-   - The task that missed is written to a RTC backup register before the reset, and `status` shows
-     it. This is the "where did it hang" record that is missing now.
+1. **The interrupt-level DSP is unchanged.** SAI DMA (3), OTG_FS and SysTick (2) and the encoders (4)
+   stay above the kernel (`configMAX_SYSCALL_INTERRUPT_PRIORITY` 5). The kernel never masks them, and
+   they call no FreeRTOS API. Audio timing did not change.
+2. **One heap.** FreeRTOS uses `heap_3` (newlib `malloc`); `__malloc_lock` suspends the scheduler. The
+   FT8 block (about 328 KB contiguous) is still possible: the spare heap during an FT8 decode is about
+   21 KB (23 KB on `main`; the usb task's stack took 1.9 KB).
+3. **Static memory, placed on purpose.** Every stack, control block and mutex is static. DTCM is full
+   (16 B free), so the newer ones are in ITCM (CPU only; none is a DMA buffer) or, for the usb task, AXI.
+   `configCHECK_FOR_STACK_OVERFLOW` 2; sizes come from `-fcallgraph-info=su` worst paths plus radio peaks.
+4. **Port:** `portable/GCC/ARM_CM4F`, FreeRTOS-Kernel V11.1.0, unmodified, compiled `-Os`.
+5. **Tick: 1 kHz, from the board's SysTick.** SysTick stays at priority 2 for `board_millis()`, the UTC
+   clock and USB; each tick pends the kernel tick, a software interrupt (CEC) at priority 15, which
+   catches up if the audio interrupt held it off. No tickless idle (measured in 1i: it would save
+   0.05 % of the CPU and no wake-ups). `board_delay_ms()` sleeps in a task and spins elsewhere.
+6. **The watchdog is a supervisor.** `wdog` kicks the IWDG only while every armed task has checked in
+   within its limit. A miss is recorded in RTC backup registers (task, time, PC, LR) and shown by
+   `status` after the reset. A task waiting for work disarms itself (`rtos_wd_arm`).
+7. **One owner per piece of state.** Only the ui task writes the settings, `s_spec` and the screen.
+   Other tasks send results back through a queue or a ring, or work under a lock (below).
 
-### Tasks
+### Execution contexts
 
-| Task | Priority | Stack (first guess, then measure) | Work |
+| Context | Priority | Stack | Work |
 |---|---|---|---|
-| `wdog` | 6 | 512 B, DTCM | supervisor (above) |
-| `ui` | 4 | about 6 KB, DTCM | knobs, buttons, touch, the power button, console and CAT requests, `apply_settings`, the spectrum FFT and push, the status pass and overload/RF AGC, backlight and haptics, the mirror, `ui_draw`. Wakes every 20 ms or on a notification |
-| `stream` | 3 | about 2 KB, DTCM | drains the decoder audio ring, the 32 kHz and 160 kHz I/Q rings into the streaming decoders; `rtty_work`, `ncdxf_work`, `wwv_work`, `rtc_drift_work`. The SAI interrupt wakes it through a priority-5 software interrupt |
-| `decode` | 2 | about 8 KB, DTCM or ITCM (not AXI: see 1a) | FT8/FT4 and WSPR slot decodes, CW-DEEP and RTTY-DEEP inference. A decode takes about 1.5 s and no longer stops the screen |
-| `log` | 1 | about 1 KB | the 5 s report |
-| idle | 0 | minimal | `__WFI` (`configUSE_TICKLESS_IDLE` 0 at first) |
+| SAI DMA interrupt | NVIC 3 | MSP 7 KB (DTCM) | the receive chain: I/Q, demodulation, AGC, NR, audio out; fills the decoder audio ring, the 32 and 160 kHz I/Q rings, the spectrum snapshot and the wide sweep |
+| encoders, SysTick, OTG | NVIC 4, 2, 2 | MSP | knobs; `board_millis`, the UTC clock, the kernel tick; the USB hardware |
+| kernel tick, USB wake | NVIC 15 | MSP | `xTaskIncrementTick`; wakes the usb task |
+| `wdog` | task 7 | 1 KB, ITCM | the supervisor |
+| `usb` | task 4 | 1.5 KB, AXI | TinyUSB, the console and CAT I/O, the mirror's sends (5a). Commands are queued for the ui task |
+| `strm` | task 3 | 3 KB, ITCM | every streaming decoder: RS41, iMet, C50, POCSAG, M17, ISM, AIS, WWV, MESH from the I/Q rings; CW, RTTY, NAVTEX, NCDXF, WEFAX, SSTV, Horus, APRS and the FT8/FT4/WSPR slot capture from the audio ring (4, 5b). Every 4 ms while there is work, else every 50 ms |
+| `ui` | task 2 | rest of the DTCM stack area, 9,232 B | input, touch, the screen and mirror, console commands, settings and `apply_settings`, the status pass (S-meter, overload back-off), the panorama's scaling and waterfall, decoder results, clock work, the 5 s log |
+| `deco` | task 1 | 8 KB, DTCM | FT8/FT4 and WSPR slot decodes (3) |
+| `pan` | task 1 | 2.5 KB, ITCM | the panorama FFTs: I/Q band, narrow views, audio scope, wide sweeps (6) |
+| idle | task 0 | kernel's | `__WFI`; the core sleeps about 50 % of the time with no decoder |
 
-The USB pump stayed a priority-15 software interrupt until phase 5a, which moved `tud_task` into a
-task (1g).
+Check-in limits while armed: ui 3 s, strm 3 s, usb 3 s, pan 3 s, deco 12 s.
 
-### Shared state: the main risk
+### Shared state
 
-Today `s_set`, `s_st`, `s_spec`, the decoder objects and the UI lists are touched only from the main
-loop and from interrupts. Once they are split across tasks:
-- **Settings:** only `ui` writes `s_set`. Other tasks read a copy taken under a short critical section, or
-  read single fields that are atomic.
-- **Decoder results** (`on_decode`, `on_wspr`, the RTTY/CW text, the SSTV and WEFAX rows) go to the UI
-  through a queue or a ring, never by calling `ui_*` from the decode task.
-- **Decoder start and stop** (`start_decoder` and `*_stop` free memory that another task may be
-  using): `ui` sends a request, and the owning task stops and frees at a safe point.
-- **The log:** a mutex around `rtt_printf`, or one ring per task, because the SPSC ring would
-  otherwise get several writers.
-- **`gfx` and the LCD bus:** only `ui` draws.
+| State | Owner | How other tasks reach it |
+|---|---|---|
+| settings `s_set`, status `s_st`, `s_spec`, the screen | ui | read only, single fields |
+| the I/Q decoders, the audio decoders and their rings | strm, under the recursive mutex `s_iq_mx` | ui takes the lock to make, free, reset, retune them and to read their status (`start_decoder`, `retune`, the 5 s stats) |
+| decoder results | strm → ui | `msg_ring` (4 KB of heap while a decoder runs): the ui runs the same `on_*` handlers on the copy. SSTV and WEFAX write their picture directly and send the changed rows |
+| FT8/FT4 and WSPR results | deco → ui | a queue of 8; `dec_quiesce()` before any decoder change |
+| spectrum FFT statics, the snapshot flags, the wide blocks | pan, under `s_pan_mx` | ui takes it for the `iqshape`/`hoptest` benches, `wide_mem` and a DC relearn. Lock order: `s_pan_mx`, then `s_iq_mx` |
+| the log | any | `rtt_printf` masks interrupts around its ring write; the stream task's log lines go through the results ring |
 
 ## 3. Phases
 
-Each phase ends with these checks:
-- `make`, `make test`, `make smoke` and `make NN=1` pass;
-- image size and `_heap_start` compared with `main`;
-- a check on the radio, then a power-on and a battery-disconnect test.
+Each phase ended with these checks: `make`, `make test`, `make smoke` (it stops at
+`vTaskStartScheduler`); image size and `_heap_start` against `main`; a check on the radio; then a
+power-on and a battery-disconnect test by the maintainer.
 
-No phase is called good without them.
-
-| Phase | Change | Done when |
+| Phase | Change | Result |
 |---|---|---|
-| 0. Baseline | On `main`: record the FT8 and WSPR decode times; the UI stall during a decode (knob to screen, with the mirror); the DSP load; the peak stack; image and heap; console latency. Add `-fstack-usage` for the stack sizes | a table to compare against |
-| 1. Kernel only | Vendor FreeRTOS-Kernel V11.1.0 (only the files used) into `third_party/` with `VERSIONS.txt`; `FreeRTOSConfig.h`; SysTick sharing; malloc locks; the whole current loop runs as one task; smoke stops at `vTaskStartScheduler` | the radio behaves exactly as `main`; flash grows by less than 12 KB; no DTCM growth; FT8 heap unchanged |
-| 2. Supervisor | `wdog` task with check-ins; the hang record in a backup register and in `status`; the bench busy-waits become `vTaskDelay` | a forced hang (console test command) resets the radio and names the task |
-| 3. Decode task | FT8/FT4/WSPR decodes and the NN inference move to `decode`; the results queue | during an FT8 decode the knobs, touch and waterfall keep working (mirror timing); decode counts on recorded slots are the same as `main` |
-| 4. Stream task | the ring drains move to `stream`, woken from the SAI interrupt; ring overruns logged | no new overruns in RS41, AIS, mesh or POCSAG on the bench; CPU load the same or lower |
-| 5. Out of the main loop | 5a `tud_task` as a task (1g); 5b the audio decoders in the stream task (1h); 5c tickless idle, measured and left out (1i) | the main loop only does the UI; no new losses; CPU the same or lower |
-| 6. Panorama task | the panorama FFTs in a `pan` task (1k) | every view draws; no slower input; CPU the same or lower |
+| 0. Baseline | measurements on `main` | 1a |
+| 1. Kernel only | FreeRTOS V11.1.0; the whole loop as one task | done (1b) |
+| 2. Supervisor | `wdog` with check-ins and the hang record | done (1c) |
+| 3. Decode task | FT8/FT4/WSPR decodes in `deco`; LCD DMA sleeps | done (1d): no more 1-4 s freezes |
+| 4. Stream task | ring-loss logging; the I/Q decoders in `strm` | done (1e, 1f) |
+| 5a. USB task | `tud_task` in `usb` | done (1g) |
+| 5b. Audio decoders | the audio-ring decoders in `strm` | done (1h) |
+| 5c. Tickless idle | measured | left out (1i) |
+| 6. Panorama task | the FFTs in `pan` | done (1k) |
 
-Phases 1 and 2 are not visible to the user. Phase 3 is the first real improvement: the
-screen no longer freezes for 1.5 s every 15 s while FT8 runs.
+## 4. Open points
 
-## 4. Open questions
+Answered: the stack placement (above); `board_delay_ms` after the scheduler starts (it sleeps in a
+task, 2026-12-28); the smoke test (it stops at `vTaskStartScheduler`).
 
-- **Stack placement.** DTCM has about 2 KB free, so the `ui` stack must come out of the current
-  16 KB. If the measured `ui` and interrupt peak is over about 12 KB, use AXI (cached, slightly
-  slower) or the 12 KB of free ITCM. ITCM is only safe if no DMA buffer is ever on that stack.
-- **`board_delay_ms` after the scheduler starts.** Calls in drivers (codec, touch reset,
-  `power_off_ar`) must become `vTaskDelay` there, or stay as short busy-waits.
-- **Smoke test.** Unicorn cannot run the PendSV and SVC context switch reliably. Plan: the smoke checks
-  stop at `vTaskStartScheduler`, which still covers all of the hardware set-up.
+Still open:
+- **Memory.** DTCM has 16 B free, ITCM about 850 B, D2 5.1 KB, D3 1.7 KB; FT8's spare heap is about
+  21 KB. A new feature needs RAM found elsewhere first.
+- **A decoder change during a WSPR decode** waits for the decode to run out (up to about 3 s). WSPR has
+  no abort hook.
+- **`rtc_read_ms()`** can read a stale date (minor, found during the clock work).
+- **Not yet tested on the port with real traffic:** SSTV and WEFAX pictures, Horus, APRS, the sondes,
+  M17; WFM stereo and the RDS clock; CAT with a logging program; the web pages; LCD sleep and the beeps.
