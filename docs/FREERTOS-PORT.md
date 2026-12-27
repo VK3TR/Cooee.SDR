@@ -363,6 +363,14 @@ only about 50 %. It now ends with `asleep N%`, the rest of the window. Its `idle
 task awake, which means the interrupts that land while the idle task is current.
 
 
+## 1j. The main task is now "ui" (2026-12-28)
+
+After phase 5 the main loop does only the UI work (knobs, touch, the screen, the console, settings and
+the decoders' results), so its task is now named `ui`: in the `tasks:` CPU line, the `status` stack
+line, a hang record (`task ui no check-in`) and `hangtest 1`. The measurements above were taken
+before the rename and say `main`.
+
+
 ## 2. Design
 
 ### Principles

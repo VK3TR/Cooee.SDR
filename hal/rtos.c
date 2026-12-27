@@ -8,7 +8,7 @@
  *
  * Stacks: the DTCM stack area (_ebss .. _estack, about 18 KB, the bare-metal firmware's one
  * stack) is divided: the top RTOS_MSP_BYTES stay the main stack (MSP: the boot code, then all
- * interrupts), the rest below is the main task's stack. No RAM moves.
+ * interrupts), the rest below is the stack of the task rtos_start() makes ("ui", the main loop). No RAM moves.
  *
  * Heap: newlib malloc (AXI SRAM, hal/syscalls.c) stays the only heap; __malloc_lock
  * suspends the scheduler so tasks can share it. The kernel itself allocates nothing.
@@ -40,10 +40,10 @@ static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
 
 /* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
-#define CPU_SLOTS 7                 /* main, three added tasks (rtos_task_add), wdog, idle, other */
+#define CPU_SLOTS 7                 /* ui (the main loop), three added tasks (rtos_task_add), wdog, idle, other */
 static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
 static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
-static const char *s_cpu_name[CPU_SLOTS] = { "main", "-", "-", "-", "wdog", "idle", "other" };
+static const char *s_cpu_name[CPU_SLOTS] = { "ui", "-", "-", "-", "wdog", "idle", "other" };
 void rtos_trace_in(void) { s_cpu_at = DWT->CYCCNT; }
 void rtos_trace_out(void)
 {
@@ -227,7 +227,7 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
 
 uint32_t rtos_msp_floor(void) { return (uint32_t)(uintptr_t)s_msp_floor; }
 
-/* the main task's stack: bytes used at most, and its size */
+/* the stack of the task rtos_start() makes ("ui"): bytes used at most, and its size */
 uint32_t rtos_task_stack_used(void)
 {
     if (!s_main) return 0;

@@ -16,7 +16,7 @@ const char CONSOLE_HELP[] =
     "  tone on|off   1 kHz test tone to the codec instead of the receiver audio\r\n"
     "  spk on|off    speaker amplifier enable (PE1)\r\n"
     "  ar            play the power-off AR prosign on the speaker (no power-off)\r\n"
-    "  hangtest 1|2|3  bench: hang the main task (1), with interrupts off (2), or the stream task (3); the watchdog resets\r\n"
+    "  hangtest 1|2|3  bench: hang the ui task (1), with interrupts off (2), or the stream task (3); the watchdog resets\r\n"
     "  emi N         bench: 1 touch hibernated, 2/4/6 display SPI /4 /8 /16, 8 no drawing,\r\n"
     "                16 panel asleep, 32 backlight off, 64 PWM 62.5 kHz (stock), 128 PWM 250 Hz\r\n"
     "  codec R V     write codec register R (0..79) = V (0..0x1ff); 0x.. accepted\r\n"

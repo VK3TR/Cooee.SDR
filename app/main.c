@@ -2527,7 +2527,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu, usb task %lu of %lu bytes used at most\n",
+        rtt_printf("stack: interrupts %lu of %lu bytes, ui task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu, usb task %lu of %lu bytes used at most\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
                    (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
                    (unsigned long)(sizeof s_dect_stack - uxTaskGetStackHighWaterMark(s_dect) * sizeof(StackType_t)),
@@ -2571,7 +2571,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
             s_strm_hang = true;
             return;
         }
-        rtt_printf("hangtest %ld: the main task stops %s; reset in about 8 s\n", (long)ra,
+        rtt_printf("hangtest %ld: the ui task stops %s; reset in about 8 s\n", (long)ra,
                    ra == 2 ? "with interrupts off (the IWDG alone resets: no record)" : "(the supervisor records it)");
         const uint32_t t0 = board_millis();
         while (board_millis() - t0 < 300u) {}         /* the USB pump sends the line meanwhile */
@@ -2728,11 +2728,11 @@ static void hw_fill(uint32_t now)
     hwl(R[8], "Uptime   %luh %02lum %02lus", (unsigned long)(up / 3600u), (unsigned long)(up / 60u % 60u), (unsigned long)(up % 60u));
 }
 
-/* main() hands these to the main task (FreeRTOS: main's own stack frame is gone by then) */
+/* main() hands these to the ui task (FreeRTOS: main's own stack frame is gone by then) */
 static bool s_boot_tid;
 static ft6x36_info_t s_boot_ti;
 static uint32_t s_boot_splash_at;
-static void main_task(void *arg);
+static void ui_task(void *arg);
 
 int main(void)
 {
@@ -2891,7 +2891,7 @@ int main(void)
     s_iq_mx = xSemaphoreCreateRecursiveMutexStatic(&s_iq_mx_buf);
     s_strm = rtos_task_add(stream_task, "strm", 3, s_strm_stack, sizeof s_strm_stack, &s_strm_tcb, 3000u, true);
     usb_task_start();
-    rtos_start(main_task, "main", 2);
+    rtos_start(ui_task, "ui", 2);   /* the main loop: what is left there is the UI */
 }
 
 /* the decoder audio ring (2 s) into the decoder that runs: s_strm_dec (see its declaration) */
@@ -3005,7 +3005,7 @@ static void ring_loss_report(void)
     if (e) rtt_printf("decoder results dropped in 5 s: %lu (the stream task's buffer was full)\n", (unsigned long)e);
 }
 
-static void main_task(void *arg)
+static void ui_task(void *arg)
 {
     (void)arg;
     bool tid = s_boot_tid; ft6x36_info_t ti = s_boot_ti;
