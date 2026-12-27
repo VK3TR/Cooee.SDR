@@ -25,6 +25,7 @@
 #include "task.h"
 #include <reent.h>
 #include <stdio.h>
+#include "task_name.h"
 
 #define KTICK_IRQn       CEC_IRQn
 #define KTICK_IRQHandler CEC_IRQHandler
@@ -120,9 +121,9 @@ static void wd_task(void *arg)
         for (int i = 0; i < s_wd_n; ++i) {
             const uint32_t late = now - s_wd[i].seen;
             if (s_wd[i].armed && late > s_wd[i].limit_ms) {
-                uint32_t pc, lr, n = 0;
+                uint32_t pc, lr;
                 wd_task_pc(s_wd[i].tcb, &pc, &lr);
-                for (int k = 0; k < 4 && s_wd[i].name[k]; ++k) n |= (uint32_t)(uint8_t)s_wd[i].name[k] << (8 * k);
+                const uint32_t n = task_name_pack(s_wd[i].name);
                 fault_task_hang(n, late, pc, lr);          /* records and resets */
             }
         }
@@ -207,9 +208,7 @@ void __malloc_unlock(struct _reent *r) { (void)r; if (xTaskGetSchedulerState() !
 void vApplicationStackOverflowHook(TaskHandle_t t, char *name)
 {
     (void)t;
-    uint32_t n = 0;
-    for (int i = 0; i < 4 && name[i]; ++i) n |= (uint32_t)(uint8_t)name[i] << (8 * i);
-    fault_rtos(FAULT_RTOS_STACK, n, 0);
+    fault_rtos(FAULT_RTOS_STACK, task_name_pack(name), 0);
 }
 
 void vApplicationGetIdleTaskMemory(StaticTask_t **tcb, StackType_t **stack, configSTACK_DEPTH_TYPE *depth)

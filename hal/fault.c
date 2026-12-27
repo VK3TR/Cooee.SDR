@@ -10,6 +10,7 @@
  * Bench 2026-12-12: the radio hung once (no USB task, no CAT reply) during FT8 with
  * the default handler's endless loop; it needed a power cycle. This makes the next
  * one reset itself and say where it happened. */
+#include "task_name.h"
 #include "hal.h"
 #include <stdio.h>
 
@@ -89,16 +90,14 @@ const char *fault_report(void)
         RTC->BKP2R = 0;
         s_crashed = true;
     } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_HANG) {
-        const uint32_t n = RTC->BKP5R;
-        snprintf(s_why, sizeof s_why, "last reset: HANG, task %c%c%c%c no check-in for %lu ms, at PC %08lx LR %08lx",
-                 (int)(n & 0x7f), (int)((n >> 8) & 0x7f), (int)((n >> 16) & 0x7f), (int)((n >> 24) & 0x7f),
+        char nm[5]; task_name_unpack(RTC->BKP5R, nm);   /* stops at a NUL: "ui" is 2 characters */
+        snprintf(s_why, sizeof s_why, "last reset: HANG, task %s no check-in for %lu ms, at PC %08lx LR %08lx", nm,
                  (unsigned long)RTC->BKP6R, (unsigned long)RTC->BKP3R, (unsigned long)RTC->BKP4R);
         RTC->BKP2R = 0;
         s_crashed = true;
     } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_STACK) {
-        const uint32_t n = RTC->BKP3R;
-        snprintf(s_why, sizeof s_why, "last reset: stack overflow in task %c%c%c%c", (int)(n & 0x7f), (int)((n >> 8) & 0x7f),
-                 (int)((n >> 16) & 0x7f), (int)((n >> 24) & 0x7f));
+        char nm[5]; task_name_unpack(RTC->BKP3R, nm);
+        snprintf(s_why, sizeof s_why, "last reset: stack overflow in task %s", nm);
         RTC->BKP2R = 0;
         s_crashed = true;
     } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC) {

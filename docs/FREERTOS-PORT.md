@@ -370,6 +370,11 @@ the decoders' results), so its task is now named `ui`: in the `tasks:` CPU line,
 line, a hang record (`task ui no check-in`) and `hangtest 1`. The measurements above were taken
 before the rename and say `main`.
 
+The rename showed a bug: the hang and stack-overflow records printed the 4-byte name with `%c%c%c%c`,
+so the NUL after "ui" ended the text and the time, PC and LR were lost (`last reset: HANG, task ui`).
+`hal/task_name.h` now stops at the NUL (host test `test_task_name`). On the radio, `hangtest 1` gives
+`last reset: HANG, task ui no check-in for 3105 ms, at PC 080162a4` (the test's loop, `main.c:2658`).
+
 
 ## 1k. Phase 6 results (the panorama FFTs in their own task, 2026-12-28)
 
