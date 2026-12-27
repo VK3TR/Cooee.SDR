@@ -778,6 +778,11 @@ static int hit_band(int x, int y)
     return -1;
 }
 
+static bool is_decoder_active()
+{
+    return S->mode == DM_WFM || S->decoder != DEC_OFF;
+}
+
 static ui_action_t tap_band(int x, int y)
 {
     ui_action_t a = { UIA_NONE, 0 };
@@ -796,7 +801,7 @@ static ui_action_t tap_band(int x, int y)
         if (b->mode == DM_AM && S->mode != DM_AM && !S->am_bc && s_band_tab == 1) settings_am_toggle(S);   /* broadcast: AM BC */
         S->freq_hz = b->hz; S->mode = b->mode;
         uint32_t hz; uint8_t md = S->mode;                       /* a decoder on: its standard frequency in the band */
-        if (S->decoder != DEC_OFF && band_plan_snap(S->decoder, b->hz, &hz, &md)) { S->freq_hz = hz; S->mode = md; }
+        if (is_decoder_active() && band_plan_snap(S->decoder, b->hz, &hz, &md)) { S->freq_hz = hz; S->mode = md; }
         to_main();
         return a;
     }
@@ -1844,7 +1849,7 @@ static void draw_map(bool all)
 /* the decoder text enlarged (a tap on it): the waterfall on the top 20 %, no spectrum and no
  * scale, the text below; another tap puts the normal layout back */
 static bool s_dec_big;
-static bool dec_big(void) { return s_dec_big && S->decoder != DEC_OFF; }
+static bool dec_big(void) { return s_dec_big && is_decoder_active(); }
 
 /* *y_scale is -1 when there is no scale (decoder text enlarged) */
 static int spec_heights(int *hs, int *hw, int *y_spec, int *y_scale, int *y_wf, int *y_dec)
@@ -1856,7 +1861,7 @@ static int spec_heights(int *hs, int *hw, int *y_spec, int *y_scale, int *y_wf, 
         *y_dec = *y_wf + *hw;
         return CONT_H - INFO_H - DEC_BIG_WF;
     }
-    int dec = S->decoder != DEC_OFF ? DEC_LINES * DEC_LH : 0;
+    int dec = is_decoder_active() ? DEC_LINES * DEC_LH : 0;
     int avail = CONT_H - INFO_H - SCALE_H - dec;
     *hs = avail * S->pan_percent / 100;
     *hw = avail - *hs;
@@ -2124,15 +2129,33 @@ static void draw_info(void)
     bool ss = scope_sw_shown();
     const int se = stn_tuned();
     char sn[40] = "";
+    if (S->mode == DM_WFM)
+    {
+        int rds_len = strlen(ST->rds_rt);
+        int last_dec = s_ndec ? (s_ndec - 1) : s_ndec;
+        int dec_len = strlen(s_dec[last_dec]);
+        if(rds_len > 55)
+            rds_len = 55;
+        if((0 != memcmp(s_dec[last_dec], ST->rds_rt, rds_len)) || (dec_len != rds_len) || (s_ndec == 0))
+            ui_decode_line(ST->rds_rt);
+    }
     if (se >= 0) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
-    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, sn);
+    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%04x%d%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", S->mode == DM_WFM ? ST->rds_pi : 0u, S->mode == DM_WFM ? ST->rds_valid : 0, md, s_map_view, ss, sn);
     if (!changed(E_INFO, b)) return;
     gfx_fill(CX, CONT_Y, CW, INFO_H, BG);
     gfx_text(CX + 4, CONT_Y + 1, &font_tiny, z, FG, BG);
     int x = CX + 4 + tiny_w(z) + 10;
     if (dec[0]) { gfx_text(x, CONT_Y + 1, &font_tiny, dec, ST->decoder_busy ? FG : ACC, BG); x += tiny_w(dec) + 10; }
-    if (S->mode == DM_WFM && ST->stereo) { gfx_text(x, CONT_Y + 1, &font_tiny, "STEREO", ACC, BG); x += tiny_w("STEREO") + 10; }
-    if (S->mode == DM_WFM && ST->rds_ps[0]) gfx_text(x, CONT_Y + 1, &font_tiny, ST->rds_ps, AMBER, BG);
+    if (S->mode == DM_WFM)
+    {
+        gfx_text(x, CONT_Y + 1, &font_tiny, ST->stereo?"STEREO":" MONO ", ACC, BG);
+        const uint16_t field_w = tiny_w("STEREO ");
+        x += field_w;
+        snprintf(z, sizeof z, " %04x", (unsigned)ST->rds_pi);
+        gfx_text(x, CONT_Y + 1, &font_tiny, z, ST->rds_valid ? RGB(179, 242, 61) : RGB(128, 128, 128), BG);
+        x += field_w;
+        if (ST->rds_ps[0]) gfx_text(x, CONT_Y + 1, &font_tiny, ST->rds_ps, ST->rds_valid ? AMBER : RGB(128, 128, 128), BG);
+    }
     if (sn[0]) {                                         /* the schedule's name, as far as there is room */
         int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0);
         int room = (right - x) / 7;

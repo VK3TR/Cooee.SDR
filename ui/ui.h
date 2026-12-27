@@ -48,6 +48,8 @@ typedef struct {                   /* live values the UI shows (owned by the app
     const char *decoder_name;      /* label on the MODE-menu decoder tile */
     uint32_t now_ms;
     uint32_t scan_sweep_ms;        /* MONITOR > SCAN: the last sweep's time (0: none yet) */
+    bool     rds_valid;
+    uint16_t  rds_pi;
     char     rds_ps[9];            /* WFM: RDS station name, "" if none */
     char     rds_rt[65];           /* WFM: RDS RadioText */
 } ui_status_t;

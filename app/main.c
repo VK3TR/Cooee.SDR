@@ -593,6 +593,7 @@ static void retune(void)
     s_real_lo = real;
     siq_set_shifts();
     iq_lock();                                       /* the stream task runs these decoders */
+    if (s_set.mode == DM_WFM) rds_reset((rds_t *)rx_rds(&s_rx));
     if (s_rs41) rs41_rx_reset(s_rs41);
     if (s_imet) imet_rx_reset(s_imet);
     if (s_c50) c50_rx_reset(s_c50);
@@ -3653,9 +3654,17 @@ static void ui_task(void *arg)
             s_st.agc_gain_db = audio_proc_agc_db(&s_ap);
             s_st.squelch_open = audio_proc_open(&s_ap);
             s_st.stereo = s_set.mode == DM_WFM && rx_stereo_pilot(&s_rx);
-            if (s_set.mode == DM_WFM && rds_synced(rx_rds(&s_rx))) {
-                snprintf(s_st.rds_ps, sizeof s_st.rds_ps, "%s", rds_ps(rx_rds(&s_rx)));
-                snprintf(s_st.rds_rt, sizeof s_st.rds_rt, "%s", rds_rt(rx_rds(&s_rx)));
+            if (s_set.mode == DM_WFM)
+            {
+                s_st.rds_pi = rds_pi(rx_rds(&s_rx));
+                if (rds_synced(rx_rds(&s_rx)))
+                {
+                    snprintf(s_st.rds_ps, sizeof s_st.rds_ps, "%s", rds_ps(rx_rds(&s_rx)));
+                    snprintf(s_st.rds_rt, sizeof s_st.rds_rt, "%s", rds_rt(rx_rds(&s_rx)));
+                    s_st.rds_valid = 1;
+                }else{
+                    s_st.rds_valid = 0;
+                }
             } else s_st.rds_ps[0] = s_st.rds_rt[0] = 0;
             s_st.dirty_settings = memcmp(&s_set, &s_saved, sizeof s_set) != 0;
             static const int TSM[DM_COUNT] = { 5, 1, 2, 4, 4, 3, 5 };

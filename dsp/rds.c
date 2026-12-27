@@ -48,7 +48,8 @@ void rds_reset(rds_t *s)
     s->rt_len = -1;
     memset(s->ps, ' ', 8);
     memset(s->ps_buf, ' ', 8);
-    memset(s->rt_buf, ' ', 64);
+    memset(s->rt_buf, 0, 65);
+    memset(s->rt, 0, 65);
 }
 
 void rds_init(rds_t *s)
@@ -73,39 +74,29 @@ static void ps_put(rds_t *s, unsigned seg, char a, char b, int clean)
     s->ps_mask |= (uint8_t)(1u << seg);
 }
 
-static void rt_store(rds_t *s, int pos, unsigned c)
+static void rt_check_complete(rds_t *s)
 {
-    if (c == 0x0D) { if (s->rt_len < 0 || pos < s->rt_len) s->rt_len = pos; return; }
-    s->rt_buf[pos] = rds_char(c);
-}
-
-/* RadioText segment of n (2 or 4) characters: same rule as ps_put; a repaired segment with a CR in it is ignored */
-static void rt_seg(rds_t *s, unsigned seg, const unsigned *c, int n, int clean)
-{
-    char t[4]; int cr = 0;
-    for (int i = 0; i < n; ++i) { if (c[i] == 0x0Du) cr = 1; t[i] = rds_char(c[i]); }
-    if (!clean && cr) return;
-    const int p = (int)seg * n;
-    const int same = !cr && ((s->rt_mask >> seg) & 1u) && memcmp(&s->rt_buf[p], t, (size_t)n) == 0;
-    for (int i = 0; i < n; ++i) rt_store(s, p + i, c[i]);
-    if (clean || same) s->rt_conf |= 1u << seg; else s->rt_conf &= ~(1u << seg);
-    s->rt_mask |= 1u << seg;
-}
-
-static void rt_check_complete(rds_t *s, int chars_per_seg)
-{
-    int len = 16 * chars_per_seg, nseg = 16;
-    if (s->rt_len >= 0 && s->rt_len < len) {          /* CR seen: need up to its segment */
-        len = s->rt_len;
-        nseg = s->rt_len / chars_per_seg + 1;
+    int found = 0;
+    for(int k = sizeof(s->rt_buf) - 2 ; k >= 0; k--)
+    {
+        if(s->rt_buf[k] == 10 || s->rt_buf[k] == 13)
+        {
+            s->rt[k] = 0;
+            found = 1;
+            s->rt_len = k;
+            continue;
+        }
+        if(s->rt_buf[k] != 0)
+            found = 1;
+        if(found)
+        {
+            if(s->rt_buf[k] == 0)
+                s->rt[k] = ' ';
+            else
+                s->rt[k] = s->rt_buf[k];
+        }else
+            s->rt[k] = 0;
     }
-    uint32_t need = (1u << nseg) - 1u;
-    if ((s->rt_mask & need) != need || (s->rt_conf & need) != need) return;
-    char tmp[65];
-    memcpy(tmp, s->rt_buf, (size_t)len);
-    while (len > 0 && tmp[len - 1] == ' ') --len;      /* trailing padding */
-    tmp[len] = 0;
-    if (strcmp(tmp, s->rt) != 0) { memcpy(s->rt, tmp, (size_t)len + 1); s->seq++; }
 }
 
 static void decode_group(rds_t *s)
@@ -143,19 +134,19 @@ static void decode_group(rds_t *s)
         int ab = (g[1] >> 4) & 1u;
         unsigned seg = g[1] & 0xFu;
         if (ab != s->rt_ab) {                          /* A/B flag toggled: new text */
-            if (s->rt_ab >= 0) memset(s->rt_buf, ' ', 64);
+            if (s->rt_ab >= 0) memset(s->rt_buf, 0, sizeof(s->rt_buf));
             s->rt_ab = ab; s->rt_mask = 0; s->rt_conf = 0; s->rt_len = -1;
         }
         if (!ver_b) {
             if (!ok[2] || !ok[3]) return;
-            const unsigned c4[4] = { g[2] >> 8, g[2] & 0xFFu, g[3] >> 8, g[3] & 0xFFu };
-            rt_seg(s, seg, c4, 4, ok[2] == 1 && ok[3] == 1);
-            rt_check_complete(s, 4);
+            const uint8_t c4[4] = { g[2] >> 8, g[2] & 0xFFu, g[3] >> 8, g[3] & 0xFFu };
+            memcpy(&s->rt_buf[seg<<2],c4,4);
+            rt_check_complete(s);
         } else {
             if (!ok[3]) return;
-            const unsigned c2[2] = { g[3] >> 8, g[3] & 0xFFu };
-            rt_seg(s, seg, c2, 2, ok[3] == 1);
-            rt_check_complete(s, 2);
+            const uint8_t c2[2] = { g[3] >> 8, g[3] & 0xFFu };
+            memcpy(&s->rt_buf[seg<<1],c2,2);
+            rt_check_complete(s);
         }
     }
 }
