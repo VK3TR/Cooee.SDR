@@ -237,7 +237,53 @@ normally, with no faults.
 Ring depths: decoder audio 2 s, 32 kHz I/Q 256 ms, 160 kHz I/Q 102 ms. The main loop's worst reply
 in phase 3 was 34-48 ms. The one loss was probably the screen mirror: it waits up to 50 ms a frame
 for USB room inside the main loop (907 ms of waiting in that 5 s window). Moving the streaming
-decoders to their own task is not done yet (see the open decision in the phase table).
+decoders to their own task followed (1f).
+
+## 1f. Phase 4 results (the stream task, 2026-12-28)
+
+**What changed**
+- The **stream task** ("strm", priority 3, above the main loop at 2) drains the 32 kHz and 160 kHz I/Q
+  rings into RS41, iMet, C50, POCSAG, M17, ISM, AIS, WWV and MESH every 4 ms. A slow pass of the main
+  loop (a redraw, the screen mirror waiting for USB, a long console reply) no longer holds them up.
+- The decoders on the 2 s audio ring (CW, RTTY, NAVTEX, SSTV, WEFAX, APRS, Horus, NCDXF, the FT8/WSPR
+  slot buffers) stay in the main loop: their ring is 20 times deeper, and moving them would add their
+  callbacks (SSTV and WEFAX picture rows among them) to the shared state for no gain.
+- **Shared state.** A recursive mutex guards the I/Q decoders and their rings. The stream task holds it
+  while it drains; the main loop takes it wherever it makes, frees, resets or retunes them
+  (`start_decoder`, `retune`, `siq_open`/`siq_stop`, the WWV clock step, the 5 s stats). Priority
+  inheritance lifts the main loop while the stream task waits. `start_decoder` takes it after
+  `dec_quiesce()`, so a WSPR decode running out never holds up the stream task.
+- **Results.** The decoders' callbacks run in the stream task. They copy the result into a ring
+  (`app/msg_ring.c`, 4 KB of heap only while an I/Q decoder runs; one producer, one consumer) and the
+  main loop runs the same `on_*` handlers on the copy. The screen, the map, the clock and the log stay
+  the main loop's. MESH's payload pointer is carried as bytes after the packet. A full ring drops the
+  result and the 5 s log says so. `host/test_msg_ring` tests the ring, with a two-thread run under the
+  thread sanitizer (2 million messages: none damaged or out of order).
+- The stream task's stack is 3 KB in ITCM. Static analysis gives 1,232 B (ISM), but 1,728 B was
+  measured (interrupt frames land on a task's stack; calls through pointers): 2 KB was too tight. The
+  32 kHz read buffer went from 512 to 256 samples to pay for it in ITCM. DTCM grew 544 B (the task's
+  control block, the mutex), which comes off the main task's stack: 9,352 B (peak 3,596 B; static worst
+  6,336 B, the `iqshape` bench).
+- Per-task CPU in the 5 s log now has a slot for each task (`main, deco, strm, wdog, idle, other`).
+- `hangtest 3` stops the stream task's check-ins: `last reset: HANG, task strm no check-in for 3050 ms,
+  at PC 0805efa2` (`vTaskDelay`, where the test parks it).
+
+**Measured on the radio** (3 min per decoder, VHF/UHF antenna, screen mirror running)
+
+| Decoder | Traffic | Lost | Results dropped | main / strm CPU |
+|---|---|---|---|---|
+| ISM | 14 sensor readings | 0 | 0 | 23 % / 2.6 % |
+| POCSAG | 19 messages | 0 | 0 | 24 % / 2.4 % |
+| APRS | none heard | 0 | 0 | 27 % / 0.2 % |
+| AIS | 143 messages | 0 | 0 | 24 % / 7.3 % |
+| MESH | none heard | 0 (6,144 once in phase 4a) | 0 | 20 % / 22.1 % (was 50 % in main) |
+
+Main loop reply during MESH: max 7 ms; during AIS: max 12 ms (latency probe, 60 s each). The MESH
+buffer did not need doubling. Image 913,596 B; `_heap_start` unchanged.
+WWV (HF antenna, 10 MHz): seconds locked and bits on the screen through the results ring; no full
+time decode (the station heard was probably Brazil's, not WWV). Power cycles, with a battery
+disconnect: starts every time.
+
 
 ## 2. Design
 

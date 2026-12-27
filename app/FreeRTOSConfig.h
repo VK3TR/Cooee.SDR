@@ -26,8 +26,8 @@ void fault_rtos_assert(const char *file, int line);
 #define configIDLE_SHOULD_YIELD                 1
 #define configUSE_TASK_NOTIFICATIONS            1
 #define configTASK_NOTIFICATION_ARRAY_ENTRIES   1
-#define configUSE_MUTEXES                       0             /* none used yet */
-#define configUSE_RECURSIVE_MUTEXES             0
+#define configUSE_MUTEXES                       1             /* the I/Q decoders lock (app/main.c, phase 4) */
+#define configUSE_RECURSIVE_MUTEXES             1
 #define configUSE_COUNTING_SEMAPHORES           0
 #define configQUEUE_REGISTRY_SIZE               0
 #define configUSE_QUEUE_SETS                    0

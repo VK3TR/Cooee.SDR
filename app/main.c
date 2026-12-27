@@ -78,6 +78,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
+#include "semphr.h"
+#include "msg_ring.h"
 
 #define SPLASH_MS 2000u                   /* "Cooee SDR" splash at boot and on wake */
 
@@ -518,6 +520,8 @@ static void spec_scale(void)
     s_spec.range_db = s_set.fft_scale; s_spec.ref_db = bottom + s_set.fft_scale;
 }
 
+static void iq_lock(void);
+static void iq_unlock(void);
 static void retune(void)
 {
     wide_cancel();
@@ -537,6 +541,7 @@ static void retune(void)
     rx_set_shift(&s_rx, (float)((int64_t)dial - real));
     s_real_lo = real;
     siq_set_shifts();
+    iq_lock();                                       /* the stream task runs these decoders */
     if (s_rs41) rs41_rx_reset(s_rs41);
     if (s_imet) imet_rx_reset(s_imet);
     if (s_c50) c50_rx_reset(s_c50);
@@ -545,6 +550,7 @@ static void retune(void)
     if (s_ism) ism_rx_reset(s_ism);
     for (int i = 0; i < 2; ++i) if (s_ais[i]) ais_rx_reset(s_ais[i]);
     if (s_mesh) lora_rx_reset(mesh_rx_phy(s_mesh));
+    iq_unlock();
     if (s_sstv) sstv_rx_reset(s_sstv);
     if (s_aprs) aprs_rx_reset(s_aprs);
     if (s_horus) horus_rx_reset(s_horus);
@@ -580,6 +586,52 @@ static void retune(void)
     }
     rtty_guides();
 }
+
+/* ---- the stream task: the I/Q decoders (FreeRTOS port phase 4) ----
+ * RS41, iMet, C50, POCSAG, M17, ISM, AIS, WWV and MESH demodulate from the 32 kHz and 160 kHz I/Q
+ * rings (256 ms and 102 ms deep). The stream task, above the main loop, drains them every 4 ms, so a
+ * slow pass of the main loop (a redraw, the mirror waiting for USB, a long console reply) no longer
+ * makes them lose samples. The decoders on the 2 s audio ring stay in the main loop.
+ * - s_iq_mx (recursive): the stream task holds it while it drains; the main loop takes it wherever it
+ *   makes, frees, resets or retunes those decoders or their rings (start_decoder, retune, siq_open,
+ *   siq_stop, the WWV clock step, the 5 s stats).
+ * - Their callbacks run in the stream task. They copy the result into s_dfr (heap, only while such a
+ *   decoder runs; single producer, single consumer) and the main loop runs the on_* handler on the
+ *   copy (dfr_drain): the screen, the map, the clock and the log stay the main loop's. */
+#define STREAM_POLL_MS 4u
+static StaticSemaphore_t s_iq_mx_buf;
+static SemaphoreHandle_t s_iq_mx;
+static TaskHandle_t s_strm;
+static volatile bool s_strm_hang;     /* hangtest 3 */
+static bool rtos_up(void) { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED; }
+static void iq_lock(void) { if (s_iq_mx && rtos_up()) xSemaphoreTakeRecursive(s_iq_mx, portMAX_DELAY); }
+static void iq_unlock(void) { if (s_iq_mx && rtos_up()) xSemaphoreGiveRecursive(s_iq_mx); }
+static bool in_stream(void) { return s_strm && rtos_up() && xTaskGetCurrentTaskHandle() == s_strm; }
+
+/* the results (app/msg_ring.c): 3 mesh packets (1.15 KB each) or 7 AIS messages */
+#define DFR_BYTES 4096u
+static msg_ring_t s_dfr;
+typedef msg_ring_fn dfr_fn_t;
+static void dfr_put(dfr_fn_t fn, const void *a, uint32_t na, const void *b, uint32_t nb) { msg_ring_put(&s_dfr, fn, a, na, b, nb); }
+static void dfr_drain(void) { msg_ring_drain(&s_dfr); }
+
+/* start_decoder, under s_iq_mx: the old decoder's last results shown, the buffer freed; a new one
+ * when an I/Q decoder runs (freed before the next decoder takes the heap: FT8 needs ~328 KB in one piece) */
+static void dfr_free(void) { dfr_drain(); free(s_dfr.buf); msg_ring_init(&s_dfr, NULL, 0); }
+static void dfr_alloc(void)
+{
+    if (s_dfr.buf) return;
+    void *b = malloc(DFR_BYTES);
+    if (!b) rtt_printf("decoder: no heap for its %u-byte results buffer\n", DFR_BYTES);
+    msg_ring_init(&s_dfr, b, DFR_BYTES);
+}
+
+/* the callbacks the I/Q decoders get: in the stream task, a copy for the main loop; anywhere else
+ * (a reset in retune, before the scheduler) the handler at once, as before */
+#define DFR_STRUCT(name, type) \
+    static void dfh_##name(void *p, uint32_t n) { (void)n; on_##name((const type *)p, NULL); } \
+    static void dfr_##name(const type *v, void *u) \
+    { if (in_stream()) dfr_put(dfh_##name, v, sizeof *v, NULL, 0); else on_##name(v, u); }
 
 static void on_text(const char *t, void *u) { (void)u; ui_decode_text(t); rtt_printf("%s", t); }
 
@@ -775,6 +827,7 @@ static bool horus_start(void)
 static void siq_stop(void)
 {
     if (!s_siq_ring && !s_siq2_ring) return;
+    iq_lock();                                       /* the stream task reads these rings */
     NVIC_DisableIRQ(DMA2_Stream5_IRQn);              /* not inside sonde_iq_process */
     sonde_iq_enable(&s_siq, 0);
     sonde_iq_attach(&s_siq, NULL, 0);
@@ -783,6 +836,7 @@ static void siq_stop(void)
     NVIC_EnableIRQ(DMA2_Stream5_IRQn);
     free(s_siq_ring); s_siq_ring = NULL;
     free(s_siq2_ring); s_siq2_ring = NULL;
+    iq_unlock();
 }
 
 /* The 32 kHz tap is shared by the decoders that use it and the narrow spectrum views
@@ -792,7 +846,15 @@ static void siq_stop(void)
 static bool s_siq_dec, s_siq_spec;
 static uint32_t s_siq_n;                          /* s_siq_ring's length (samples) */
 
+static bool siq_open_locked(bool two, uint32_t n);
 static bool siq_open(bool two, uint32_t n)
+{
+    iq_lock();
+    const bool ok = siq_open_locked(two, n);
+    iq_unlock();
+    return ok;
+}
+static bool siq_open_locked(bool two, uint32_t n)
 {
     siq_stop();
     s_siq_n = n;
@@ -1240,6 +1302,10 @@ static void nn_bench(void)
 }
 #endif
 
+DFR_STRUCT(rs41, rs41_frame_t)
+DFR_STRUCT(imet, imet_frame_t)
+DFR_STRUCT(c50, c50_frame_t)
+
 static void sonde_stop(void)
 {
     rs41_rx_destroy(s_rs41); s_rs41 = NULL;
@@ -1261,9 +1327,9 @@ static bool sonde_start(void)
 {
     sonde_stop();
     bool ok;
-    if (s_set.sonde_type == SONDE_IMET4) ok = (s_imet = imet_rx_create((float)SONDE_IQ_FS_OUT, on_imet, NULL)) != NULL;
-    else if (s_set.sonde_type == SONDE_C50) ok = (s_c50 = c50_rx_create((float)SONDE_IQ_FS_OUT, on_c50, NULL)) != NULL;
-    else ok = (s_rs41 = rs41_rx_create((float)SONDE_IQ_FS_OUT, on_rs41, NULL)) != NULL;
+    if (s_set.sonde_type == SONDE_IMET4) ok = (s_imet = imet_rx_create((float)SONDE_IQ_FS_OUT, dfr_imet, NULL)) != NULL;
+    else if (s_set.sonde_type == SONDE_C50) ok = (s_c50 = c50_rx_create((float)SONDE_IQ_FS_OUT, dfr_c50, NULL)) != NULL;
+    else ok = (s_rs41 = rs41_rx_create((float)SONDE_IQ_FS_OUT, dfr_rs41, NULL)) != NULL;
     if (!ok || !siq_start(false)) { sonde_stop(); return false; }
     return true;
 }
@@ -1518,12 +1584,14 @@ static void on_ais(const ais_msg_t *m, void *u)
     ui_decode_line(line);
 }
 
+DFR_STRUCT(ais, ais_msg_t)
+
 static bool ais_start(void)
 {
     sonde_stop();
     s_ais_names = calloc(AIS_NAMES, sizeof *s_ais_names);
-    s_ais[0] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'A', on_ais, NULL);
-    s_ais[1] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'B', on_ais, NULL);
+    s_ais[0] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'A', dfr_ais, NULL);
+    s_ais[1] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'B', dfr_ais, NULL);
     if (!s_ais_names || !s_ais[0] || !s_ais[1] || !siq_start(true)) { sonde_stop(); return false; }
     rtt_printf("ais: 2 x %lu bytes of heap; dial 162.000 MHz, channels A 161.975 / B 162.025\n",
                (unsigned long)ais_rx_state_size());
@@ -1555,6 +1623,23 @@ static void on_mesh(const mesh_pkt_t *p, void *u)
     ui_decode_line(line);
 }
 
+/* MESH: the payload pointer may point outside the packet (the encrypted bytes): the copy carries the
+ * bytes after the packet, and the handler points the copy at them */
+static void dfh_mesh(void *p, uint32_t n)
+{
+    mesh_pkt_t *m = p;
+    m->payload = n > sizeof *m ? (const uint8_t *)p + sizeof *m : NULL;
+    if (!m->payload) m->payload_len = 0;
+    on_mesh(m, NULL);
+}
+static void dfr_mesh(const mesh_pkt_t *v, void *u)
+{
+    if (!in_stream()) { on_mesh(v, u); return; }
+    int n = v->payload && v->payload_len > 0 ? v->payload_len : 0;
+    if (n > LORA_MAX_PAYLOAD) n = LORA_MAX_PAYLOAD;
+    dfr_put(dfh_mesh, v, sizeof *v, v->payload, (uint32_t)n);
+}
+
 static void mesh_stop(void)
 {
     if (s_wiq_ring) {
@@ -1573,7 +1658,7 @@ static bool mesh_start(void)
     mesh_rx_cfg_t c; mesh_rx_default_cfg(&c);
     c.phy.chan_hz = 0.0f;                             /* the tap shifts the channel centre to 0 Hz */
     s_wiq_ring = malloc(WIQ_RING * sizeof *s_wiq_ring);
-    s_mesh = s_wiq_ring ? mesh_rx_create(&c, on_mesh, NULL) : NULL;
+    s_mesh = s_wiq_ring ? mesh_rx_create(&c, dfr_mesh, NULL) : NULL;
     if (!s_mesh) { mesh_stop(); return false; }
     NVIC_DisableIRQ(DMA2_Stream5_IRQn);
     wide_iq_attach(&s_wiq, s_wiq_ring, WIQ_RING);
@@ -1615,10 +1700,12 @@ static void on_m17(const m17_event_t *e, void *u)
     rtt_printf("M17%s, offset %+.0f Hz, FEC-corrected bits %.1f %%\n", b, (double)e->freq_offset_hz, (double)(e->ber * 100));
 }
 
+DFR_STRUCT(m17, m17_event_t)
+
 static bool m17_start(void)
 {
     sonde_stop();
-    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, on_m17, NULL);
+    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, dfr_m17, NULL);
     if (!s_m17 || !siq_start(false)) { sonde_stop(); return false; }
     rtt_printf("m17: %lu bytes of heap; NFM channel, link setup + packets (no voice yet)\n", (unsigned long)m17_rx_state_size());
     return true;
@@ -1639,11 +1726,17 @@ static void on_ism(const char *line, void *u)
     rtt_printf("ISM %s\n", line);
 }
 
+static void dfh_ism(void *p, uint32_t n) { (void)n; on_ism(p, NULL); }
+static void dfr_ism(const char *line, void *u)
+{
+    if (in_stream()) dfr_put(dfh_ism, line, (uint32_t)strlen(line) + 1u, NULL, 0); else on_ism(line, u);
+}
+
 static bool ism_start(void)
 {
     sonde_stop();
     mesh_stop();
-    s_ism = ism_rx_create((float)SONDE_IQ_FS_OUT, on_ism, NULL);
+    s_ism = ism_rx_create((float)SONDE_IQ_FS_OUT, dfr_ism, NULL);
     if (!s_ism) return false;
     if (s_set.ism_bw == 0) {
         if (!siq_start(false)) { sonde_stop(); return false; }
@@ -1703,7 +1796,7 @@ static void on_wwv_time(const wwv_time_t *t, void *u)
     char line[64];
     if (!s_clock_set || off >= 1000 || off <= -1000) {
         utc_set_ms(utc_now_ms() - off);
-        if (s_wwv) wwv_rx_clock_stepped(s_wwv);
+        iq_lock(); if (s_wwv) wwv_rx_clock_stepped(s_wwv); iq_unlock();   /* the stream task runs it */
         snprintf(line, sizeof line, "clock set from WWV (was %+lld ms off)", (long long)off);
     } else if (off > 20 || off < -20) {
         utc_slew_ms((int32_t)-off);
@@ -1721,12 +1814,25 @@ static void on_wwv_text(const char *line, const char *key, void *u)
     if (key) ui_decode_line_replace(key, line); else ui_decode_line(line);
 }
 
+DFR_STRUCT(wwv_time, wwv_time_t)
+/* WWV text: the line, then the key (when there is one), each with its 0 */
+static void dfh_wwv_text(void *p, uint32_t n)
+{
+    const char *line = p; const size_t l = strlen(line) + 1u;
+    on_wwv_text(line, n > l ? line + l : NULL, NULL);
+}
+static void dfr_wwv_text(const char *line, const char *key, void *u)
+{
+    if (!in_stream()) { on_wwv_text(line, key, u); return; }
+    dfr_put(dfh_wwv_text, line, (uint32_t)strlen(line) + 1u, key, key ? (uint32_t)strlen(key) + 1u : 0u);
+}
+
 static bool wwv_start(void)
 {
     sonde_stop();
     s_wwv = malloc(sizeof *s_wwv);
     if (!s_wwv) return false;
-    wwv_rx_init(s_wwv, on_wwv_time, on_wwv_text, NULL);
+    wwv_rx_init(s_wwv, dfr_wwv_time, dfr_wwv_text, NULL);
     if (!siq_start(false)) { sonde_stop(); return false; }
     return true;
 }
@@ -1740,10 +1846,12 @@ static void wwv_work(void)
     if (strcmp(t, s_st.dec_info)) snprintf(s_st.dec_info, sizeof s_st.dec_info, "%s", t);
 }
 
+DFR_STRUCT(pocsag, pocsag_msg_t)
+
 static bool pocsag_start(void)
 {
     sonde_stop();
-    s_pocsag = pocsag_rx_create((float)SONDE_IQ_FS_OUT, on_pocsag, NULL);
+    s_pocsag = pocsag_rx_create((float)SONDE_IQ_FS_OUT, dfr_pocsag, NULL);
     if (!s_pocsag || !siq_start(false)) { sonde_stop(); return false; }
     return true;
 }
@@ -1822,6 +1930,8 @@ static void start_decoder(int dec)
 {
     ui_geo_clear();                                  /* a balloon's QR code belongs to its decoder */
     dec_quiesce();                                   /* the decode task lets go of the FT8/WSPR buffers */
+    iq_lock();                                       /* ... and the stream task of the I/Q decoders' */
+    dfr_free();                                      /* their last results first (on_ais needs its names) */
     ftx_rx_stop();
     wspr_rx_stop();
     sonde_stop();
@@ -1913,7 +2023,9 @@ static void start_decoder(int dec)
     if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
     if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
     if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
+    if (s_rs41 || s_imet || s_c50 || s_pocsag || s_m17 || s_ism || s_ais[0] || s_mesh || s_wwv) dfr_alloc();
     ring_loss_clear();
+    iq_unlock();
     rtt_printf("decoder: %s\n", dec == DEC_OFF ? "off" : dec == DEC_FT8 ? "FT8" : dec == DEC_FT4 ? "FT4" :
                dec == DEC_CW ? (s_set.cw_deep ? "CW-DEEP (DeepCW neural model; text a word at a time, ~2 s behind)" : "CW") : dec == DEC_RTTY ? (NN_ON(s_rttynn) ? "RTTY-DEEP (neural model; text a few characters at a time, 2-6 s behind)" : "RTTY") : dec == DEC_SONDE ? (s_set.sonde_type == SONDE_IMET4 ? "SONDE iMet-4 (AFSK 1200, 400-406 MHz, NFM to listen)" :
                                                     s_set.sonde_type == SONDE_C50 ? "SONDE SRS-C50 (AFSK 2400, NFM to listen)" :
@@ -2082,6 +2194,12 @@ static QueueHandle_t s_decq;
 static StaticTask_t s_dect_tcb;
 static StackType_t s_dect_stack[8192 / sizeof(StackType_t)];   /* FT8 needs 6.6 KB (-fcallgraph-info=su), WSPR 4.6 KB */
 static TaskHandle_t s_dect;
+static StaticTask_t s_strm_tcb;
+static void stream_task(void *arg);
+/* the stream task's stack, in ITCM (CPU only; no decoder puts a DMA buffer on its stack). The deepest
+ * decoder path is 1,232 B by -fcallgraph-info=su (ISM; RS41 1,172 B), but 1,728 B was measured on the
+ * radio (2026-12-28: interrupt frames on the task's stack, calls through pointers): 3 KB */
+__attribute__((section(".itcm_bss"))) static StackType_t s_strm_stack[3072 / sizeof(StackType_t)];
 static volatile uint8_t s_dec_job;   /* JOB_IDLE, or JOB_FTX / JOB_WSPR while a decode runs */
 static volatile bool s_dec_abort;
 static volatile float s_dec_min_snr;
@@ -2357,11 +2475,13 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu bytes used at most\n",
+        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu, stream task %lu of %lu bytes used at most\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
                    (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
                    (unsigned long)(sizeof s_dect_stack - uxTaskGetStackHighWaterMark(s_dect) * sizeof(StackType_t)),
-                   (unsigned long)sizeof s_dect_stack);
+                   (unsigned long)sizeof s_dect_stack,
+                   (unsigned long)(sizeof s_strm_stack - uxTaskGetStackHighWaterMark(s_strm) * sizeof(StackType_t)),
+                   (unsigned long)sizeof s_strm_stack);
         { struct mallinfo mi = mallinfo();
           rtt_printf("heap: %lu bytes in use, %lu free (%lu in the arena + %lu never claimed)\n", (unsigned long)mi.uordblks,
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
@@ -2394,6 +2514,11 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         return;
     case CMD_EMI: s_emi_req = (uint16_t)(0x100u | (uint32_t)ra); return;   /* the main loop applies it */
     case CMD_HANGTEST: {                              /* the watchdog test: this never returns, the radio resets */
+        if (ra == 3) {                                /* the stream task stops checking in; the main loop runs on */
+            rtt_printf("hangtest 3: the stream task stops; reset in about 3 s (the supervisor records it)\n> ");
+            s_strm_hang = true;
+            return;
+        }
         rtt_printf("hangtest %ld: the main task stops %s; reset in about 8 s\n", (long)ra,
                    ra == 2 ? "with interrupts off (the IWDG alone resets: no record)" : "(the supervisor records it)");
         const uint32_t t0 = board_millis();
@@ -2711,7 +2836,61 @@ int main(void)
     s_decq = xQueueCreateStatic(DECQ_N, sizeof(decq_msg_t), s_decq_buf, &s_decq_q);
     /* the decode task below the main loop; supervised only while it decodes (12 s: WSPR took up to 4.2 s) */
     s_dect = rtos_task_add(dec_task, "deco", 1, s_dect_stack, sizeof s_dect_stack, &s_dect_tcb, 12000u, false);
+    s_iq_mx = xSemaphoreCreateRecursiveMutexStatic(&s_iq_mx_buf);
+    s_strm = rtos_task_add(stream_task, "strm", 3, s_strm_stack, sizeof s_strm_stack, &s_strm_tcb, 3000u, true);
     rtos_start(main_task, "main", 2);
+}
+
+static void stream_drain(void)
+{
+    if (s_siq_ring) {                                /* 32 kHz I/Q decoders */
+        /* ITCM: CPU only, zero-wait. 256 samples (was 512 in the main loop): its other 1 KB went to the
+         * stream task's stack; twice the reads a pass keep the same 8192 samples at most */
+        __attribute__((section(".itcm_bss"))) static sonde_iq_sample_t sb[256];
+        size_t k;
+        for (int lim = 0; lim < 32; ++lim) {
+            const uint32_t tl = atomic_load_explicit(&s_siq.tail, memory_order_relaxed);   /* the first sample's count */
+            if ((k = sonde_iq_read(&s_siq, sb, 256)) == 0) break;
+            if (s_wwv) {                             /* its time: the stamp less the samples since */
+                uint32_t q, sh; int64_t su;
+                do { q = s_siq_seq; sh = s_siq_sh; su = s_siq_su; } while (q != s_siq_seq || (q & 1u));
+                wwv_rx_push(s_wwv, (const int16_t *)sb, k, (double)su - (double)(int32_t)(sh - tl) * 1000.0 / SONDE_IQ_FS_OUT);
+            }
+            if (s_rs41) rs41_rx_process(s_rs41, (const int16_t *)sb, k);
+            if (s_imet) imet_rx_process(s_imet, (const int16_t *)sb, k);
+            if (s_c50) c50_rx_process(s_c50, (const int16_t *)sb, k);
+            if (s_pocsag) pocsag_rx_process(s_pocsag, (const int16_t *)sb, k);
+            if (s_m17) m17_rx_process(s_m17, (const int16_t *)sb, k);
+            if (s_ism) ism_rx_process(s_ism, (const int16_t *)sb, k);
+            if (s_ais[0]) ais_rx_process(s_ais[0], (const int16_t *)sb, k);
+        }
+        if (s_siq2_ring && s_ais[1])                 /* AIS channel B */
+            for (int lim = 0; lim < 32 && (k = sonde_iq_read(&s_siq2, sb, 256)) > 0; ++lim)
+                ais_rx_process(s_ais[1], (const int16_t *)sb, k);
+    }
+    if ((s_mesh || s_ism) && s_wiq_ring) {           /* 160 kHz I/Q: drain the ring (102 ms deep) */
+        __attribute__((section(".axisram"))) static int16_t wb[2 * 1024];
+        size_t k;
+        for (int lim = 0; lim < 24 && (k = wide_iq_read(&s_wiq, wb, 1024)) > 0; ++lim) {
+            if (s_mesh) mesh_rx_process(s_mesh, wb, k);
+            else ism_rx_process_wide(s_ism, wb, k);
+        }
+    }
+}
+
+/* the stream task (see s_iq_mx): drain the I/Q rings into their decoders every STREAM_POLL_MS. A
+ * pass takes well under the 102 ms the shallowest ring (160 kHz) holds; it checks in with the watchdog */
+static void stream_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(STREAM_POLL_MS));
+        while (s_strm_hang) vTaskDelay(pdMS_TO_TICKS(1000));   /* hangtest 3: no check-in, nothing held */
+        wdg_kick();
+        iq_lock();
+        stream_drain();
+        iq_unlock();
+    }
 }
 
 static void ring_loss_report(void)
@@ -2724,9 +2903,11 @@ static void ring_loss_report(void)
     const uint32_t now = board_millis(), from = since;
     since = now;
     if ((int32_t)(from - s_ring_from) < 0) return;      /* the window began before the 1 s after a start */
+    const uint32_t e = msg_ring_take_lost(&s_dfr);
     if (a | b | c | d)
         rtt_printf("rings: samples lost in 5 s: decoder audio %lu, 32 kHz I/Q %lu (AIS B %lu), 160 kHz I/Q %lu\n",
                    (unsigned long)a, (unsigned long)b, (unsigned long)c, (unsigned long)d);
+    if (e) rtt_printf("decoder results dropped in 5 s: %lu (the stream task's buffer was full)\n", (unsigned long)e);
 }
 
 static void main_task(void *arg)
@@ -2797,39 +2978,9 @@ static void main_task(void *arg)
 #if COOEE_NN
         rttynn_work();
 #endif
-        if (s_siq_ring) {                                /* 32 kHz I/Q decoders */
-            __attribute__((section(".itcm_bss"))) static sonde_iq_sample_t sb[512];   /* ITCM: see buf */
-            size_t k;
-            for (int lim = 0; lim < 16; ++lim) {
-                const uint32_t tl = atomic_load_explicit(&s_siq.tail, memory_order_relaxed);   /* the first sample's count */
-                if ((k = sonde_iq_read(&s_siq, sb, 512)) == 0) break;
-                if (s_wwv) {                             /* its time: the stamp less the samples since */
-                    uint32_t q, sh; int64_t su;
-                    do { q = s_siq_seq; sh = s_siq_sh; su = s_siq_su; } while (q != s_siq_seq || (q & 1u));
-                    wwv_rx_push(s_wwv, (const int16_t *)sb, k, (double)su - (double)(int32_t)(sh - tl) * 1000.0 / SONDE_IQ_FS_OUT);
-                }
-                if (s_rs41) rs41_rx_process(s_rs41, (const int16_t *)sb, k);
-                if (s_imet) imet_rx_process(s_imet, (const int16_t *)sb, k);
-                if (s_c50) c50_rx_process(s_c50, (const int16_t *)sb, k);
-                if (s_pocsag) pocsag_rx_process(s_pocsag, (const int16_t *)sb, k);
-                if (s_m17) m17_rx_process(s_m17, (const int16_t *)sb, k);
-                if (s_ism) ism_rx_process(s_ism, (const int16_t *)sb, k);
-                if (s_ais[0]) ais_rx_process(s_ais[0], (const int16_t *)sb, k);
-            }
-            if (s_m17 && s_st.decoder_busy != (m17_rx_busy(s_m17) != 0))
-                s_st.decoder_busy = m17_rx_busy(s_m17) != 0;   /* "M17 *" while a transmission is in */
-            if (s_siq2_ring && s_ais[1])                 /* AIS channel B */
-                for (int lim = 0; lim < 16 && (k = sonde_iq_read(&s_siq2, sb, 512)) > 0; ++lim)
-                    ais_rx_process(s_ais[1], (const int16_t *)sb, k);
-        }
-        if ((s_mesh || s_ism) && s_wiq_ring) {           /* 160 kHz I/Q: drain the ring (102 ms deep) */
-            __attribute__((section(".axisram"))) static int16_t wb[2 * 1024];
-            size_t k;
-            for (int lim = 0; lim < 24 && (k = wide_iq_read(&s_wiq, wb, 1024)) > 0; ++lim) {
-                if (s_mesh) mesh_rx_process(s_mesh, wb, k);
-                else ism_rx_process_wide(s_ism, wb, k);
-            }
-        }
+        dfr_drain();                                     /* the I/Q decoders' results (the stream task) */
+        if (s_m17 && s_st.decoder_busy != (m17_rx_busy(s_m17) != 0))
+            s_st.decoder_busy = m17_rx_busy(s_m17) != 0;   /* "M17 *" while a transmission is in */
         if (s_ism && s_st.decoder_busy != ism_rx_busy(s_ism))
             s_st.decoder_busy = ism_rx_busy(s_ism);      /* "ISM *" while a pulse train is in */
         /* FT8/FT4 and WSPR: a slot ready -> the decode task; its results come back through s_decq */
@@ -3231,6 +3382,7 @@ static void main_task(void *arg)
                 s_rttynn_cyc = 0;
             }
 #endif
+            iq_lock();                                   /* the stream task runs the decoders below */
             if (s_rs41) {
                 rs41_stats_t st; rs41_rx_get_stats(s_rs41, &st);
                 rtt_printf("sonde: %s, offset %+.0f Hz, headers %lu, frames ok %lu bad %lu, ring overruns %lu, clipped %lu\n",
@@ -3282,6 +3434,7 @@ static void main_task(void *arg)
                            (unsigned long)st.packet_frames, (unsigned long)st.packets_ok, (unsigned long)st.packets_bad,
                            (unsigned long)sonde_iq_take_overruns(&s_siq));
             }
+            iq_unlock();
             if (g_usb_audio) {
                 uint32_t iu, io, au, ao; bool ion, aon;
                 usb_audio_stats(&iu, &io, &au, &ao, &ion, &aon);

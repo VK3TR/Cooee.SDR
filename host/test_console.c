@@ -65,8 +65,9 @@ int main(void)
     CHECK(feed(&c, "att 31\r") == CMD_ATT && c.arg == 31, "att 31");
     CHECK(feed(&c, "hangtest 1\r") == CMD_HANGTEST && c.arg == 1, "hangtest 1");
     CHECK(feed(&c, "hangtest 2\r") == CMD_HANGTEST && c.arg == 2, "hangtest 2");
-    CHECK(feed(&c, "hangtest 3\r") == CMD_BADARG, "hangtest 3");
-    CHECK(feed(&c, "hangtest\r") == CMD_BADARG, "hangtest needs 1 or 2");
+    CHECK(feed(&c, "hangtest 3\r") == CMD_HANGTEST && c.arg == 3, "hangtest 3 (the stream task)");
+    CHECK(feed(&c, "hangtest 4\r") == CMD_BADARG, "hangtest 4");
+    CHECK(feed(&c, "hangtest\r") == CMD_BADARG, "hangtest needs 1, 2 or 3");
     CHECK(feed(&c, "att 32\r") == CMD_BADARG, "att 32");
     CHECK(feed(&c, "lna on\r") == CMD_LNA && c.arg == 1, "lna on");
     CHECK(feed(&c, "mixer OFF\r") == CMD_MIXER && c.arg == 0, "mixer OFF");

@@ -40,9 +40,10 @@ static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
 
 /* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
-#define CPU_SLOTS 5                 /* main, decode, wdog, idle, other */
+#define CPU_SLOTS 6                 /* main, two added tasks (rtos_task_add), wdog, idle, other */
 static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
 static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
+static const char *s_cpu_name[CPU_SLOTS] = { "main", "-", "-", "wdog", "idle", "other" };
 void rtos_trace_in(void) { s_cpu_at = DWT->CYCCNT; }
 void rtos_trace_out(void)
 {
@@ -54,8 +55,7 @@ void rtos_trace_out(void)
 /* "main 12.3%, deco 40.1%, ..." since the last call (call every few seconds: 32-bit cycle counts) */
 void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
 {
-    static const char *const name[CPU_SLOTS] = { "main", "decode", "wdog", "idle", "other" };
-    if (!s_cpu_h[3]) s_cpu_h[3] = xTaskGetIdleTaskHandle();
+    if (!s_cpu_h[4]) s_cpu_h[4] = xTaskGetIdleTaskHandle();
     uint32_t c[CPU_SLOTS];
     taskENTER_CRITICAL();
     for (int i = 0; i < CPU_SLOTS; ++i) { c[i] = s_cpu[i]; s_cpu[i] = 0; }
@@ -63,9 +63,14 @@ void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
     const float tot = (float)clock_cpu_hz() / 1000.0f * (float)window_ms / 100.0f;
     int k = 0;
     for (int i = 0; i < CPU_SLOTS && k < (int)n; ++i)
-        k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", name[i], (double)(c[i] / tot));
+        if (s_cpu_name[i][0] != '-')
+            k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", s_cpu_name[i], (double)(c[i] / tot));
 }
 static void cpu_slot(int i, TaskHandle_t h) { s_cpu_h[i] = h; }
+static void cpu_slot_add(TaskHandle_t h, const char *name)     /* slots 1-2, in the order the tasks are made */
+{
+    for (int i = 1; i <= 2; ++i) if (!s_cpu_h[i]) { s_cpu_h[i] = h; s_cpu_name[i] = name; return; }
+}
 
 /* ---- watchdog supervisor ---- */
 #define WD_SLOTS     4
@@ -147,7 +152,7 @@ void *rtos_task_add(void (*fn)(void *), const char *name, unsigned long prio, vo
                                        (StaticTask_t *)tcb);
     wd_register(h, (StaticTask_t *)tcb, name, limit_ms);
     s_wd[s_wd_n - 1].armed = armed;
-    cpu_slot(1, h);                 /* the one extra task so far: the decoder */
+    cpu_slot_add(h, name);
     return h;
 }
 
@@ -209,7 +214,7 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
     wd_register(s_main, &s_main_tcb, name, 3000u);
     TaskHandle_t wd = xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL,
                                         configMAX_PRIORITIES - 1, s_wd_stack, &s_wd_tcb);
-    cpu_slot(0, s_main); cpu_slot(2, wd);
+    cpu_slot(0, s_main); cpu_slot(3, wd);
     vTaskStartScheduler();
     for (;;) {}                     /* not reached */
 }
