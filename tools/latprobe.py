@@ -22,8 +22,8 @@ while time.time() < t_end:
             line, buf = buf.split('\n', 1)
             if 'chip: DEV_ID' in line and pending is not None:
                 lats.append((pending, time.time() - pending)); pending = None; nextsend = time.time() + period
-            m = re.search(r'-- (\d+) decodes in (\d+) ms', line)
-            if m: decs.append((int(m.group(1)), int(m.group(2))))
+            m = re.search(r'-- (\d+) decodes in (\d+) ms(?: \((\d+) passes\))?', line)
+            if m: decs.append((int(m.group(1)), int(m.group(2))) + ((int(m.group(3)),) if m.group(3) else ()))
             m = re.search(r'WSPR: (\d+) decodes in (\d+) ms', line)
             if m: decs.append(('wspr', int(m.group(2))))
     if pending is not None and time.time() - pending > 5:

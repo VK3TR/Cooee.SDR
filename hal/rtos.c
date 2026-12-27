@@ -24,10 +24,13 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include <reent.h>
+#include <stdio.h>
 
 #define KTICK_IRQn       CEC_IRQn
 #define KTICK_IRQHandler CEC_IRQHandler
-#define RTOS_MSP_BYTES   6144u      /* interrupts: app_sai_block's frame alone is 2600 B (-fstack-usage) */
+#define RTOS_MSP_BYTES   7168u      /* interrupts, worst nesting from -fcallgraph-info=su (2026-12-27): USB pump (15)
+                                     * 720 B, encoder (4), SAI DMA (3) 4996 B with the neural NR, OTG/SysTick (2)
+                                     * 232 B, plus four 104 B FPU exception frames = about 6.4 KB */
 
 extern uint32_t _ebss, _estack;
 static volatile bool s_kt_on;
@@ -35,6 +38,39 @@ static uint32_t s_kt;               /* board_millis() the kernel has counted up 
 static StaticTask_t s_main_tcb;
 static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
+
+/* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
+#if !COOEE_NN
+#define CPU_SLOTS 5                 /* main, decode, wdog, idle, other */
+static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
+static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
+void rtos_trace_in(void) { s_cpu_at = DWT->CYCCNT; }
+void rtos_trace_out(void)
+{
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    int i = 0;
+    while (i < CPU_SLOTS - 1 && s_cpu_h[i] != me) ++i;
+    s_cpu[i] += DWT->CYCCNT - s_cpu_at;
+}
+/* "main 12.3%, deco 40.1%, ..." since the last call (call every few seconds: 32-bit cycle counts) */
+void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
+{
+    static const char *const name[CPU_SLOTS] = { "main", "decode", "wdog", "idle", "other" };
+    if (!s_cpu_h[3]) s_cpu_h[3] = xTaskGetIdleTaskHandle();
+    uint32_t c[CPU_SLOTS];
+    taskENTER_CRITICAL();
+    for (int i = 0; i < CPU_SLOTS; ++i) { c[i] = s_cpu[i]; s_cpu[i] = 0; }
+    taskEXIT_CRITICAL();
+    const float tot = (float)clock_cpu_hz() / 1000.0f * (float)window_ms / 100.0f;
+    int k = 0;
+    for (int i = 0; i < CPU_SLOTS && k < (int)n; ++i)
+        k += snprintf(out + k, n - (unsigned)k, "%s%s %.1f%%", i ? ", " : "", name[i], (double)(c[i] / tot));
+}
+static void cpu_slot(int i, TaskHandle_t h) { s_cpu_h[i] = h; }
+#else
+static void cpu_slot(int i, void *h) { (void)i; (void)h; }
+void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms) { (void)window_ms; if (n) out[0] = 0; }
+#endif
 
 /* ---- watchdog supervisor ---- */
 #define WD_SLOTS     4
@@ -45,6 +81,7 @@ typedef struct {
     StaticTask_t *tcb;
     uint32_t limit_ms;
     volatile uint32_t seen;          /* board_millis() of the last check-in */
+    volatile bool armed;             /* checked only while armed (a task waiting for work cannot check in) */
 } wd_slot_t;
 static wd_slot_t s_wd[WD_SLOTS];
 static int s_wd_n;
@@ -54,7 +91,7 @@ __attribute__((section(".itcm_bss"))) static StackType_t s_wd_stack[256];   /* I
 static void wd_register(TaskHandle_t h, StaticTask_t *tcb, const char *name, uint32_t limit_ms)
 {
     if (s_wd_n >= WD_SLOTS) return;
-    s_wd[s_wd_n] = (wd_slot_t){ name, h, tcb, limit_ms, board_millis() };
+    s_wd[s_wd_n] = (wd_slot_t){ name, h, tcb, limit_ms, board_millis(), true };
     s_wd_n++;
 }
 
@@ -76,7 +113,7 @@ static void wd_task(void *arg)
         const uint32_t now = board_millis();
         for (int i = 0; i < s_wd_n; ++i) {
             const uint32_t late = now - s_wd[i].seen;
-            if (late > s_wd[i].limit_ms) {
+            if (s_wd[i].armed && late > s_wd[i].limit_ms) {
                 uint32_t pc, lr, n = 0;
                 wd_task_pc(s_wd[i].tcb, &pc, &lr);
                 for (int k = 0; k < 4 && s_wd[i].name[k]; ++k) n |= (uint32_t)(uint8_t)s_wd[i].name[k] << (8 * k);
@@ -96,7 +133,28 @@ void rtos_checkin(void)
     for (int i = 0; i < s_wd_n; ++i) if (s_wd[i].h == me) { s_wd[i].seen = board_millis(); return; }
 }
 
+/* the calling task's supervision on (its limit counts from now) or off (it waits for work) */
+void rtos_wd_arm(bool on)
+{
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    for (int i = 0; i < s_wd_n; ++i) if (s_wd[i].h == me) { s_wd[i].seen = board_millis(); s_wd[i].armed = on; return; }
+}
+
 void rtos_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
+
+void vApplicationIdleHook(void) { __WFI(); }   /* DMA and peripherals run on in Sleep (from GALENA SDR by Selenium2106) */
+
+/* another supervised task (before rtos_start): stack and TCB from the caller, its limit while armed */
+void *rtos_task_add(void (*fn)(void *), const char *name, unsigned long prio, void *stack, uint32_t stack_bytes,
+                    void *tcb, uint32_t limit_ms, bool armed)
+{
+    TaskHandle_t h = xTaskCreateStatic(fn, name, stack_bytes / sizeof(StackType_t), NULL, prio, (StackType_t *)stack,
+                                       (StaticTask_t *)tcb);
+    wd_register(h, (StaticTask_t *)tcb, name, limit_ms);
+    s_wd[s_wd_n - 1].armed = armed;
+    cpu_slot(1, h);                 /* the one extra task so far: the decoder */
+    return h;
+}
 
 void rtos_systick(void) { if (s_kt_on) NVIC_SetPendingIRQ(KTICK_IRQn); }
 
@@ -151,11 +209,12 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
     uint32_t *top = (uint32_t *)(((uintptr_t)&_estack - RTOS_MSP_BYTES) & ~7u);
     s_msp_floor = top;
     s_main = xTaskCreateStatic(fn, name, (uint32_t)(top - lo), NULL, prio, (StackType_t *)lo, &s_main_tcb);
-    /* the main loop's limit stays the old watchdog's 8 s: it still runs the FT8 and WSPR
-     * decodes (up to about 4 s measured) until phase 3 moves them out */
-    wd_register(s_main, &s_main_tcb, name, 8000u);
-    xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL, configMAX_PRIORITIES - 1,
-                      s_wd_stack, &s_wd_tcb);
+    /* the main loop: 3 s (phase 3: the FT8/WSPR decodes run in their own task; its longest
+     * waits, for a WSPR decode to stop or a bench command, check in) */
+    wd_register(s_main, &s_main_tcb, name, 3000u);
+    TaskHandle_t wd = xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL,
+                                        configMAX_PRIORITIES - 1, s_wd_stack, &s_wd_tcb);
+    cpu_slot(0, s_main); cpu_slot(2, wd);
     vTaskStartScheduler();
     for (;;) {}                     /* not reached */
 }

@@ -6,6 +6,8 @@
  *   backlight (0x08009880): TIM4 CH3 on PB8 AF2, PSC 2, ARR 1279 -> 62.5 kHz */
 #include "hal.h"
 #include "ili9488.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #define CS(v)  (GPIOA->BSRR = (v) ? (1u << 15) : (1u << 31))
 #define DC(v)  (GPIOD->BSRR = (v) ? (1u << 0)  : (1u << 16))
@@ -29,6 +31,8 @@ void lcd_bus_init(void)
 {
     RCC->APB1LENR |= RCC_APB1LENR_SPI3EN | RCC_APB1LENR_TIM4EN;
     RCC->AHB1ENR  |= RCC_AHB1ENR_DMA1EN;
+    NVIC_SetPriority(DMA1_Stream2_IRQn, 6);                   /* pixel strip done: wakes the drawing task (FreeRTOS) */
+    NVIC_EnableIRQ(DMA1_Stream2_IRQn);
     (void)RCC->AHB1ENR;
     RCC->D2CCIP1R &= ~RCC_D2CCIP1R_SPI123SEL;          /* pll1_q (stock default) */
 
@@ -89,9 +93,34 @@ void lcd_bus_cmd(uint8_t cmd, const uint8_t *d, size_t n)
     }
 }
 
+/* FreeRTOS: a task waiting for a pixel strip sleeps until the DMA's transfer-complete interrupt
+ * (priority 6, under the kernel mask) instead of spinning. A full panorama frame is about 137 KB,
+ * about 18 ms at 60 MHz SPI, 10 times a second: that time now goes to the decode task. Before the
+ * scheduler runs (the splash), it spins as before. */
+static TaskHandle_t volatile s_dma_waiter;
+
+void DMA1_Stream2_IRQHandler(void)
+{
+    DMA1_Stream2->CR &= ~DMA_SxCR_TCIE;
+    BaseType_t woken = pdFALSE;
+    TaskHandle_t t = s_dma_waiter;
+    s_dma_waiter = NULL;
+    if (t) vTaskNotifyGiveFromISR(t, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
 static void dma_wait(void)
 {
     if (!s_dma_busy) return;
+    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && !(DMA1->LISR & DMA_LISR_TCIF2)) {
+        (void)ulTaskNotifyTake(pdTRUE, 0);                        /* no stale wake-up */
+        s_dma_waiter = xTaskGetCurrentTaskHandle();
+        DMA1_Stream2->CR |= DMA_SxCR_TCIE;
+        if (!(DMA1->LISR & DMA_LISR_TCIF2)) (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));   /* a strip: under 1 ms */
+        DMA1_Stream2->CR &= ~DMA_SxCR_TCIE;
+        s_dma_waiter = NULL;
+        NVIC_ClearPendingIRQ(DMA1_Stream2_IRQn);
+    }
     while (!(DMA1->LISR & DMA_LISR_TCIF2)) {}
     DMA1->LIFCR = DMA_LIFCR_CTCIF2 | DMA_LIFCR_CHTIF2 | DMA_LIFCR_CTEIF2 | DMA_LIFCR_CDMEIF2 | DMA_LIFCR_CFEIF2;
     s_dma_busy = false;

@@ -26,20 +26,24 @@ void fault_rtos_assert(const char *file, int line);
 #define configIDLE_SHOULD_YIELD                 1
 #define configUSE_TASK_NOTIFICATIONS            1
 #define configTASK_NOTIFICATION_ARRAY_ENTRIES   1
-#define configUSE_MUTEXES                       1
+#define configUSE_MUTEXES                       0             /* none used yet: their code would push NN=1 past 1 MB */
 #define configUSE_RECURSIVE_MUTEXES             0
 #define configUSE_COUNTING_SEMAPHORES           0
 #define configQUEUE_REGISTRY_SIZE               0
 #define configUSE_QUEUE_SETS                    0
 #define configENABLE_BACKWARD_COMPATIBILITY     0
 #define configNUM_THREAD_LOCAL_STORAGE_POINTERS 0
-#define configUSE_NEWLIB_REENTRANT              0             /* one task in phase 1 */
+#define configUSE_NEWLIB_REENTRANT              1             /* per-task newlib state (76 B): printf's float conversion */
 #define configSUPPORT_STATIC_ALLOCATION         1
 #define configSUPPORT_DYNAMIC_ALLOCATION        0
 #define configKERNEL_PROVIDED_STATIC_MEMORY     0             /* hal/rtos.c gives the idle task its TCB and stack (V11.1.0 needs timer settings otherwise) */
-#define configUSE_IDLE_HOOK                     0
+#define configUSE_IDLE_HOOK                     1             /* __WFI: the core sleeps when no task runs */
 #define configUSE_TICK_HOOK                     0
+#if COOEE_NN   /* NN=1: at the 1 MB the ROM DFU loader can write; the stack peaks are checked in the default build */
+#define configCHECK_FOR_STACK_OVERFLOW          0
+#else
 #define configCHECK_FOR_STACK_OVERFLOW          2
+#endif
 #define configUSE_MALLOC_FAILED_HOOK            0
 #define configUSE_TRACE_FACILITY                0
 #define configGENERATE_RUN_TIME_STATS           0
@@ -54,8 +58,13 @@ void fault_rtos_assert(const char *file, int line);
 #define configKERNEL_INTERRUPT_PRIORITY      (configLIBRARY_LOWEST_INTERRUPT_PRIORITY << (8 - configPRIO_BITS))
 #define configMAX_SYSCALL_INTERRUPT_PRIORITY (configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY << (8 - configPRIO_BITS))
 
-/* a failed check is a fault: hal/fault.c records it and resets, like a hard fault */
+/* a failed check is a fault: hal/fault.c records it and resets, like a hard fault. NN=1 leaves the
+ * checks out: they cost about 2 KB of flash and that image is already at the ROM DFU loader's 1 MB */
+#if COOEE_NN
+#define configASSERT(x) ((void)0)
+#else
 #define configASSERT(x) do { if (!(x)) fault_rtos_assert(__FILE__, __LINE__); } while (0)
+#endif
 
 #define INCLUDE_vTaskPrioritySet                1
 #define INCLUDE_uxTaskPriorityGet               1
@@ -66,7 +75,15 @@ void fault_rtos_assert(const char *file, int line);
 #define INCLUDE_xTaskGetSchedulerState          1
 #define INCLUDE_xTaskGetCurrentTaskHandle       1
 #define INCLUDE_uxTaskGetStackHighWaterMark     1
-#define INCLUDE_xTaskGetIdleTaskHandle          0
+#define INCLUDE_xTaskGetIdleTaskHandle          1
+
+/* per-task CPU time (hal/rtos.c, the 5 s log line); not in NN=1 (flash) */
+#if !COOEE_NN && !defined(__ASSEMBLER__)
+void rtos_trace_in(void);
+void rtos_trace_out(void);
+#define traceTASK_SWITCHED_IN()  rtos_trace_in()
+#define traceTASK_SWITCHED_OUT() rtos_trace_out()
+#endif
 
 /* the CMSIS vector names (startup_stm32h743xx.s); SysTick stays the board's (hal/rtos.c) */
 #define vPortSVCHandler    SVC_Handler

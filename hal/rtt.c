@@ -29,13 +29,16 @@ void rtt_write(const char *s, unsigned n)
     usb_log_write(s, n);                           /* same text on the USB serial port */
     rtt_init_id();
     rtt_ring_t *r = &_SEGGER_RTT.up[0];
+    const uint32_t pm = __get_PRIMASK();           /* several tasks (FreeRTOS) and interrupts may log */
+    __disable_irq();
     for (unsigned i = 0; i < n; ++i) {
         unsigned next = (r->wr + 1) % r->size;
-        if (next == r->rd) return;                 /* host not reading: drop */
+        if (next == r->rd) break;                  /* host not reading: drop */
         r->buf[r->wr] = s[i];
         __asm volatile("" ::: "memory");
         r->wr = next;
     }
+    __set_PRIMASK(pm);
 }
 
 void rtt_printf(const char *fmt, ...)

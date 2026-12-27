@@ -141,6 +141,75 @@ The whole main loop runs as one task, `main`, at priority 1. On the radio:
 - Image 905,916 B. Power cycles by the maintainer: no hangs; "last reset: power on / brown-out".
 - The bench routines sleep 1 ms (`rtos_sleep_ms`) between check-ins instead of spinning.
 
+## 1d. Phase 3 results (the decode task, 2026-12-27)
+
+**What changed**
+- FT8/FT4 and WSPR slot decodes run in the `decode` task, priority 1, below the main loop (2).
+- Results go to the main loop through a queue of 8. The main loop logs and draws them, and finishes the
+  slot (time sync, RTC).
+- `dec_quiesce()` runs before any decoder start, stop or change. FT8/FT4 stop at their next budget
+  check (`dec_clock()` jumps ahead). WSPR cannot be cut short and runs out.
+- The main loop sleeps with `vTaskDelay(1)` instead of `__WFI()`, so lower tasks can run. While a
+  decode runs it sleeps 5 ms per pass. The idle task does the `__WFI()`.
+- **The display driver sleeps on the DMA transfer-complete interrupt** (priority 6) instead of spinning.
+  A full panorama frame is about 18 ms of SPI time, 10 times a second. That time now goes to other tasks.
+  This took the main loop from about 44 % to 28 % of the CPU at the same 1 ms pass rate.
+- While a decode runs (about 1 s in 15) the panorama pauses. At 5 fps the FT8 decodes of crowded
+  slots stopped after one pass (1,591 and 1,627 ms with 3-4 decodes); with the pause all 12 slots
+  measured did both passes.
+- Stacks, from `-fcallgraph-info=su` worst paths plus radio peaks:
+
+  | Stack | Size | Worst path (static) | Radio peak |
+  |---|---|---|---|
+  | interrupts | 7,168 B | 6.4 KB with neural NR and full nesting | 3,516 B |
+  | main | 9,944 B | 6,336 B | 3,888 B |
+  | decode | 8,192 B | 6,600 B | 6,832 B |
+  | wdog | 1,024 B in ITCM | 168 B | |
+
+  The interrupt stack grew from 6 KB: phases 1-2 could overflow with neural NR on and nested USB
+  interrupts, a case my radio tests (NR off) never reached. The 3.2 KB click table, the queue and the
+  wdog stack moved to ITCM to pay for it. In NN=1 the decode stack is in ITCM.
+- Per-task CPU in the 5 s log (`tasks:`), from trace hooks and DWT. The cycle counter stops in WFI, so
+  "idle" is only the interrupt time that lands in it.
+- newlib reentrancy is on (`configUSE_NEWLIB_REENTRANT`). The heap has 232 B less free.
+- The FreeRTOS kernel is compiled with `-Os`. Mutexes are off (unused).
+
+**Measured on the radio (20 m, 2026-12-27)**
+
+| Check | Phase 1 (= main) | Phase 3 |
+|---|---|---|
+| Main loop reply during FT8 | max 906-1164 ms (a stall each slot) | **max 34-48 ms** |
+| Main loop reply during WSPR | max 1978-4169 ms | **max 40 ms** |
+| FT8 decodes per slot | 0-4 | 0-6, both passes (12 of 12 slots) |
+| FT8 decode time | 434-1164 ms | 938-1514 ms (budget 1500) |
+| WSPR decode time | 2084-4161 ms | 2402-3116 ms |
+| Image | 904,572 B | 909,460 B |
+| `_heap_start` | 0x24025f88 | same |
+
+**Bugs found and fixed while testing**
+- **Boot loop:** at start-up `apply_settings` starts the saved decoder, which called `dec_quiesce()`
+  before the queue existed. The kernel check reset the radio at every boot with a decoder saved.
+  `make smoke` caught it; `dec_quiesce()` now returns before the scheduler starts.
+- The FT8 job code was 0, the same as "idle". Each slot was decoded twice (the second time empty), and
+  `dec_quiesce()` would not have waited for an FT8 decode before freeing its buffers. Fixed with
+  separate job codes.
+
+**Decoder change during a decode** (`dec ft4`/`dec ft8`/`dec off` sent mid-decode): FT8/FT4 stopped in
+18, 151 and 259 ms. WSPR ran out in 1,939 ms while the main loop checked in. Decoding carried on
+normally, with no faults.
+
+**Open points**
+- **NN=1 is 32 B under 1 MB.** Before the port it had about 7 KB spare; the kernel plus tasks cost about
+  the same. To fit, NN=1 leaves out the kernel checks (`configASSERT`) and the stack overflow check, and
+  the kernel is `-Os` in all builds. NN=1 needs a real decision (drop something else from it) before
+  more code goes in.
+- **The clock loses about 0.15-0.5 s at each reboot** (measured 6 times with `utc` from an NTP-synced PC).
+  About 15 reboots this morning took it 3.3 s off, and FT8 decoded nothing until I set it. The RTC code is
+  unchanged by the port, so this is probably in `main` too; not yet checked there. Between reboots the
+  clock held to within 25 ms in 4 minutes.
+- A decoder change during a WSPR decode freezes the screen until the decode ends (up to about 3 s).
+  WSPR has no abort hook (its Fano budget could serve as one).
+
 ## 2. Design
 
 ### Principles

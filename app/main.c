@@ -75,6 +75,9 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <malloc.h>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
 
 #define SPLASH_MS 2000u                   /* "Cooee SDR" splash at boot and on wake */
 
@@ -140,7 +143,7 @@ static int16_t  s_tone_tab[160];
 static uint32_t s_tone_ph;
 /* HARD > Haptic, audio: a "tap" added to the output, 2.5 kHz decaying in ~3 ms (160 kHz) */
 #define CLICK_N 1600
-static int16_t  s_click_tab[CLICK_N];
+__attribute__((section(".itcm_bss"))) static int16_t s_click_tab[CLICK_N];   /* ITCM: DTCM is for the stacks */
 static volatile uint32_t s_click_i = CLICK_N;    /* main sets 0 to start; the ISR counts up */
 static uint32_t s_flash_until;                   /* HARD > Haptic, flash: panel inverted until then */
 static volatile bool s_iq_log = true;
@@ -1797,9 +1800,13 @@ static void clock_warning(int dec)
     rtt_printf("decoder: the clock is not set; FT8/FT4/WSPR need UTC to within ~1-2 s (make settime)\n");
 }
 
+static void dec_quiesce(void);                       /* the decode task (below) lets go */
+static uint32_t dec_clock(void);
+
 static void start_decoder(int dec)
 {
     ui_geo_clear();                                  /* a balloon's QR code belongs to its decoder */
+    dec_quiesce();                                   /* the decode task lets go of the FT8/WSPR buffers */
     ftx_rx_stop();
     wspr_rx_stop();
     sonde_stop();
@@ -1818,7 +1825,7 @@ static void start_decoder(int dec)
     {   /* FT8/FT4 time budget: the decoder ring holds 2.05 s of audio (agent measurement:
          * crowded FT8 slot ~1.1-2.0 s on the M7 without a budget) */
         ftx_rx_opts_t o; ftx_rx_default_opts(&o);
-        o.clock_ms = board_millis;
+        o.clock_ms = dec_clock;
         o.budget_ms = dec == DEC_FT4 ? 900u : 1500u;
         ftx_rx_set_opts(&o);
         ftx_rx_set_mycall(s_set.mycall);
@@ -1956,7 +1963,7 @@ static void apply_settings(void)
     if (CH(invert) && !s_flash_until) ili9488_invert(s_set.invert);   /* a long press on VISUAL; a flash ends in it */
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
     if (CH(wtf_gamma)) spec_set_wf_gamma(&s_spec, (float)s_set.wtf_gamma / 10.0f);
-    if (CH(mycall)) ftx_rx_set_mycall(s_set.mycall);
+    if (CH(mycall)) { dec_quiesce(); ftx_rx_set_mycall(s_set.mycall); }
     if (CH(zoom) && !zoom_wide(s_set.zoom)) wide_mem(false);   /* before a decoder starts again */
     if (CH(decoder) || (s_set.decoder == DEC_SONDE && CH(sonde_type)) || (s_set.decoder == DEC_ISM && CH(ism_bw)) || (s_set.decoder == DEC_CW && CH(cw_deep)) || (s_set.decoder == DEC_RTTY && CH(rtty_deep)) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
                         (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(rtty_baud_i) || CH(rtty_shift_i) || CH(rtty_rev))))
@@ -2034,6 +2041,98 @@ static void on_decode(const ftx_decode_t *d, void *u)
     ui_decode_line(line);
     ui_ft8_spot(d->text, d->snr_db, d->slot_start_ms);
     ts_add_dt(d->dt_s);
+}
+
+/* ---- the decode task (FreeRTOS port, phase 3) ----
+ * FT8/FT4 and WSPR slot decodes (0.5-4 s) run here, below the main loop, so the screen, knobs,
+ * touch and console keep going meanwhile. While a decode is pending, ftx_rx_push and
+ * wspr_rx_push (main loop) only run the input filters: the buffers the decode reads are not
+ * written until it clears its pending flag. The decode task never touches the UI: each result
+ * goes through s_decq to the main loop, which logs and draws it and finishes the slot. A decoder
+ * is stopped or changed only after dec_quiesce(). */
+enum { DQ_FTX, DQ_WSPR, DQ_FTX_DONE, DQ_WSPR_DONE };   /* queue message kinds */
+enum { JOB_IDLE = 0, JOB_FTX, JOB_WSPR };              /* s_dec_job: never 0 while a decode runs */
+typedef struct {
+    uint8_t kind;
+    int16_t k;                       /* DONE: decodes */
+    uint32_t ms;                     /* DONE: decode time */
+    union { ftx_decode_t f; wspr_decode_t w; } u;
+} decq_msg_t;
+#define DECQ_N 8                     /* the decode task waits when it is full (the main loop drains every ms) */
+static StaticQueue_t s_decq_q;
+__attribute__((section(".itcm_bss"))) static uint8_t s_decq_buf[DECQ_N * sizeof(decq_msg_t)];
+static QueueHandle_t s_decq;
+static StaticTask_t s_dect_tcb;
+#if COOEE_NN   /* NN=1: DTCM is full with the neural decoders' state; ITCM has room (CPU only, no DMA on a stack) */
+__attribute__((section(".itcm_bss")))
+#endif
+static StackType_t s_dect_stack[8192 / sizeof(StackType_t)];   /* FT8 needs 6.6 KB (-fcallgraph-info=su), WSPR 4.6 KB */
+static TaskHandle_t s_dect;
+static volatile uint8_t s_dec_job;   /* JOB_IDLE, or JOB_FTX / JOB_WSPR while a decode runs */
+static volatile bool s_dec_abort;
+static volatile float s_dec_min_snr;
+
+static void decq_ftx(const ftx_decode_t *d, void *u)
+{
+    (void)u;
+    decq_msg_t m = { .kind = DQ_FTX };
+    m.u.f = *d;
+    xQueueSend(s_decq, &m, portMAX_DELAY);
+}
+static void decq_wspr(const wspr_decode_t *d, void *u)
+{
+    (void)u;
+    decq_msg_t m = { .kind = DQ_WSPR };
+    m.u.w = *d;
+    xQueueSend(s_decq, &m, portMAX_DELAY);
+}
+/* the FT8/FT4 budget clock: an abort jumps it far ahead, so the decoder stops at its next check */
+static uint32_t dec_clock(void) { return board_millis() + (s_dec_abort ? 0x40000000u : 0u); }
+
+static void dec_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        rtos_wd_arm(false);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        rtos_wd_arm(true);
+        const uint8_t job = s_dec_job;
+        const uint32_t c0 = board_millis();
+        decq_msg_t m = { .kind = job == JOB_WSPR ? DQ_WSPR_DONE : DQ_FTX_DONE };
+        m.k = (int16_t)(job == JOB_WSPR ? wspr_rx_decode(decq_wspr, NULL, s_dec_min_snr)
+                                        : ftx_rx_decode(decq_ftx, NULL, s_dec_min_snr));
+        m.ms = board_millis() - c0;
+        xQueueSend(s_decq, &m, portMAX_DELAY);
+        s_dec_job = JOB_IDLE;
+    }
+}
+
+static void dec_start(uint8_t job)
+{
+    s_dec_min_snr = (float)s_set.min_snr;
+    s_dec_job = job;
+    s_st.decoder_busy = true;
+    xTaskNotifyGive(s_dect);
+}
+
+/* before a decoder stops, starts or changes: wait for the decode task to finish (FT8/FT4 stop at
+ * once; a WSPR decode cannot be cut short and runs out, up to about 4 s), dropping its results */
+static void dec_quiesce(void)
+{
+    /* at start-up apply_settings starts the saved decoder before the queue and the scheduler
+     * exist: nothing can be decoding then (a queue call here reset the radio at every boot: smoke) */
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) return;
+    decq_msg_t m;
+    if (s_dec_job != JOB_IDLE) {
+        const uint8_t job = s_dec_job;
+        const uint32_t t0 = board_millis();
+        s_dec_abort = true;
+        while (s_dec_job != JOB_IDLE) { while (xQueueReceive(s_decq, &m, 0) == pdTRUE) {} wdg_kick(); rtos_sleep_ms(1); }
+        s_dec_abort = false;
+        rtt_printf("decoder: %s decode stopped for the change (%lu ms)\n", job == JOB_WSPR ? "WSPR" : "FT8/FT4",
+                   (unsigned long)(board_millis() - t0));
+    }
+    while (xQueueReceive(s_decq, &m, 0) == pdTRUE) {}
 }
 
 static void do_action(ui_action_t a)
@@ -2244,9 +2343,11 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
-        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu bytes used at most\n",
+        rtt_printf("stack: interrupts %lu of %lu bytes, main task %lu of %lu, decode task %lu of %lu bytes used at most\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
-                   (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size());
+                   (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
+                   (unsigned long)(sizeof s_dect_stack - uxTaskGetStackHighWaterMark(s_dect) * sizeof(StackType_t)),
+                   (unsigned long)sizeof s_dect_stack);
         { struct mallinfo mi = mallinfo();
           rtt_printf("heap: %lu bytes in use, %lu free (%lu in the arena + %lu never claimed)\n", (unsigned long)mi.uordblks,
                      (unsigned long)(mi.fordblks + heap_unclaimed()), (unsigned long)mi.fordblks, (unsigned long)heap_unclaimed()); }
@@ -2589,7 +2690,10 @@ int main(void)
     /* FreeRTOS (branch freertos-port, phase 1): the main loop below runs as the one task, on the
      * lower part of the old stack area; the scheduler takes over the main stack for interrupts */
     s_boot_tid = tid; s_boot_ti = ti; s_boot_splash_at = splash_at;
-    rtos_start(main_task, "main", 1);
+    s_decq = xQueueCreateStatic(DECQ_N, sizeof(decq_msg_t), s_decq_buf, &s_decq_q);
+    /* the decode task below the main loop; supervised only while it decodes (12 s: WSPR took up to 4.2 s) */
+    s_dect = rtos_task_add(dec_task, "deco", 1, s_dect_stack, sizeof s_dect_stack, &s_dect_tcb, 12000u, false);
+    rtos_start(main_task, "main", 2);
 }
 
 static void main_task(void *arg)
@@ -2695,26 +2799,27 @@ static void main_task(void *arg)
         }
         if (s_ism && s_st.decoder_busy != ism_rx_busy(s_ism))
             s_st.decoder_busy = ism_rx_busy(s_ism);      /* "ISM *" while a pulse train is in */
-        if ((dec_run() == DEC_FT8 || dec_run() == DEC_FT4) && ftx_rx_decode_pending()) {
-            s_st.decoder_busy = true; ui_draw();
-            uint32_t c0 = board_millis();
-            int k = ftx_rx_decode(on_decode, NULL, (float)s_set.min_snr);
-            int32_t corr = ts_end_slot();
-            if (k >= TS_MIN_DECODES && ts_state() == TS_LOCKED && corr == 0) rtc_from_timesync();   /* locked on this slot */
-            s_st.decoder_busy = false;
-            rtt_printf("-- %d decodes in %lu ms, time sync %s, correction %+ld ms\n", k,
-                       (unsigned long)(board_millis() - c0),
-                       ts_state() == TS_LOCKED ? "LOCKED" : ts_state() == TS_ACQUIRING ? "acquiring" : "unsynced",
-                       (long)corr);
-        }
-
-        if (dec_run() == DEC_WSPR && wspr_rx_decode_pending()) {
-            s_st.decoder_busy = true; ui_draw();
-            uint32_t c0 = board_millis();
-            wdg_kick();
-            int k = wspr_rx_decode(on_wspr, NULL, (float)s_set.min_snr);
-            s_st.decoder_busy = false;
-            rtt_printf("-- WSPR: %d decodes in %lu ms\n", k, (unsigned long)(board_millis() - c0));
+        /* FT8/FT4 and WSPR: a slot ready -> the decode task; its results come back through s_decq */
+        if (s_dec_job == JOB_IDLE && (dec_run() == DEC_FT8 || dec_run() == DEC_FT4) && ftx_rx_decode_pending()) dec_start(JOB_FTX);
+        if (s_dec_job == JOB_IDLE && dec_run() == DEC_WSPR && wspr_rx_decode_pending()) dec_start(JOB_WSPR);
+        {
+            decq_msg_t m;
+            while (xQueueReceive(s_decq, &m, 0) == pdTRUE) {
+                if (m.kind == DQ_FTX) on_decode(&m.u.f, NULL);
+                else if (m.kind == DQ_WSPR) on_wspr(&m.u.w, NULL);
+                else if (m.kind == DQ_FTX_DONE) {
+                    int32_t corr = ts_end_slot();
+                    if (m.k >= TS_MIN_DECODES && ts_state() == TS_LOCKED && corr == 0) rtc_from_timesync();   /* locked on this slot */
+                    s_st.decoder_busy = false;
+                    ftx_rx_stats_t fst; ftx_rx_last_stats(&fst);
+                    rtt_printf("-- %d decodes in %lu ms (%d passes), time sync %s, correction %+ld ms\n", m.k, (unsigned long)m.ms,
+                               fst.passes, ts_state() == TS_LOCKED ? "LOCKED" : ts_state() == TS_ACQUIRING ? "acquiring" : "unsynced",
+                               (long)corr);
+                } else {
+                    s_st.decoder_busy = false;
+                    rtt_printf("-- WSPR: %d decodes in %lu ms\n", m.k, (unsigned long)m.ms);
+                }
+            }
         }
 
         /* panorama (~10 fps; "WTF delay" skips waterfall rows) */
@@ -2751,7 +2856,10 @@ static void main_task(void *arg)
             if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
             s_st.snr_db = snr_from_columns(cols);
         }
-        if (now_ms - last_spec >= 100) {
+        /* while an FT8/WSPR decode runs (about 1 s in 15) the panorama pauses: its FFT and waterfall would
+         * take the CPU the decoder needs within its 1.5 s budget (at 5 fps, crowded FT8 slots stopped after
+         * one pass, 2026-12-27). Knobs, touch, menus, the S-meter and the decode list stay live. */
+        if (s_dec_job == JOB_IDLE && now_ms - last_spec >= 100) {
             if (!wide) { last_spec = now_ms; s_snap_req = true; }
             else if (s_wsw_stage == WS_IDLE) { last_spec = now_ms; wide_start(); }
         }
@@ -3031,6 +3139,9 @@ static void main_task(void *arg)
             s_isr_blocks = 0; s_isr_cycles = 0;
             float load = blocks ? (float)cyc / blocks / ((float)clock_cpu_hz() * SAI_FRAMES / HAL_SAI_FS_HZ) * 100.0f : 0.0f;
             int32_t opk = s_out_peak; s_out_peak = 0;
+#if !COOEE_NN
+            { char cb[120]; rtos_cpu_report(cb, sizeof cb, 5000u); rtt_printf("tasks: %s (interrupts within each)\n", cb); }
+#endif
             rtt_printf("stat: SAI blocks %lu (expect %lu), DSP load %.1f%%, IQ peak %.1f dBFS, S %.0f dBm, SNR %.0f dB, AGC %.1f dB%s, out peak %.1f dBFS, underruns %lu, IF gain %d%s\n",
                        (unsigned long)blocks, (unsigned long)(5u * HAL_SAI_FS_HZ / SAI_FRAMES), (double)load,
                        (double)(20.0f * log10f(s_iq_peak + 1e-6f)), (double)s_st.smeter_dbm, (double)s_st.snr_db,
@@ -3148,9 +3259,10 @@ static void main_task(void *arg)
             static uint32_t nb;
             if ((nb++ % 12) == 0) rtt_printf("battery: raw %u (%lu mV)\n", battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()));
         }
-        /* nothing left this pass: sleep the core until the next interrupt (SysTick at 1 kHz at the latest; the SAI DMA,
-         * USB, touch and encoder lines earlier). DMA and peripherals keep running in Sleep, so audio and the decoders are
-         * not affected; the loop used to spin flat out. (From GALENA SDR by Selenium2106.) */
-        __WFI();
+        /* nothing left this pass: wait for the next tick (1 ms), as the bare-metal loop's __WFI woke at the
+         * latest on SysTick. Meanwhile the decode task runs, or the idle task sleeps the core (__WFI). */
+        /* while a decode runs, every 5 ms: input is polled every 20 ms and the I/Q rings hold 100 ms or
+         * more, and the decode task gets the per-pass overhead (about 10 % of the CPU at 1 ms) */
+        vTaskDelay(s_dec_job != JOB_IDLE ? 5 : 1);
     }
 }

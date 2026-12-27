@@ -88,6 +88,10 @@ uint32_t fault_stack_size(void);
 void     fault_task_hang(uint32_t name4, uint32_t late_ms, uint32_t pc, uint32_t lr);
 void     rtos_checkin(void);              /* wdg_kick() under FreeRTOS */
 void     rtos_sleep_ms(uint32_t ms);      /* in a task only */
+void     rtos_cpu_report(char *out, unsigned n, uint32_t window_ms);   /* per-task CPU since the last call */
+void     rtos_wd_arm(bool on);            /* the calling task: supervised (true) or waiting for work */
+void    *rtos_task_add(void (*fn)(void *), const char *name, unsigned long prio, void *stack, uint32_t stack_bytes,
+                       void *tcb, uint32_t limit_ms, bool armed);
 void     fault_rtos(uint32_t kind, uint32_t a, uint32_t b);
 void     rtos_systick(void);
 void     rtos_start(void (*fn)(void *), const char *name, unsigned long prio);

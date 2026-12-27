@@ -71,6 +71,9 @@ ifeq ($(HN),0)
 SRC := $(filter-out dsp/ap_cnr.c,$(SRC))
 endif
 OBJ = $(addprefix $(BUILD)/,$(SRC:.c=.o)) $(addprefix $(BUILD)/,$(ASM:.s=.o))
+# the FreeRTOS kernel for size: nothing in it is on a hot path (the context switch is assembly in port.c);
+# -O2 there would push the NN=1 image past the 1 MB the ROM DFU loader can write
+$(BUILD)/$(RTOS)/%.o: CFLAGS += -Os
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).hex
 
