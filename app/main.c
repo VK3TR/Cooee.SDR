@@ -1971,6 +1971,7 @@ static void clock_warning(int dec)
 
 static void dec_quiesce(void);                       /* the decode task (below) lets go */
 static uint32_t dec_clock(void);
+static bool wspr_abort_check(void);
 
 /* samples the decoders never saw because the main loop fell behind a ring (the 5 s log) */
 static uint32_t s_dring_lost;
@@ -2038,6 +2039,7 @@ static void start_decoder(int dec)
     } else if (dec == DEC_WSPR) {
         /* WSPR: dial 1.5 kHz below the band's WSPR window (e.g. 14.0956 USB), audio 1400-1600 Hz */
         if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) rtt_printf("decoder: WSPR start failed\n");
+        wspr_rx_cfg()->abort = wspr_abort_check;
     } else if (dec == DEC_RTTY) {
         /* the last entry of each is Auto (0: found from the signal) */
         static const float BAUD[] = { 45.45f, 50.0f, 75.0f, 0 }, SHIFT[] = { 85, 170, 425, 450, 850, 0 };
@@ -2291,6 +2293,9 @@ static void decq_wspr(const wspr_decode_t *d, void *u)
 }
 /* the FT8/FT4 budget clock: an abort jumps it far ahead, so the decoder stops at its next check */
 static uint32_t dec_clock(void) { return board_millis() + (s_dec_abort ? 0x40000000u : 0u); }
+/* WSPR stops at its next check (at most ~5 ms of Fano work), so a decoder change during a WSPR decode
+ * no longer holds the screen for up to 3 s */
+static bool wspr_abort_check(void) { return s_dec_abort; }
 
 static void dec_task(void *arg)
 {

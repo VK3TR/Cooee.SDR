@@ -71,6 +71,7 @@ void wspr_dec_default_cfg(wspr_dec_cfg_t *c)
     c->subtract = true;
     c->quick = false;
     c->fano_budget = 4000000;
+    c->abort = NULL;
 }
 
 const wspr_dec_stats_t *wspr_dec_last_stats(void) { return &s_stats; }
@@ -490,7 +491,9 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
     int max_cand = cfg->max_cand < 1 ? 1 : cfg->max_cand > WSPR_MAX_CAND ? WSPR_MAX_CAND : cfg->max_cand;
     uint8_t symbols[WSPR_NSYM], chan[WSPR_NSYM], decdata[11];
 
+#define ABORTED() (cfg->abort && cfg->abort() && (s_stats.aborted = true))
     for (int ipass = 0; ipass < npasses; ++ipass) {
+        if (ABORTED()) goto out;
         if (ipass == 1 && ndecodes_pass == 0 && npasses > 2) ipass = 2;
         int nblocksize = 1, maxdrift = 4;
         float minsync2 = 0.12f;
@@ -539,6 +542,7 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
             for (int j = 0; j < npk; ++j) if (!done[j] && s_cand[j].if0 < lo_if0) lo_if0 = s_cand[j].if0;
             if (lo_if0 == 1 << 30) break;
             int lo = lo_if0 - 9;
+            if (ABORTED()) goto out;
             fft_sweep(d, lo, namp);
             for (int j = 0; j < npk; ++j) {
                 cand_t *c = &s_cand[j];
@@ -613,6 +617,7 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
             int shift1 = s_cand[j].shift, not_decoded = 1, blocksize = 1, ii = 0;
             unsigned metric = 0, cycles = 0, maxnp = 0;
             if (cfg->fano_budget && s_stats.fano_cycles >= cfg->fano_budget) { s_stats.budget_hit = true; break; }
+            if (ABORTED()) goto out;
             downconvert(d, f1);
             for (int ib = 1; ib <= nblocksize && not_decoded; ++ib) {
                 int bitmetric = 0;
@@ -620,6 +625,7 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
                 if (ib == 4) { blocksize = 1; bitmetric = 1; }
                 for (int idt = 0; not_decoded && idt <= 128 / iifac; ++idt) {
                     unsigned maxcyc = cfg->maxcycles;
+                    if (ABORTED()) goto out;
                     if (cfg->fano_budget) {
                         if (s_stats.fano_cycles >= cfg->fano_budget) { s_stats.budget_hit = true; break; }
                         uint64_t left = (cfg->fano_budget - s_stats.fano_cycles) / WSPR_NBITS;
@@ -675,6 +681,8 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
         }
     }
 
+out:
+#undef ABORTED
     /* report in order of frequency */
     for (int a = 1; a < nres; ++a)
         for (int b = a; b > 0 && s_res[b].freq_hz < s_res[b - 1].freq_hz; --b) {

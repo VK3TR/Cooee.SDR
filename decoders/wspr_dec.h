@@ -60,6 +60,9 @@ typedef struct {
     bool     quick;       /* no DT jitter in the final demod (wsprd -q) */
     uint32_t fano_budget; /* total Fano cycles per slot (0 = unlimited; default 4 M): bounds
                              the worst case (a Fano cycle is ~60 M7 instructions) */
+    bool   (*abort)(void);/* NULL, or true to stop the decode now: checked between passes, strips,
+                             candidates and Fano runs (one is at most ~40 k cycles, ~5 ms on the M7);
+                             what decoded before it is still reported */
 } wspr_dec_cfg_t;
 
 typedef struct {
@@ -83,6 +86,7 @@ typedef struct {
     uint64_t fano_cycles;
     int      decodes;
     bool     budget_hit;  /* fano_budget exhausted: some candidates were not tried */
+    bool     aborted;     /* cfg->abort ended the decode */
 } wspr_dec_stats_t;
 
 typedef void (*wspr_dec_cb)(const wspr_dec_result_t *r, void *user);

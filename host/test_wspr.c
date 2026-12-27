@@ -345,6 +345,48 @@ static void test_sweep(void)
     CHECK(ok28 * 2 >= n28, "sensitivity: only %d/%d decoded at -28 dB", ok28, n28);
 }
 
+/* the abort hook (a decoder change in the firmware): it stops the decode within a few checks;
+ * an abort that never fires changes nothing */
+static int s_abort_calls, s_abort_after;
+static bool abort_after(void) { return ++s_abort_calls > s_abort_after; }
+static void test_abort(void)
+{
+    static const sig_t sig[] = {
+        { "K1ABC FN42 37", 1408.0f, -12.0f,  0.2f,  0.0f },
+        { "VK3TR QF22 0",  1437.0f, -20.0f,  0.9f, -1.0f },
+        { "JA1XYZ PM95 33",1468.0f, -24.0f, -0.8f,  0.5f },
+        { "ZL2AB RF70 37", 1497.0f, -8.0f,   0.0f,  0.0f },
+        { "F5ABC JN18 10", 1532.0f, -26.0f, -0.2f,  0.0f },
+        { "VE3ABC FN03 40",1566.0f, -22.0f,  0.0f,  1.5f },
+    };
+    printf("abort hook:\n");
+    results_t full, never, early;
+    gen_slot(sig, 6, 11);
+    wspr_rx_cfg()->abort = NULL;
+    int n_full = run_slot(next_slot(), 0, &full, 0);
+    const unsigned calls_full = wspr_dec_last_stats()->fano_calls;
+    s_abort_calls = 0; s_abort_after = 1 << 30;
+    wspr_rx_cfg()->abort = abort_after;
+    gen_slot(sig, 6, 11);
+    int n_never = run_slot(next_slot(), 0, &never, 0);
+    CHECK(n_never == n_full && !wspr_dec_last_stats()->aborted, "an abort that never fires: %d decodes, %d without", n_never, n_full);
+    for (int i = 0; i < never.n && i < full.n; ++i) CHECK(!strcmp(never.d[i].text, full.d[i].text), "same decodes with the hook");
+    CHECK(s_abort_calls > 20, "the hook is checked often: %d times", s_abort_calls);
+    const int checks = s_abort_calls;
+    s_abort_calls = 0; s_abort_after = 3;
+    gen_slot(sig, 6, 11);
+    double t0 = now_s();
+    run_slot(next_slot(), 0, &early, 0);
+    double dt = now_s() - t0;
+    const wspr_dec_stats_t *st = wspr_dec_last_stats();
+    printf("  full decode: %d decodes, %u Fano calls, %d checks; aborted at check 4: %u Fano calls, %.3f s (host, incl. the capture)\n",
+           n_full, calls_full, checks, st->fano_calls, dt);
+    CHECK(st->aborted, "the abort is reported");
+    CHECK(s_abort_calls == 4, "no work after the abort: %d checks", s_abort_calls);
+    CHECK(st->fano_calls < calls_full / 4, "the abort cut the work: %u of %u Fano calls", st->fano_calls, calls_full);
+    wspr_rx_cfg()->abort = NULL;
+}
+
 int main(void)
 {
     test_messages();
@@ -357,6 +399,7 @@ int main(void)
     test_type23();
     test_late_join();
     test_busy();
+    test_abort();
     if (getenv("WSPR_BUSY_ONLY")) return 0;
     test_noise(4);
     test_sweep();
