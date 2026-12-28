@@ -36,10 +36,20 @@ test_sim_radio: test_sim_radio.c ../sim/sim_radio.c ../sim/sim_radio.h ../ui/spe
 	$(CC) $(CFLAGS) -I../sim -I../drivers -I../ui -I../app $(filter %.c,$^) -lm -o $@
 
 SIM_DSP = ../dsp/rx_chain.c ../dsp/rds.c ../dsp/audio_proc.c ../dsp/ap_nr.c ../dsp/ap_neural.c ../dsp/ap_cnr.c ../dsp/noise_blanker.c ../dsp/rf_agc.c \
-          ../dsp/sonde_iq.c ../dsp/spec_fft.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
-test_sim_rx: test_sim_rx.c ../sim/sim_rx.c ../sim/sim_band.c ../sim/sim_iqfile.c ../sim/sim_radio.c ../sim/sim_rx.h ../sim/sim_band.h ../sim/sim_iqfile.h \
-             ../ui/spectrum.c ../ui/mirror.c ../app/settings.c ../app/band_plan.c ../ui/gfx.c ../drivers/ili9488.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c $(SIM_DSP)
-	$(CC) $(CFLAGS) -I../sim -I../drivers -I../ui -I../app -I$(FT8) $(filter %.c,$^) -lm -o $@
+          ../dsp/sonde_iq.c ../dsp/wide_iq.c ../dsp/spec_fft.c $(FT8_SRC)
+# the simulator's receiver and band (the band's FT8/WSPR messages use the firmware's encoders)
+SIM_RX  = ../sim/sim_rx.c ../sim/sim_band.c ../sim/sim_iqfile.c ../sim/sim_kiwi.c ../sim/sim_radio.c ../decoders/wspr_msg.c \
+          ../ui/spectrum.c ../ui/mirror.c ../app/settings.c ../app/band_plan.c ../ui/gfx.c ../drivers/ili9488.c ../ui/fonts_gen.c \
+          ../ui/fonts_cooee_gen.c $(SIM_DSP) $(wildcard ../sim/*.h)
+SIM_CF  = -I../sim -I../drivers -I../ui -I../app -I$(FT8)
+test_sim_rx: test_sim_rx.c $(SIM_RX)
+	$(CC) $(CFLAGS) $(SIM_CF) $(filter %.c,$^) -lm -lpthread -o $@
+# every decoder of the default build (not the -DEEP ones), as the simulator links them
+SIM_DEC = $(filter-out ../decoders/deepcw_% ../decoders/rttynn_% ../decoders/wspr_msg.c,$(wildcard ../decoders/*.c))
+test_sim_dec: test_sim_dec.c ../sim/sim_dec.c $(SIM_RX) $(SIM_DEC)
+	$(CC) $(CFLAGS) $(SIM_CF) $(filter %.c,$^) -lm -lpthread -o $@
+test_sim_kiwi: test_sim_kiwi.c ../sim/sim_kiwi.c ../sim/sim_kiwi.h
+	$(CC) $(CFLAGS) -I../sim $(filter %.c,$^) -lm -lpthread -o $@
 
 test_mirror: test_mirror.c ../ui/mirror.c ../ui/ui.c ../ui/sigmon.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
 	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app $^ -lm -o $@
@@ -275,13 +285,15 @@ test_mesh: test_mesh.c $(MESH_SRC) $(MESH_H)
 test_mesh_asan: test_mesh.c $(MESH_SRC) $(MESH_H)
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) test_mesh.c $(MESH_SRC) -lm -o $@
-test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_sim_radio test_sim_rx test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_cdc_tx test_scan_time test_spurs test_msg_ring test_msg_ring_tsan test_stations test_sigmon test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_sim_radio test_sim_rx test_sim_dec test_sim_kiwi test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_cdc_tx test_scan_time test_spurs test_msg_ring test_msg_ring_tsan test_stations test_sigmon test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
 	./test_band_plan
 	./test_battery
 	./test_cat
 	./test_ui
 	./test_sim_radio
 	./test_sim_rx
+	./test_sim_dec
+	./test_sim_kiwi
 	./test_mirror
 	node ../web/test_proto.js mirror_stream.bin mirror_expect.rgb565
 	node ../web/test_flash.js
@@ -405,6 +417,6 @@ m7bench: m7bench/bench.elf test_ftx_sens
 	$(PYTHON) m7bench/m7bench.py m7bench/bench.elf m7bench/bench.bin m7bench/ft4_crowd.f32 ft4
 clean:
 	rm -f m7bench/bench.elf m7bench/bench.bin m7bench/*.f32 test_ftx_sens
-	rm -f test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_sim_radio test_sim_rx test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_m17_voice libc2_host.a test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
+	rm -f test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_sim_radio test_sim_rx test_sim_dec test_sim_kiwi test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_m17_voice libc2_host.a test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
 	rm -rf c2_obj wspr_m7/out horus_m7/out sstv_m7/out pocsag_m7/out ais_m7/out mesh_m7/out
 .PHONY: all test clean wspr_m7 horus_m7 sstv_m7 soak m7bench rs41_san pocsag_san pocsag_m7 ais_m7 mesh_m7 deepcw_m7 rttynn_m7 hn_m7

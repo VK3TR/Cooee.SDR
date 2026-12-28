@@ -37,6 +37,7 @@ static float s_pk;                      /* I/Q peak since the last status (RF AG
 static uint32_t s_clips;
 static uint32_t s_now_ms;                /* the status calls' clock, 250 ms steps */
 static sim_iqfile_t *s_file; static uint32_t s_file_hz; static float s_file_gain = 1.0f;
+static sim_kiwi_t *s_kiwi; static uint32_t s_kiwi_hz;
 
 /* ---- as app/main.c ---- */
 static bool rf_agc_on(const settings_t *s) { return s->rf_gain >= RF_GAIN_AGC; }
@@ -105,9 +106,25 @@ void sim_rx_init(void)
 }
 void sim_rx_use_file(sim_iqfile_t *f, uint32_t centre_hz, float gain) { s_file = f; s_file_hz = centre_hz; s_file_gain = gain; }
 bool sim_rx_file(void) { return s_file != NULL; }
+void sim_rx_use_kiwi(sim_kiwi_t *k, float gain) { s_kiwi = k; s_kiwi_hz = 0; s_file_gain = gain; }
 uint32_t sim_rx_lo(const settings_t *s)
 {
-    return s_file ? s_file_hz : sim_default_lo(s);
+    return s_kiwi ? s_kiwi_hz : s_file ? s_file_hz : sim_default_lo(s);
+}
+
+/* the Kiwi's stream is ~12 kHz wide: keep the passband inside it with 300 Hz to spare,
+ * and retune (centre on the passband) only when it would not be */
+static void kiwi_follow(const settings_t *s)
+{
+    const float half = sim_kiwi_half_bw(s_kiwi) > 0 ? sim_kiwi_half_bw(s_kiwi) : 5880.0f;
+    const int m = s->mode;
+    float lo = (float)s->bw_lo[m], hi = (float)s->bw_hi[m];
+    if (m == DM_LSB) { const float t = lo; lo = -hi; hi = -t; }
+    else if (m == DM_AM || m == DM_SAM || m == DM_NFM || m == DM_WFM) { lo = -hi; }
+    const double a = (double)s->freq_hz + lo, b = (double)s->freq_hz + hi;
+    if (s_kiwi_hz && a >= s_kiwi_hz - half + 300.0 && b <= s_kiwi_hz + half - 300.0) return;
+    s_kiwi_hz = (uint32_t)llround(0.5 * (a + b));
+    sim_kiwi_tune(s_kiwi, s_kiwi_hz);
 }
 float sim_rx_dbfs_per_dbm(const settings_t *s) { return front_gain_db(s) + SMETER_CAL_DB - (float)s->att_db; }
 
@@ -121,12 +138,13 @@ void sim_rx_apply(const settings_t *s, const settings_t *p)
         rx_set_mode(&s_rx, rm, (float)lo, (float)hi);
     }
     if (CH(rf_gain)) { s_backoff_db = 0; if (rf_agc_on(s)) rf_agc_init(&s_rfagc, p && p->rf_gain < RF_GAIN_AGC ? p->rf_gain : 40); }
+    if (s_kiwi) kiwi_follow(s);
     const uint32_t lo = sim_rx_lo(s);
     const float shift = (float)((int64_t)s->freq_hz - (int64_t)lo);
     rx_set_shift(&s_rx, shift);
     sonde_iq_set_shift(&s_siq, shift);
     nb_set_shift(&s_nb, shift);
-    if (p && !s_file) {                                  /* a jump: the band's signals start afresh */
+    if (p && !s_file && !s_kiwi) {                                  /* a jump: the band's signals start afresh */
         const uint32_t plo = sim_default_lo(p);
         if ((lo > plo ? lo - plo : plo - lo) > 80000u) { sim_band_reset(); rf_agc_retune(&s_rfagc); }
     }
@@ -138,9 +156,15 @@ void sim_rx_apply(const settings_t *s, const settings_t *p)
 }
 
 /* ---- running ---- */
+static float s_dec[SIM_RX_AUDIO_MAX];
+static size_t s_ndec;
+const float *sim_rx_dec_audio(size_t *n) { *n = s_ndec; return s_dec; }
+const int16_t *sim_rx_iq(void) { return s_iq; }
+
 static void source_block(const settings_t *s, double t_s, int16_t *lr, size_t frames)
 {
-    if (s_file) sim_iqfile_read(s_file, s_file_gain, lr, frames);
+    if (s_kiwi) sim_kiwi_read(s_kiwi, s_file_gain, lr, frames);
+    else if (s_file) sim_iqfile_read(s_file, s_file_gain, lr, frames);
     else s_clips += sim_band_iq((double)sim_rx_lo(s), t_s, sim_rx_dbfs_per_dbm(s), lr, frames, false);
 }
 
@@ -155,8 +179,8 @@ size_t sim_rx_block(const settings_t *s, double t_s, float *left, float *right)
     size_t n = rx_process_stereo(&s_rx, s_iq, SIM_RX_FRAMES, left, stereo ? right : NULL, SIM_RX_AUDIO_MAX);
     sonde_iq_process(&s_siq, s_iq, SIM_RX_FRAMES);
     /* the decoders' audio (mono, before the NR and AGC): the audio scope reads it */
-    for (size_t i = 0; i < n; ++i) s_dring[(s_dw + i) % DRING] = stereo ? 0.5f * (left[i] + right[i]) : left[i];
-    s_dw += (uint32_t)n;
+    for (size_t i = 0; i < n; ++i) s_dring[(s_dw + i) % DRING] = s_dec[i] = stereo ? 0.5f * (left[i] + right[i]) : left[i];
+    s_dw += (uint32_t)n; s_ndec = n;
     memcpy(s_snap, s_iq, sizeof s_snap);
     if (stereo) audio_proc_run_stereo(&s_ap, left, right, n, s_level_dbfs);
     else { audio_proc_run(&s_ap, left, n, s_level_dbfs); memcpy(right, left, n * sizeof *left); }
@@ -211,7 +235,7 @@ void sim_rx_columns(const settings_t *s, spec_t *sp, double t_s, float *cols)
         for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;
         for (int k = 0; k < n; ++k) {
             const double seg_lo = home + spec_fft_wide_seg_hz(k, n);
-            if (s_file) {                                            /* a recording cannot retune: only its own band */
+            if (s_file || s_kiwi) {                                  /* a recording or a Kiwi: only its own band */
                 for (int i = 0; i < 2 * SPEC_FFT_N; ++i) seg[i] = (int16_t)((i * 7919) % 3 - 1);
                 if (fabs(seg_lo - home) < 80000.0) memcpy(seg, s_snap, sizeof seg);
             } else sim_band_iq(seg_lo, t_s, sim_rx_dbfs_per_dbm(s), seg, SPEC_FFT_N, true);
@@ -235,7 +259,8 @@ void sim_rx_status(const settings_t *s, ui_status_t *st)
 {
     const float lvl = rx_take_level_db(&s_rx);
     s_level_dbfs = lvl;
-    if (!zoom_wide(s->zoom)) st->smeter_dbm = lvl - front_gain_db(s) - SMETER_CAL_DB;   /* wide: held */
+    if (s_kiwi) st->smeter_dbm = sim_kiwi_rssi_dbm(s_kiwi);          /* the Kiwi's own S-meter */
+    else if (!zoom_wide(s->zoom)) st->smeter_dbm = lvl - front_gain_db(s) - SMETER_CAL_DB;   /* wide: held */
     st->agc_gain_db = audio_proc_agc_db(&s_ap);
     st->squelch_open = audio_proc_open(&s_ap);
     st->stereo = s->mode == DM_WFM && rx_stereo_pilot(&s_rx);

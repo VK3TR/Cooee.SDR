@@ -29,9 +29,18 @@ uint32_t sim_band_iq(double lo_hz, double t0_s, float dbfs_per_dbm, int16_t *lr,
 
 /* the signals between a and b Hz (for tests and tools): kind, carrier or dial frequency, level */
 typedef enum { SIM_SIG_CARRIER, SIM_SIG_AM_MUSIC, SIM_SIG_AM_TALK, SIM_SIG_USB, SIM_SIG_LSB, SIM_SIG_CW,
-               SIM_SIG_FT8, SIM_SIG_FT4, SIM_SIG_NFM, SIM_SIG_WFM } sim_sig_kind_t;
+               SIM_SIG_FT8, SIM_SIG_FT4, SIM_SIG_NFM, SIM_SIG_WFM, SIM_SIG_WSPR, SIM_SIG_RTTY } sim_sig_kind_t;
 typedef struct { sim_sig_kind_t kind; double hz; float dbm; } sim_sig_t;
 int sim_band_find(double a, double b, sim_sig_t *out, int max);
+
+/* The digital signals of an FT8, FT4 or WSPR window (dial at dial_hz, USB) in the slot that holds
+ * time t: audio frequency, level and message. The messages are real (the firmware's encoders),
+ * between made-up stations with "0" prefixes, which no country uses. Returns the count. */
+typedef struct { float audio_hz; float dbm; char text[40]; } sim_dig_t;
+int sim_band_digital(double dial_hz, sim_sig_kind_t kind, double t, sim_dig_t *out, int max);
+
+/* The RTTY message the signal at hz sends (45.45 Bd, 170 Hz, mark the upper tone), "" if none */
+const char *sim_band_rtty_text(double hz);
 
 /* Morse keying of the CW signal at hz: key down at time t? (for tests) */
 bool sim_band_cw_key(double hz, double t);

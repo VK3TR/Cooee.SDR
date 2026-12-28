@@ -1,12 +1,14 @@
 /* cooee_sim.c: the Cooee SDR screen on the desktop (SDL2).
  *
  * Runs the firmware's own UI code (ui/, the ILI9488 driver, the settings and the band
- * plan) in a window, and its receive DSP (sim_rx.c) on a synthetic band (sim_band.c) or
- * an I/Q recording, with the audio on the computer's speakers. The mouse is the touch
- * screen, the wheel and the keys are the knobs, as on the browser mirror page. No
- * decoders run. The settings are kept in a file that stands in for the FRAM.
+ * plan) in a window, its receive DSP (sim_rx.c) and its decoders (sim_dec.c) on a synthetic
+ * band (sim_band.c), an I/Q recording (sim_iqfile.c) or a KiwiSDR (sim_kiwi.c), with the audio
+ * on the computer's speakers. The mouse is the touch screen, the wheel and the keys are the
+ * knobs, as on the browser mirror page. The settings are kept in a file that stands in for
+ * the FRAM.
  *
  *   build-sim/cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]
+ *                       [--kiwi HOST[:PORT] [--kiwi-pass PW] [--kiwi-gain DB]]
  *                       [--shot FILE.bmp --after MS] [--script FILE]
  *
  * --script runs one command a line, then quits (for screenshots and tests; # starts a comment):
@@ -34,6 +36,9 @@
 #include "sim_radio.h"
 #include "sim_rx.h"
 #include "sim_iqfile.h"
+#include "sim_kiwi.h"
+#include "sim_dec.h"
+#include "utc_clock.h"
 
 #define SPLASH_MS     2000u            /* app/main.c */
 #define SAVE_DELAY_MS 4000u            /* app/main.c: the settings save 4 s after the last change */
@@ -131,14 +136,11 @@ static void apply_settings(void)
     const uint32_t df = S.freq_hz > S_hw.freq_hz ? S.freq_hz - S_hw.freq_hz : S_hw.freq_hz - S.freq_hz;
     if (s_hw_valid && (CH(zoom) || CH(decoder) || CH(mode) || CH(rf_gain) || CH(att_db) || CH(preamp) || df > 50000u))
         spec_auto_settle(&SP);
-    if (CH(decoder) || (CH(zoom) && (zoom_wide(S.zoom) || zoom_wide(S_hw.zoom)))) {
-        ui_clear_decodes();
-        if (sim_dec_run(&S) != DEC_OFF) ui_decode_line("simulator: the decoders do not run here");
-    }
 #undef CH
+    sim_rx_apply(&S, s_hw_valid ? &S_hw : NULL);         /* first: it may retune a Kiwi */
     sim_view(&S, sim_rx_lo(&S), &ST, &SP);
     sim_spec_settings(&S, &SP);
-    sim_rx_apply(&S, s_hw_valid ? &S_hw : NULL);
+    sim_dec_apply(&S, sim_rx_lo(&S));
     if (s_hw_valid && memcmp(&S, &S_saved, sizeof S)) s_changed_at = ST.now_ms ? ST.now_ms : 1;
     S_hw = S; s_hw_valid = true;
 }
@@ -167,12 +169,16 @@ static void do_action(ui_action_t a)
     }
 }
 
+static sim_kiwi_t *s_kiwi;
+static const char *s_source = "synthetic band";
 static void hw_fill(void)
 {
-    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver firmware DSP", "Antenna  synthetic band", "Decoders none",
+    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver firmware DSP", "", "Decoders all but -DEEP",
                                                 "Settings file (FRAM)", "", "", "", "" };
     memset(&HW, 0, sizeof HW);
     for (int i = 0; i < UI_HW_ROWS; ++i) snprintf(HW.line[0][i], sizeof HW.line[0][i], "%s", L0[i]);
+    snprintf(HW.line[0][2], sizeof HW.line[0][2], "Antenna  %s", s_source);
+    if (s_kiwi) { char st[64]; sim_kiwi_state(s_kiwi, st, sizeof st); snprintf(HW.line[0][5], sizeof HW.line[0][5], "Kiwi %.20s", st); }
     snprintf(HW.line[1][0], sizeof HW.line[1][0], "Uptime   %lu s", (unsigned long)(ST.now_ms / 1000u));
 }
 
@@ -201,6 +207,7 @@ static void save_bmp(const char *path)
 static void usage(void)
 {
     fprintf(stderr, "usage: cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]\n"
+                    "                 [--kiwi HOST[:PORT] [--kiwi-pass PW] [--kiwi-gain DB]]\n"
                     "                 [--shot FILE.bmp --after MS] [--script FILE]\n");
     exit(2);
 }
@@ -268,6 +275,7 @@ int main(int argc, char **argv)
 {
     int scale = 2; const char *fram = NULL, *shot = NULL, *iq = NULL; long after = -1; bool mute = false;
     uint32_t iq_hz = 0; float iq_gain_db = 0;
+    const char *kiwi = NULL, *kiwi_pass = ""; int kiwi_gain = -1;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--fram") && i + 1 < argc) fram = argv[++i];
@@ -277,14 +285,26 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--iq") && i + 1 < argc) iq = argv[++i];
         else if (!strcmp(argv[i], "--iq-hz") && i + 1 < argc) iq_hz = (uint32_t)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--iq-gain") && i + 1 < argc) iq_gain_db = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--kiwi") && i + 1 < argc) kiwi = argv[++i];
+        else if (!strcmp(argv[i], "--kiwi-pass") && i + 1 < argc) kiwi_pass = argv[++i];
+        else if (!strcmp(argv[i], "--kiwi-gain") && i + 1 < argc) kiwi_gain = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) {
             if (!(s_script = fopen(argv[++i], "r"))) { fprintf(stderr, "cooee-sim: %s: %s\n", argv[i], strerror(errno)); return 2; }
         }
         else usage();
     }
-    if (scale < 1 || scale > 6 || (shot && after < 0)) usage();
+    if (scale < 1 || scale > 6 || (shot && after < 0) || (iq && kiwi)) usage();
 
     sim_rx_init();
+    utc_init(utc_ms());                                  /* the radio's clock, from the computer's */
+    if (kiwi) {
+        char host[256], err[300]; int port;
+        if (!sim_kiwi_parse(kiwi, host, sizeof host, &port)) { fprintf(stderr, "cooee-sim: --kiwi %s: give HOST or HOST:PORT\n", kiwi); return 2; }
+        printf("KiwiSDR: connecting to %s port %d\n", host, port);
+        if (!(s_kiwi = sim_kiwi_open(host, port, kiwi_pass, kiwi_gain, err, sizeof err))) { fprintf(stderr, "cooee-sim: %s\n", err); return 2; }
+        sim_rx_use_kiwi(s_kiwi, powf(10.0f, iq_gain_db / 20.0f));
+        s_source = "KiwiSDR";
+    }
     if (iq) {
         char err[300];
         sim_iqfile_t *f = sim_iqfile_open(iq, err, sizeof err);
@@ -292,6 +312,7 @@ int main(int argc, char **argv)
         if (!iq_hz) iq_hz = sim_iqfile_name_hz(iq);
         if (!iq_hz) { fprintf(stderr, "cooee-sim: give the recording's centre frequency with --iq-hz (none in its name)\n"); return 2; }
         sim_rx_use_file(f, iq_hz, powf(10.0f, iq_gain_db / 20.0f));
+        s_source = "recording";
         printf("recording: %s, %u Hz, %.1f s, centre %u Hz\n", iq, sim_iqfile_rate(f), sim_iqfile_seconds(f), iq_hz);
     }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { fprintf(stderr, "cooee-sim: SDL: %s\n", SDL_GetError()); return 1; }
@@ -313,6 +334,9 @@ int main(int argc, char **argv)
     fram_open(fram);
     const set_load_t ld = settings_load(&S, fram_rd);
     if (iq) S.freq_hz = iq_hz + 3000u;                  /* start inside the recording */
+    if (s_kiwi && (S.freq_hz > 30000000u || zoom_wide(S.zoom))) {   /* a Kiwi covers 0-30 MHz, one channel */
+        S.freq_hz = 7074000u; S.mode = DM_USB; S.zoom = 1;
+    }
     printf("settings: %s (%s)\n", ld == SET_LOADED ? "loaded" : "defaults", s_fram_path);
     S_saved = S;
 
@@ -320,11 +344,14 @@ int main(int argc, char **argv)
     ST.now_ms = 1; ST.batt_pct = 80; ST.batt_mv = 4000; ST.clock_set = true; ST.agc_gain_db = 20;
     spec_init(&SP);
     ili9488_init();
+    sim_dec_init(&ST, &SP);
+    sim_ui_lock();                                       /* the decoder thread's first UI call waits for ui_init() */
     apply_settings();
     if (S.invert) ili9488_invert(true);
     ui_init(&S, &ST, &SP);
     ui_hw_attach(&HW);
     ui_splash_show();
+    sim_ui_unlock();
     bool splash = true;
 
     press_t knob1 = { .knob = 1 }, knob2 = { .knob = 2 };
@@ -335,7 +362,10 @@ int main(int argc, char **argv)
     const double t_start = (double)(utc_ms() % 86400000) / 1000.0;
     uint64_t frames_done = 0;
     bool hw_shown = false; uint32_t hw_at = 0;
+    uint32_t tick_acc = 0;                               /* frames toward the next 1 ms of the radio's clock */
+    char kiwi_said[96] = "";
     while (!quit) {
+        sim_ui_lock();                                   /* the decoders wait while the loop uses the UI */
         const uint32_t now = SDL_GetTicks() - t0 + 1;
         ST.now_ms = now;
         int tune = 0, vol = 0;
@@ -410,6 +440,10 @@ int main(int argc, char **argv)
             static float l[SIM_RX_AUDIO_MAX], r[SIM_RX_AUDIO_MAX], lr[2 * SIM_RX_AUDIO_MAX];
             const size_t n = sim_rx_block(&S, t_start + (double)frames_done / 160000.0, l, r);
             frames_done += SIM_RX_FRAMES;
+            /* the radio's clock runs with the samples (on the radio both come from the TCXO) */
+            for (tick_acc += SIM_RX_FRAMES; tick_acc >= 160u; tick_acc -= 160u) utc_tick_1khz();
+            size_t nd; const float *da = sim_rx_dec_audio(&nd);
+            sim_dec_feed(da, nd, sim_rx_iq(), SIM_RX_FRAMES, utc_now_ms());
             if (audio) {
                 for (size_t i = 0; i < n; ++i) { lr[2 * i] = l[i]; lr[2 * i + 1] = r[i]; }
                 SDL_QueueAudio(audio, lr, (Uint32)(n * 2 * sizeof lr[0]));
@@ -427,8 +461,17 @@ int main(int argc, char **argv)
         }
         if (now - last_status >= 250) {
             last_status = now;
-            ST.utc_ms = utc_ms();
+            ST.utc_ms = utc_now_ms();
             sim_rx_status(&S, &ST);
+            if (s_kiwi) {                                /* say what the Kiwi does when it changes (not the buffer level) */
+                char st[96]; sim_kiwi_state(s_kiwi, st, sizeof st);
+                char *c = strchr(st, ','); if (c) *c = 0;
+                if (strcmp(st, kiwi_said)) {
+                    snprintf(kiwi_said, sizeof kiwi_said, "%s", st);
+                    printf("KiwiSDR: %s\n", st);
+                    if (!sim_kiwi_ok(s_kiwi)) { char l[64]; snprintf(l, sizeof l, "KiwiSDR: %.50s", st); ui_decode_line(l); }
+                }
+            }
         }
         {   /* HARD > HW Status */
             const bool sh = ui_hw_shown();
@@ -450,8 +493,11 @@ int main(int argc, char **argv)
         SDL_RenderCopy(ren, tex, NULL, NULL);
         SDL_RenderPresent(ren);
         if (shot && (long)now >= after) { save_bmp(shot); quit = true; }
+        sim_ui_unlock();
         SDL_Delay(10);
     }
+    sim_dec_stop();
+    sim_kiwi_close(s_kiwi);
     if (memcmp(&S, &S_saved, sizeof S)) save_settings("quit");
     if (audio) SDL_CloseAudioDevice(audio);
     SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();

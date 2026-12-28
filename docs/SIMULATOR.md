@@ -1,16 +1,22 @@
 # Desktop simulator
 
-`make sim` builds `build-sim/cooee-sim`: the radio's screen, menus, settings and receiver
-as a desktop program. It runs the firmware's own code:
+`make sim` builds `build-sim/cooee-sim`: the radio's screen, menus, settings, receiver
+and decoders as a desktop program. It runs the firmware's own code:
 
 - the UI (`ui/`, the ILI9488 driver, the settings and the band plan), so a screen looks
   and behaves as on the radio;
 - the receive DSP (`dsp/`): the noise blanker, every demodulator, the notch, WFM stereo
   and RDS, the NR, AGC, EQ and squelch, the panorama FFT and the 32 kHz tap for the
-  narrow views. The S-meter, the SNR and the overload back-off work as on the radio.
+  narrow views. The S-meter, the SNR and the overload back-off work as on the radio;
+- the decoders (`decoders/`): all of the default build, from CW to WWV. CW-DEEP and
+  RTTY-DEEP are not in it: they need `make NN=1`, and the simulator uses classic CW and
+  RTTY instead. The decoders run on their own thread, so a decode does not stop the
+  screen or the sound. Their console lines (as the radio sends to RTT) go to the
+  terminal.
 
-The I/Q comes from a synthetic band, or from a recording. The audio plays on the
-computer's speakers.
+The I/Q comes from a synthetic band, a recording or a KiwiSDR. The audio plays on the
+computer's speakers. The radio's clock starts from the computer's clock and then runs
+with the samples, as on the radio; the FT8 time sync can correct it.
 
 ## What it is for
 
@@ -28,14 +34,20 @@ mode and the filter, and hear it:
 | Medium wave (9 kHz steps), the short-wave broadcast bands (5 kHz) | AM stations: music, or talk |
 | 87.7-108 MHz | WFM stations: music with a stereo pilot (no RDS) |
 | The HF amateur bands | CW (Morse "CQ CQ DE SIMxx K", 14-28 WPM) in the first 60 kHz; SSB voices above it (LSB below 10 MHz) |
-| The FT8 and FT4 frequencies | 8-FSK and 4-FSK signals in their slots |
+| The CW calling frequencies (the CW preset) | a CW station 650 Hz above the dial |
+| The FT8 and FT4 frequencies | 4 to 16 stations in each slot, sending real messages: CQ, answer, report, R-report, RR73, 73 |
+| The WSPR frequencies | up to 8 WSPR signals in each 2-minute slot, -142 to -115 dBm (some below the decoder's limit) |
+| The RTTY frequencies (the RTTY preset) | RTTY, 45.45 Bd, 170 Hz shift: "RYRYRY CQ CQ CQ DE ..."; one station on the preset's tones, others near it |
 | 146-148 MHz, 438-440 MHz | NFM voices on 25 kHz channels |
 | Everywhere | a few steady carriers, and noise that rises toward the low bands |
 
 The voices are synthetic: a pitch and its harmonics, shaped by two moving formants, in
-syllables. They sound like speech but have no words. The FT8 and FT4 signals have random
-symbols, not messages. Strong stations can overload the receiver, and the overload
-back-off then lowers the IF gain, as on the radio.
+syllables. They sound like speech but have no words. The FT8, FT4 and WSPR messages are
+made with the firmware's own encoders (`third_party/ft8_lib`, `decoders/wspr_msg.c`), so
+the decoders read them back. The stations in them are made up: their calls start with
+"0" (such as 0K3ABC), which the ITU gives to no country, and their locators are random.
+Strong stations can overload the receiver, and the overload back-off then lowers the IF
+gain, as on the radio.
 
 ## A recording
 
@@ -49,11 +61,46 @@ simulator resamples it to 160 kHz and loops it. The centre frequency comes from
 `..._7074kHz...`). The recording cannot be retuned: its centre stays the LO, and the dial
 moves inside the recorded band (at most +-80 kHz). `--iq-gain DB` scales it.
 
+## A KiwiSDR
+
+```bash
+build-sim/cooee-sim --kiwi kiwi.example.net:8073
+```
+
+The simulator connects to the KiwiSDR as its web page does, and uses the Kiwi's I/Q
+stream as its tuner. The receiver, the panorama and the decoders run on it, so you can
+listen, and decode FT8, WSPR, CW, RTTY, NAVTEX, WEFAX, SSTV and the others, on a real
+band.
+
+- `--kiwi HOST[:PORT]`: the port is 8073 if you leave it out. A URL
+  (`http://host:port/`) works too. Plain `ws://` only: a Kiwi behind HTTPS does not.
+- `--kiwi-pass PW`: for a Kiwi that needs a password.
+- `--kiwi-gain DB`: the Kiwi's manual gain. Without it the Kiwi's AGC runs.
+- `--iq-gain DB` scales the stream before the receiver.
+
+What to expect:
+
+- A Kiwi covers 0-30 MHz. Its I/Q stream is about 12 kHz wide (±5.9 kHz). The
+  simulator keeps the passband inside it and retunes the Kiwi only when the passband
+  would leave it. After a retune the stream needs about 0.5 s to catch up.
+- The panorama shows the Kiwi's 12 kHz. The rest of the view is empty. The narrow views
+  (20, 10 and 5 kHz) use the stream best.
+- The S-meter shows the Kiwi's own S-meter (dBm). The panorama's levels depend on the
+  Kiwi's gain, so they are not calibrated.
+- The stream arrives about 0.5-1 s late (the network and the 0.4 s buffer). FT8 decodes
+  then show a DT of about +1 s until the time sync corrects the radio's clock (the clock
+  on the screen moves too).
+- The Kiwi's user list shows the simulator as `cooee-sim`. Nothing about you is sent.
+- A public Kiwi limits how long you stay and how many listen. If it ends the session, or
+  all its channels are busy, the text area and the terminal say so.
+
 ## What it does not do
 
-- The decoders do not run. With a decoder on, the text area says so.
 - The synthetic band is not a real band: there is no propagation and no fading, and
-  nothing in it is sent by anyone.
+  nothing in it is sent by anyone. Only FT8, FT4, WSPR, RTTY and CW carry messages; the
+  other decoders need a recording or a Kiwi.
+- CW-DEEP and RTTY-DEEP do not run (they need `make NN=1`).
+- There is no RTC, so the clock is set again from the computer each time it starts.
 - Radio timing, RF behaviour and the hardware are not simulated. Test those on a radio.
 
 ## Build
@@ -132,6 +179,13 @@ In `make test`:
   note, a CW note follows the Morse keying, an AM station gives its music notes, an SSB
   voice stays in its passband, the WFM pilot locks and its music comes through, an NFM
   voice stays in the audio band, and a 48 kHz recording plays at the right pitch.
+- `host/test_sim_dec.c`: the decoders on the synthetic band, on simulated time. Every
+  FT8 message of two slots on 20 m is read back and nothing else; the WSPR signals above
+  -26 dB SNR in one slot on 30 m are read back (17 of 17 FT8 and 6 of 6 WSPR when this
+  was written); the RTTY and CW decoders copy their stations' calls.
+- `host/test_sim_kiwi.c`: the KiwiSDR client against a stand-in Kiwi on 127.0.0.1. It
+  checks the login, the IQ request and a retune, the S-meter, and a tone 1 kHz above the
+  Kiwi's centre that must come out 1 kHz above the LO (I and Q the right way round).
 
 `make -C sim check` (needs SDL2, no window) clicks MENU, then Display, through real mouse
 events at `--scale 2`, and checks that each one lands where it was aimed.

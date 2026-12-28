@@ -15,6 +15,7 @@
 #include "spectrum.h"
 #include "ui.h"
 #include "sim_iqfile.h"
+#include "sim_kiwi.h"
 
 #define SIM_RX_FRAMES 2048u             /* one SAI block (hal/hal.h SAI_FRAMES): 12.8 ms */
 #define SIM_RX_AUDIO_MAX 256            /* audio samples a block gives at most (16 kHz) */
@@ -23,6 +24,9 @@ void sim_rx_init(void);
 /* play a recording instead of the synthetic band: its centre frequency is the LO, gain scales it */
 void sim_rx_use_file(sim_iqfile_t *f, uint32_t centre_hz, float gain);
 bool sim_rx_file(void);
+/* a KiwiSDR instead: it is retuned to keep the passband inside its ~12 kHz stream; the S-meter
+ * shows the Kiwi's own */
+void sim_rx_use_kiwi(sim_kiwi_t *k, float gain);
 /* the tuner's LO for these settings (the dial minus the IF shift, or the recording's centre) */
 uint32_t sim_rx_lo(const settings_t *s);
 
@@ -32,6 +36,11 @@ void sim_rx_apply(const settings_t *s, const settings_t *prev);
 /* one block of I/Q at time t_s (seconds since midnight UTC) through the chain: audio at 16 kHz
  * in left/right (the same unless WFM stereo), scaled by the volume. Returns the sample count. */
 size_t sim_rx_block(const settings_t *s, double t_s, float *left, float *right);
+
+/* the last block's decoder input: the audio (16 kHz mono, before the NR and AGC; *n samples)
+ * and the I/Q after the noise blanker (SIM_RX_FRAMES frames, L = Q, R = I) */
+const float *sim_rx_dec_audio(size_t *n);
+const int16_t *sim_rx_iq(void);
 
 /* the panorama frame for the current view in dBm (the audio scope: relative, as on the radio) */
 void sim_rx_columns(const settings_t *s, spec_t *sp, double t_s, float *cols);

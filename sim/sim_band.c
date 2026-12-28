@@ -6,7 +6,12 @@
  * so a frequency change (FSK, a voice's pitch) keeps its phase. FM signals (NFM, WFM)
  * integrate their frequency sample by sample instead. */
 #include "sim_band.h"
+#include "ft8/message.h"
+#include "ft8/encode.h"
+#include "ft8/constants.h"
+#include "wspr_msg.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #define TWO_PI   6.283185307179586
@@ -16,7 +21,8 @@
 #define MAXSRC   600
 
 enum { K_CARRIER = SIM_SIG_CARRIER, K_AM_MUSIC = SIM_SIG_AM_MUSIC, K_AM_TALK = SIM_SIG_AM_TALK, K_USB = SIM_SIG_USB, K_LSB = SIM_SIG_LSB,
-       K_CW = SIM_SIG_CW, K_FT8 = SIM_SIG_FT8, K_FT4 = SIM_SIG_FT4, K_NFM = SIM_SIG_NFM, K_WFM = SIM_SIG_WFM };
+       K_CW = SIM_SIG_CW, K_FT8 = SIM_SIG_FT8, K_FT4 = SIM_SIG_FT4, K_NFM = SIM_SIG_NFM, K_WFM = SIM_SIG_WFM,
+       K_WSPR = SIM_SIG_WSPR, K_RTTY = SIM_SIG_RTTY };
 
 typedef struct { uint32_t id; uint8_t kind; double fc; float dbm; } src_t;
 typedef struct {
@@ -53,6 +59,27 @@ static const seg_t HAM[] = {                         /* HF amateur bands (region
 static const seg_t NFM_BANDS[] = { { 146000e3, 148000e3 }, { 438000e3, 440000e3 } };
 static const double FT8_HZ[] = { 1840e3, 3573e3, 7074e3, 10136e3, 14074e3, 18100e3, 21074e3, 24915e3, 28074e3 };
 static const double FT4_HZ[] = { 3575e3, 7047.5e3, 10140e3, 14080e3, 18104e3, 21140e3, 24919e3, 28180e3 };
+/* WSPR: the dial (audio 1400-1600 Hz); RTTY: the dial (LSB, tones 2125 / 2295 Hz), as app/band_plan.c */
+static const double WSPR_HZ[] = { 1836.6e3, 3568.6e3, 7038.6e3, 10138.7e3, 14095.6e3, 18104.6e3, 21094.6e3, 24924.6e3, 28124.6e3 };
+static const double RTTY_HZ[] = { 3590e3, 7040e3, 10142e3, 14085e3, 18105e3, 21085e3, 24925e3, 28085e3 };
+/* CW: the calling frequencies (app/band_plan.c); a station 650 Hz above, where the CW preset
+ * (400-900 Hz) hears it */
+static const double CW_HZ[] = { 1836e3, 3560e3, 7030e3, 10116e3, 14060e3, 18086e3, 21060e3, 24906e3, 28060e3 };
+static bool near_cw_call(double f)
+{
+    for (unsigned i = 0; i < sizeof CW_HZ / sizeof CW_HZ[0]; ++i) if (fabs(f - CW_HZ[i] - 650.0) < 1500.0) return true;
+    return false;
+}
+
+/* no voice or CW on the digital windows (dial to dial + 3.5 kHz; RTTY: 3.5 kHz below to 0.5 above) */
+static bool on_digital(double f)
+{
+    for (unsigned i = 0; i < sizeof FT8_HZ / sizeof FT8_HZ[0]; ++i) if (f > FT8_HZ[i] - 2000 && f < FT8_HZ[i] + 5000) return true;
+    for (unsigned i = 0; i < sizeof FT4_HZ / sizeof FT4_HZ[0]; ++i) if (f > FT4_HZ[i] - 2000 && f < FT4_HZ[i] + 5000) return true;
+    for (unsigned i = 0; i < sizeof WSPR_HZ / sizeof WSPR_HZ[0]; ++i) if (f > WSPR_HZ[i] - 2000 && f < WSPR_HZ[i] + 5000) return true;
+    for (unsigned i = 0; i < sizeof RTTY_HZ / sizeof RTTY_HZ[0]; ++i) if (f > RTTY_HZ[i] - 7000 && f < RTTY_HZ[i] + 2000) return true;
+    return false;
+}
 
 typedef struct { src_t *v; int n; double a, b; } cat_t;
 static void add(cat_t *c, uint32_t id, int kind, double fc, float dbm)
@@ -80,10 +107,20 @@ static int catalogue(double a, double b, src_t *v)
     for (unsigned i = 0; i < sizeof HAM / sizeof HAM[0]; ++i) {
         const double cw_end = HAM[i].lo + (HAM[i].hi - HAM[i].lo < 100e3 ? 30e3 : 60e3);
         GRID(&c, HAM[i].lo, cw_end, 500.0, 4u, h, f)
-            if (unit(h) < 0.05f) add(&c, h, K_CW, f, -122.0f + 38.0f * unit(hash32(h)));
+            if (unit(h) < 0.05f && !on_digital(f) && !near_cw_call(f)) add(&c, h, K_CW, f, -122.0f + 38.0f * unit(hash32(h)));
         GRID(&c, cw_end + 10e3, HAM[i].hi, 3e3, 5u, h, f)
-            if (unit(h) < 0.10f) add(&c, h, f < 10e6 ? K_LSB : K_USB, f, -118.0f + 42.0f * unit(hash32(h)));
+            if (unit(h) < 0.10f && !on_digital(f)) add(&c, h, f < 10e6 ? K_LSB : K_USB, f, -118.0f + 42.0f * unit(hash32(h)));
     }
+    for (unsigned i = 0; i < sizeof CW_HZ / sizeof CW_HZ[0]; ++i)
+        add(&c, hash2((uint32_t)CW_HZ[i], 12u), K_CW, CW_HZ[i] + 650.0, -105.0f + 15.0f * unit(hash2((uint32_t)CW_HZ[i], 13u)));
+    for (unsigned i = 0; i < sizeof WSPR_HZ / sizeof WSPR_HZ[0]; ++i) add(&c, hash2((uint32_t)WSPR_HZ[i], 10u), K_WSPR, WSPR_HZ[i], 0.0f);
+    /* RTTY: one station on the tones the preset expects (centre 2210 Hz below the dial), others near it */
+    for (unsigned i = 0; i < sizeof RTTY_HZ / sizeof RTTY_HZ[0]; ++i)
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t h = hash2((uint32_t)RTTY_HZ[i] + (uint32_t)k, 11u);
+            if (k == 0 || unit(h) < 0.5f) add(&c, h, K_RTTY, RTTY_HZ[i] - 2210.0 + (k == 0 ? 0.0 : k == 1 ? -2600.0 : 1600.0) + (k ? 300.0 * unit(hash32(h)) : 0.0),
+                                              -112.0f + 30.0f * unit(hash32(h ^ 9u)));
+        }
     for (unsigned i = 0; i < sizeof FT8_HZ / sizeof FT8_HZ[0]; ++i) add(&c, hash2((uint32_t)FT8_HZ[i], 7u), K_FT8, FT8_HZ[i], 0.0f);
     for (unsigned i = 0; i < sizeof FT4_HZ / sizeof FT4_HZ[0]; ++i) add(&c, hash2((uint32_t)FT4_HZ[i], 8u), K_FT4, FT4_HZ[i], 0.0f);
     for (unsigned i = 0; i < sizeof NFM_BANDS / sizeof NFM_BANDS[0]; ++i)
@@ -195,6 +232,151 @@ static bool morse_key(uint32_t id, double t)
     return false;
 }
 
+/* ---- digital modes: real messages from the firmware's encoders ---- */
+
+/* a made-up station: a "0" prefix (the ITU gives no country one starting with 0), a letter, a
+ * digit, two or three letters; and its locator. Not "Q": FT8 packs Q as Guinea's 3X. */
+static void call_of(uint32_t h, char *call)
+{
+    char *p = call;
+    *p++ = '0'; *p++ = (char)('A' + h % 26u); *p++ = (char)('0' + (h >> 5) % 10u);
+    const int n = 2 + (int)((h >> 9) & 1u);
+    for (int k = 0; k < n; ++k) *p++ = (char)('A' + (h >> (10 + 5 * k)) % 26u);
+    *p = 0;
+}
+static void grid_of(uint32_t h, char *g)
+{
+    g[0] = (char)('A' + h % 18u); g[1] = (char)('A' + (h >> 5) % 18u);
+    g[2] = (char)('0' + (h >> 10) % 10u); g[3] = (char)('0' + (h >> 14) % 10u); g[4] = 0;
+}
+
+/* FT8/FT4: signal k of the window in slot `slot`. A QSO takes 6 slots on one audio frequency:
+ * CQ, the answer, report, R-report, RR73, 73. On or off, its audio frequency, level and text. */
+static bool ftx_sig(uint32_t id, bool ft4, uint32_t slot, int k, sim_dig_t *d)
+{
+    const uint32_t cyc = slot / 6u, step = slot % 6u;
+    const uint32_t h = hash2(cyc * 37u + (uint32_t)k, id ^ (ft4 ? 0x44u : 0x88u));
+    const int nsig = 4 + (int)(hash2(cyc, id) % 13u);
+    if (k >= nsig || unit(hash2(h, step)) < 0.12f) return false;            /* the odd slot missed */
+    char a[8], b[8], ga[6], gb[6];
+    call_of(hash32(h ^ 1u), a); call_of(hash32(h ^ 2u), b); grid_of(hash32(h ^ 3u), ga); grid_of(hash32(h ^ 4u), gb);
+    const int rep1 = -24 + (int)(hash32(h ^ 5u) % 30u), rep2 = -24 + (int)(hash32(h ^ 6u) % 30u);
+    switch (step) {
+    case 0: snprintf(d->text, sizeof d->text, "CQ %s %s", a, ga); break;
+    case 1: snprintf(d->text, sizeof d->text, "%s %s %s", a, b, gb); break;
+    case 2: snprintf(d->text, sizeof d->text, "%s %s %+03d", b, a, rep1); break;
+    case 3: snprintf(d->text, sizeof d->text, "%s %s R%+03d", a, b, rep2); break;
+    case 4: snprintf(d->text, sizeof d->text, "%s %s RR73", b, a); break;
+    default: snprintf(d->text, sizeof d->text, "%s %s 73", a, b); break;
+    }
+    /* frequencies on a 60 Hz grid (FT4: 90 Hz) so two never share one */
+    d->audio_hz = ft4 ? (float)(300 + 90 * k + (int)(hash32(h ^ 7u) % 40u)) : (float)(250 + 150 * k + (int)(hash32(h ^ 7u) % 60u));
+    d->dbm = -132.0f + 32.0f * unit(hash32(h ^ 8u));
+    return true;
+}
+
+/* WSPR: signal k in the 2-minute slot `slot`: "0A1BC QF22 23" */
+static bool wspr_sig(uint32_t id, uint32_t slot, int k, sim_dig_t *d)
+{
+    static const int PWR[] = { 0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37 };
+    const uint32_t h = hash2(slot * 13u + (uint32_t)k, id);
+    if (k >= 8 || unit(h) < 0.35f) return false;
+    char a[8], g[6];
+    call_of(hash32(h ^ 1u), a); grid_of(hash32(h ^ 2u), g);
+    snprintf(d->text, sizeof d->text, "%s %s %d", a, g, PWR[hash32(h ^ 3u) % 12u]);
+    d->audio_hz = 1410.0f + 22.0f * (float)k + 15.0f * unit(hash32(h ^ 4u));
+    d->dbm = -142.0f + 27.0f * unit(hash32(h ^ 5u));
+    return true;
+}
+
+static const double *dial_list(int kind, unsigned *n)
+{
+    if (kind == K_FT8) { *n = sizeof FT8_HZ / sizeof FT8_HZ[0]; return FT8_HZ; }
+    if (kind == K_FT4) { *n = sizeof FT4_HZ / sizeof FT4_HZ[0]; return FT4_HZ; }
+    *n = sizeof WSPR_HZ / sizeof WSPR_HZ[0]; return WSPR_HZ;
+}
+int sim_band_digital(double dial_hz, sim_sig_kind_t kind, double t, sim_dig_t *out, int max)
+{
+    const int kd = (int)kind;
+    if (kd != SIM_SIG_FT8 && kd != SIM_SIG_FT4 && kd != SIM_SIG_WSPR) return 0;
+    unsigned nd; const double *dl = dial_list(kd, &nd);
+    int i = 0;
+    while ((unsigned)i < nd && fabs(dl[i] - dial_hz) > 1.0) ++i;
+    if ((unsigned)i == nd) return 0;
+    const uint32_t id = hash2((uint32_t)dl[i], kd == K_FT8 ? 7u : kd == K_FT4 ? 8u : 10u);
+    const double slot_s = kd == K_FT8 ? 15.0 : kd == K_FT4 ? 7.5 : 120.0;
+    const uint32_t slot = (uint32_t)(t / slot_s);
+    int n = 0;
+    for (int k = 0; k < 16 && n < max; ++k)
+        if (kd == K_WSPR ? wspr_sig(id, slot, k, &out[n]) : ftx_sig(id, kd == K_FT4, slot, k, &out[n])) ++n;
+    return n;
+}
+
+/* the channel symbols of a message, cached (a slot has up to 16 signals; they are made once) */
+typedef struct { uint32_t key; uint8_t kind; uint8_t tones[WSPR_NSYM]; } sym_cache_t;
+static const uint8_t *symbols_for(int kind, uint32_t key, const char *text)
+{
+    static sym_cache_t cache[128];
+    sym_cache_t *e = &cache[hash32(key ^ (uint32_t)kind) & 127u];
+    if (e->key == key && e->kind == kind) return e->tones;
+    e->key = key; e->kind = (uint8_t)kind;
+    memset(e->tones, 0, sizeof e->tones);
+    if (kind == K_WSPR) { wspr_encode(text, e->tones); return e->tones; }
+    ftx_message_t m;
+    if (ftx_message_encode(&m, NULL, text) != FTX_MESSAGE_RC_OK) return e->tones;
+    if (kind == K_FT4) ft4_encode(m.payload, e->tones); else ft8_encode(m.payload, e->tones);
+    return e->tones;
+}
+
+/* RTTY: ITA2 (Baudot), start bit (space), 5 bits LSB first, 1.5 stop bits (mark), in half-bit units */
+static const char *rtty_msg(uint32_t id, char *buf, size_t n)
+{
+    char a[8]; call_of(hash32(id ^ 0x5254u), a);
+    snprintf(buf, n, "RYRYRY CQ CQ CQ DE %s %s %s PSE K ", a, a, a);
+    return buf;
+}
+static int ita2(char c, bool *figs)
+{
+    static const char LTRS[] = "\0E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV\0";
+    static const char FIGS[] = "\0003\n- '87\r\0004\a,!:(5+)2#6019?&\0./;\0";
+    for (int k = 1; k < 32; ++k) {
+        if (k == 27 || k == 31) continue;                                /* the shifts themselves */
+        if (LTRS[k] == c && (c == ' ' || !*figs)) return k;
+        if (FIGS[k] == c && (c == ' ' || *figs)) return k;
+    }
+    for (int k = 1; k < 32; ++k) {
+        if (k == 27 || k == 31) continue;
+        if (LTRS[k] == c) { *figs = false; return 0x100 | 31 << 5 | k; }  /* LTRS shift, then the letter */
+        if (FIGS[k] == c) { *figs = true;  return 0x100 | 27 << 5 | k; }  /* FIGS shift, then the figure */
+    }
+    return 4;                                                            /* unknown: a space */
+}
+/* the message as half-bit units (1 mark, 0 space), and a second of idle mark after it */
+static int rtty_units(uint32_t id, uint8_t *u, int max)
+{
+    char buf[64]; const char *m = rtty_msg(id, buf, sizeof buf);
+    int n = 0; bool figs = false;
+    for (int k = 0; k < 90 && n < max; ++k) u[n++] = 1;                  /* idle mark, ~1 s */
+    for (const char *p = m; *p; ++p) {
+        int code = ita2(*p, &figs);
+        int codes[2], nc = 0;
+        if (code & 0x100) { codes[nc++] = (code >> 5) & 31; codes[nc++] = code & 31; } else codes[nc++] = code;
+        for (int c = 0; c < nc && n + 15 <= max; ++c) {
+            u[n++] = 0; u[n++] = 0;                                      /* start */
+            for (int bit = 0; bit < 5; ++bit) { const uint8_t v = (uint8_t)((codes[c] >> bit) & 1); u[n++] = v; u[n++] = v; }
+            u[n++] = 1; u[n++] = 1; u[n++] = 1;                          /* 1.5 stop */
+        }
+    }
+    return n;
+}
+const char *sim_band_rtty_text(double hz)
+{
+    static src_t v[MAXSRC]; static char buf[64];
+    const int n = catalogue(hz - 1, hz + 1, v);
+    for (int i = 0; i < n; ++i) if (v[i].kind == K_RTTY) return rtty_msg(v[i].id, buf, sizeof buf);
+    return "";
+}
+
 /* ---- state ---- */
 static st_t *state_for(uint32_t id)
 {
@@ -265,6 +447,38 @@ static void fm(st_t *st, double off, float amp, double dev, const float *fr, con
 
 static float amp_of(float dbm, float off) { return 32768.0f * powf(10.0f, (dbm + off) / 20.0f); }
 
+/* FSK, sample by sample so the symbols start on time: tone sym[u] * spacing above f0 Hz for symbol u
+ * (sym_s long) from t_start, nsym symbols (wrap: repeated for ever), 5 ms ramps at the ends. The
+ * phase carries on through each change (no clicks; the phasor *zr, *zi is kept). */
+static void fsk(float *zr, float *zi, double f0, double spacing, const uint8_t *sym, int nsym, double t_start,
+                double sym_s, bool wrap, float amp, double t0, size_t n)
+{
+    if (fabs(f0) > HALF_SPAN - 500.0) return;
+    const double end = t_start + nsym * sym_s;
+    float r = *zr, i = *zi, wr = 1, wi = 0;
+    int last = -1;
+    for (size_t k = 0; k < n; ++k) {
+        const double t = t0 + (double)k / SIM_FS;
+        double u = (t - t_start) / sym_s;
+        float env = 1;
+        if (wrap) { u = fmod(u, (double)nsym); if (u < 0) u += nsym; }
+        else {
+            if (u < 0 || u >= nsym) continue;
+            env = (float)fmin(1.0, fmin(t - t_start, end - t) / 0.005);
+        }
+        const int si = (int)u;
+        if (si != last) {
+            last = si;
+            const double w = TWO_PI * (f0 + spacing * sym[si]) / SIM_FS;
+            wr = (float)cos(w); wi = (float)sin(w);
+        }
+        s_i[k] += amp * env * r; s_q[k] += amp * env * i;
+        const float nr = r * wr - i * wi; i = r * wi + i * wr; r = nr;
+    }
+    const float m = 1.0f / sqrtf(r * r + i * i);
+    *zr = r * m; *zi = i * m;
+}
+
 static void render(const src_t *s, double lo, double t, float dboff, size_t n, bool stateless)
 {
     st_t tmp, *st = stateless ? &tmp : state_for(s->id);
@@ -280,24 +494,29 @@ static void render(const src_t *s, double lo, double t, float dboff, size_t n, b
     switch (s->kind) {
     case K_CARRIER: fr[0] = 0; tgt[0] = A; np = 1; break;
     case K_CW: fr[0] = 0; tgt[0] = morse_key(s->id, tc) ? A : 0; np = 1; break;
-    case K_FT8: case K_FT4: {
-        /* up to 16 signals in the slot, each in its own partial (base frequency from the slot) */
-        const bool ft4 = s->kind == K_FT4;
-        const double slot_s = ft4 ? 7.5 : 15.0, sym_s = ft4 ? 0.048 : 0.16, spacing = ft4 ? 20.833 : 6.25;
-        const int nsym = ft4 ? 103 : 79, ntone = ft4 ? 4 : 8;
-        const uint32_t slot = (uint32_t)(tc / slot_s);
-        const double in = tc - slot * slot_s - 0.5;
-        const int nsig = 4 + (int)(hash2(slot, s->id) % 13u);
-        np = 16;
+    case K_FT8: case K_FT4: case K_WSPR: {
+        /* up to 16 signals in the slot, each in its own partial, sent from 0.5 s into the slot (FT8,
+         * FT4) or 1 s (WSPR), as WSJT-X does */
+        const int kind = s->kind;
+        const double slot_s = kind == K_FT8 ? 15.0 : kind == K_FT4 ? 7.5 : 120.0;
+        const double sym_s = kind == K_FT8 ? FT8_SYMBOL_PERIOD : kind == K_FT4 ? FT4_SYMBOL_PERIOD : 8192.0 / 12000.0;
+        const double spacing = kind == K_FT8 ? 6.25 : kind == K_FT4 ? 20.833333 : 12000.0 / 8192.0;
+        const int nsym = kind == K_FT8 ? FT8_NN : kind == K_FT4 ? FT4_NN : WSPR_NSYM;
+        const uint32_t slot = (uint32_t)(t / slot_s);
+        const double t_start = slot * slot_s + (kind == K_WSPR ? 1.0 : 0.5);
         for (int k = 0; k < 16; ++k) {
-            const uint32_t h = hash2(slot * 31u + (uint32_t)k, s->id);
-            const int sym = (int)(in / sym_s);
-            const bool on = k < nsig && in >= 0 && sym < nsym;
-            const int tn = on ? (int)(hash2(h, (uint32_t)sym) % (uint32_t)ntone) : 0;
-            fr[k] = (float)(200.0 + 2500.0 * unit(h) + tn * spacing);
-            tgt[k] = on ? amp_of(-118.0f + 26.0f * unit(hash32(h)), dboff) : 0;
+            sim_dig_t d;
+            if (!(kind == K_WSPR ? wspr_sig(s->id, slot, k, &d) : ftx_sig(s->id, kind == K_FT4, slot, k, &d))) continue;
+            const uint8_t *sym = symbols_for(kind, hash2(slot, s->id * 17u + (uint32_t)k), d.text);
+            fsk(&st->zr[k], &st->zi[k], base + d.audio_hz, spacing, sym, nsym, t_start, sym_s, false, amp_of(d.dbm, dboff), t, n);
         }
-        break; }
+        return; }
+    case K_RTTY: {
+        static uint8_t u[1200]; static uint32_t u_id; static int u_n;
+        if (u_id != s->id || !u_n) { u_id = s->id; u_n = rtty_units(s->id, u, 1200); }
+        const double sym_s = 0.5 / 45.45;
+        fsk(&st->zr[0], &st->zi[0], base - 85.0, 170.0, u, u_n, -u_n * sym_s * unit(hash32(s->id ^ 0x77u)), sym_s, true, A, t, n);
+        return; }
     case K_USB: case K_LSB: {
         const voice_t v = voice_at(s->id, tc);
         np = voice_harmonics(&v, 300.0f, 2700.0f, fr, am, MAXP);
