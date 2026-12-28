@@ -131,6 +131,13 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Screen page audio: Listen plays the UAC1 audio input (voice processing off; from a file
   page, the default input), Mute radio speaker ('M' frame, PE1 off while the page is
   connected). Bench 2026-12-14: audio heard, mute on/off/close-unmutes in the log
+- 🔶 Screen page FreeDV: RADE v1 and v2 decoded on the PC from the USB audio (rade_c +
+  Opus/FARGAN as `web/rade.wasm`, 22 MB, loaded only when chosen; `tools/rade_web/build.sh`).
+  `web/test_freedv.js` checks the resampler and, given the wasm and a recording, the decode.
+  Off-air v1 recording: 96 % in sync, all 4 ends of over, 8x real time (Node, one core);
+  headless Chrome with the recording as its microphone: sync in 5 s, speech played. Not yet on
+  air from the radio; callsign (end-of-over text) not decoded; how the wasm reaches GitHub Pages
+  is still to decide
 - ✅ FRAM settings + 64 BAND memories (4 pages of 16; older records load unchanged) (bench: save/load across reboot)
 - ✅ RTC on LSE (bench: keeps time across reboots); battery % (divider 1:2, confirmed by the schematic)
 - ✅ RTC drift learnt against the TCXO (2 h windows, RTC_CALR trim kept in the settings, 2026-12-26);
