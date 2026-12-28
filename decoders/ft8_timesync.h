@@ -16,6 +16,8 @@ typedef enum { TS_UNSYNCED, TS_ACQUIRING, TS_LOCKED } ts_state_t;
 #define TS_GOOD_SLOTS   2      /* thin slots (1-2 decodes) in a row inside TS_LOCK_MS => locked */
 #define TS_SINGLE_MS    300    /* a slot with one decode steers only beyond this: one station's DT also
                                 * carries that station's own clock error (bench: +-0.2 s wobble) */
+#define TS_PAIR_SPREAD_MS 200  /* a slot with two decodes further apart than this does not steer
+                                * (soak 2026-12-28, 40 m: one station 0.8 s fast beside ones on time) */
 
 void       ts_init(void);
 ts_state_t ts_state(void);

@@ -39,6 +39,10 @@ int32_t ts_end_slot(void)
         else if (s_state == TS_UNSYNCED) s_state = TS_ACQUIRING;
         return 0;
     }
+    if (n == 2 && s_dt[1] - s_dt[0] > TS_PAIR_SPREAD_MS)
+        return 0;   /* two stations that disagree: the median of two is their mean, so one station's
+                     * own clock error would steer ours. No evidence either way: no correction, and
+                     * the state stays. */
     s_good = (a <= TS_LOCK_MS) ? s_good + 1 : 0;
     if (a <= TS_LOCK_MS && (!thin || s_good >= TS_GOOD_SLOTS)) s_state = TS_LOCKED;
     else if (a > TS_LOCK_MS || s_state == TS_UNSYNCED) s_state = TS_ACQUIRING;

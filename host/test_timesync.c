@@ -62,6 +62,23 @@ int main(void)
         printf("single-decode slots, a right clock: corrections total %lld ms\n", (long long)moved);
         if (moved != 0) { printf("FAIL: single decodes within %d ms moved the clock\n", TS_SINGLE_MS); fails++; }
     }
+    /* two decodes a slot that disagree: one station on time, one whose own clock is 0.8 s fast
+     * (soak, 40 m, 2026-12-28: W1YY at DT -0.6 to -0.9 beside stations at 0.0 dragged the clock
+     * 175 ms, then the loop swung +-170 ms for minutes). A right clock must stay put and locked. */
+    {
+        int64_t moved = 0;
+        for (int slot = 0; slot < 30; ++slot) {
+            for (int ms = 0; ms < 15000; ++ms) { utc_tick_1khz(); truth++; }
+            int64_t err = utc_now_ms() - truth;
+            ts_add_dt((err + (rand() % 61 - 30)) / 1000.0f);
+            if (slot % 3 == 0) ts_add_dt((err - 800 + (rand() % 201 - 100)) / 1000.0f);
+            int32_t c = ts_end_slot();
+            moved += c < 0 ? -c : c;
+            if (ts_state() != TS_LOCKED) { printf("FAIL: a disagreeing pair dropped the lock (slot %d)\n", slot); fails++; break; }
+        }
+        printf("two disagreeing decodes, a right clock: corrections total %lld ms\n", (long long)moved);
+        if (moved != 0) { printf("FAIL: a disagreeing pair moved the clock\n"); fails++; }
+    }
     /* ... but one decode a slot still pulls in a clock that is well out */
     ts_init();
     truth = 9000000; utc_init(truth + 1500);                        /* 1.5 s ahead */
