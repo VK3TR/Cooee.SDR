@@ -463,8 +463,7 @@ make sim          # the screen on the desktop: build-sim/cooee-sim (needs SDL2)
 decoders as a desktop program, with the audio on the computer's speakers. The mouse is
 the touch screen; the wheel and the arrow keys are the knobs. The I/Q comes from a
 synthetic band (with real FT8, FT4, WSPR, RTTY and CW messages), an I/Q recording (WAV)
-or a KiwiSDR (`--kiwi host:port`). CW-DEEP and RTTY-DEEP do not run in it. See
-`docs/SIMULATOR.md`.
+or a KiwiSDR (`--kiwi host:port`). See `docs/SIMULATOR.md`.
 
 **First flash from stock:** switch the radio off. Hold the volume-knob button, connect
 USB, press the power button, then release the knob. Then run `make flash-dfu`.

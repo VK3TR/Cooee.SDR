@@ -8,9 +8,8 @@ and decoders as a desktop program. It runs the firmware's own code:
 - the receive DSP (`dsp/`): the noise blanker, every demodulator, the notch, WFM stereo
   and RDS, the NR, AGC, EQ and squelch, the panorama FFT and the 32 kHz tap for the
   narrow views. The S-meter, the SNR and the overload back-off work as on the radio;
-- the decoders (`decoders/`): all of the default build, from CW to WWV. CW-DEEP and
-  RTTY-DEEP are not in it: they need `make NN=1`, and the simulator uses classic CW and
-  RTTY instead. The decoders run on their own thread, so a decode does not stop the
+- the decoders (`decoders/`): the firmware's, from CW to WWV (the FreeRTOS port has no CW-DEEP
+  or RTTY-DEEP). The decoders run on their own thread, so a decode does not stop the
   screen or the sound. Their console lines (as the radio sends to RTT) go to the
   terminal.
 
@@ -99,7 +98,6 @@ What to expect:
 - The synthetic band is not a real band: there is no propagation and no fading, and
   nothing in it is sent by anyone. Only FT8, FT4, WSPR, RTTY and CW carry messages; the
   other decoders need a recording or a Kiwi.
-- CW-DEEP and RTTY-DEEP do not run (they need `make NN=1`).
 - There is no RTC, so the clock is set again from the computer each time it starts.
 - Radio timing, RF behaviour and the hardware are not simulated. Test those on a radio.
 

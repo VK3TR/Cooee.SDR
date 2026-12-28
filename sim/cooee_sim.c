@@ -173,7 +173,7 @@ static sim_kiwi_t *s_kiwi;
 static const char *s_source = "synthetic band";
 static void hw_fill(void)
 {
-    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver firmware DSP", "", "Decoders all but -DEEP",
+    static const char *const L0[UI_HW_ROWS] = { "Device   desktop simulator", "Receiver firmware DSP", "", "Decoders as the radio",
                                                 "Settings file (FRAM)", "", "", "", "" };
     memset(&HW, 0, sizeof HW);
     for (int i = 0; i < UI_HW_ROWS; ++i) snprintf(HW.line[0][i], sizeof HW.line[0][i], "%s", L0[i]);

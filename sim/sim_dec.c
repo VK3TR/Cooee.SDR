@@ -1,14 +1,17 @@
 /* sim_dec.c: the simulator's decoders (see sim_dec.h).
  *
- * The glue below is app/main.c's, with the same function names: start_decoder(), the
- * on_xxx() callbacks, the xxx_start() and xxx_stop() pairs and the xxx_work() info strips. What the
- * radio does with hardware is left out: the RTC, the watchdog, the interrupt masks
+ * The glue below is app/main.c's (the FreeRTOS port), with the same function names: start_decoder(),
+ * the on_xxx() callbacks, the xxx_start() and xxx_stop() pairs and the xxx_work() info strips. What
+ * the radio does with hardware is left out: the RTC, the watchdog, the interrupt masks
  * (here the decoder thread owns the taps), the HamNoise hand-back and the RDS clock (the
- * computer's clock is already set). */
+ * computer's clock is already set). The radio's tasks are one thread here: it feeds the decoders
+ * and runs the FT8/FT4 and WSPR decodes itself, so a decoder change waits for a decode to end
+ * rather than aborting it (the port's dec_quiesce and WSPR abort). */
 #include "sim_dec.h"
 #include "rx_chain.h"
 #include "spec_fft.h"
 #include "ftx_rx.h"
+#include "dec_scratch.h"
 #include "cw_rx.h"
 #include "rtty_auto.h"
 #include "navtex_rx.h"
@@ -886,6 +889,7 @@ static void start_decoder(int dec)
     mesh_stop();
     free(s_rtty); s_rtty = NULL;
     free(s_ncdxf); s_ncdxf = NULL;
+    dec_scratch_clear();                             /* FT8/FT4 and WSPR share it (decoders/dec_scratch.h) */
     ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;
@@ -894,12 +898,11 @@ static void start_decoder(int dec)
         ftx_rx_opts_t o; ftx_rx_default_opts(&o);
         o.clock_ms = board_millis;
         o.budget_ms = dec == DEC_FT4 ? 900u : 1500u;
+        o.deadline_ms = 1850u;                       /* the FreeRTOS port's hard stop (app/main.c) */
         ftx_rx_set_opts(&o);
         ftx_rx_set_mycall(s_set.mycall);
     }
     ui_clear_decodes();
-    if (dec == DEC_CW && s_set.cw_deep) ui_decode_line("CW-DEEP needs make NN=1: classic CW here");
-    if (dec == DEC_RTTY && s_set.rtty_deep) ui_decode_line("RTTY-DEEP needs make NN=1: classic RTTY here");
     if (dec == DEC_CW) {
         cw_rx_cfg_t c; cw_rx_default_cfg(&c);
         c.sample_rate = RX_FS_OUT;
