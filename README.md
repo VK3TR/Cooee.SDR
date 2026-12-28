@@ -157,7 +157,7 @@ positions appear on the screen and in the USB log.
 
 | Decoder | What it receives | Status |
 |---|---|---|
-| FT8 / FT4 | Weak-signal digital modes, with a-priori decoding of your call (`mycall`), signal subtraction and DT time sync (it steers from as little as one decode a slot; one decode corrects only beyond 0.3 s) | Decodes on air (40 m, 20 m) |
+| FT8 / FT4 | Weak-signal digital modes, with a-priori decoding of your call (`mycall`), signal subtraction and DT time sync (it steers from as little as one decode a slot; one decode corrects only beyond 0.3 s, or 0.5 s once locked; two decodes more than 0.2 s apart do not correct it) | Decodes on air (40 m, 20 m) |
 | WSPR | WSPR-2 beacons (port of wsprd) | Decodes on air; host-tested to −29 dB |
 | CW | Morse, with automatic speed and optional automatic pitch | Host-tested |
 | RTTY | Baudot RTTY: 45.45/50/75 Bd, all common shifts, normal or reversed. Auto (the default) finds the tones anywhere in the passband, the shift, the baud (34–100), the polarity and the stop bits from the signal; the main screen shows what it found ("RTTY 45/170 rev") | Host-tested: locks in 4–8 s on 45.45–100 Bd, 85–850 Hz, down to 3 dB SNR in 300 Hz; ignores noise and a strong carrier |

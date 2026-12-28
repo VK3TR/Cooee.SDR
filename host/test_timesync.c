@@ -79,6 +79,36 @@ int main(void)
         printf("two disagreeing decodes, a right clock: corrections total %lld ms\n", (long long)moved);
         if (moved != 0) { printf("FAIL: a disagreeing pair moved the clock\n"); fails++; }
     }
+    /* locked, then the only station heard is 340 ms early on its own clock (soak, 20 m,
+     * 2026-12-28: VK2FZR at DT -0.34 moved a locked clock 170 ms and left it "acquiring" for
+     * 30 min). Once locked, one decode steers only beyond TS_SINGLE_LOCKED_MS. */
+    {
+        int64_t moved = 0;
+        for (int slot = 0; slot < 20; ++slot) {
+            for (int ms = 0; ms < 15000; ++ms) { utc_tick_1khz(); truth++; }
+            int64_t err = utc_now_ms() - truth;
+            ts_add_dt((err - 340 + (rand() % 21 - 10)) / 1000.0f);
+            int32_t c = ts_end_slot();
+            moved += c < 0 ? -c : c;
+            if (ts_state() != TS_LOCKED) { printf("FAIL: one station 340 ms out dropped the lock (slot %d)\n", slot); fails++; break; }
+        }
+        printf("locked, one station 340 ms out: corrections total %lld ms\n", (long long)moved);
+        if (moved != 0) { printf("FAIL: one station 340 ms out moved a locked clock\n"); fails++; }
+    }
+    /* ... but a locked clock that really is 700 ms out is still pulled in by single decodes */
+    {
+        utc_tick_1khz(); truth++;                                   /* lets the clock take any queued request */
+        utc_slew_ms(700);                                           /* jump ahead: retarded back */
+        for (int slot = 0; slot < 40; ++slot) {
+            for (int ms = 0; ms < 15000; ++ms) { utc_tick_1khz(); truth++; }
+            int64_t err = utc_now_ms() - truth;
+            ts_add_dt((err + (rand() % 21 - 10)) / 1000.0f);
+            ts_end_slot();
+        }
+        int64_t e = utc_now_ms() - truth;
+        printf("locked, clock 700 ms out, single decodes: clock error %+lld ms\n", (long long)e);
+        if (e > TS_SINGLE_LOCKED_MS + 60 || e < -(TS_SINGLE_LOCKED_MS + 60)) { printf("FAIL: a locked clock 700 ms out was not pulled in\n"); fails++; }
+    }
     /* ... but one decode a slot still pulls in a clock that is well out */
     ts_init();
     truth = 9000000; utc_init(truth + 1500);                        /* 1.5 s ahead */
