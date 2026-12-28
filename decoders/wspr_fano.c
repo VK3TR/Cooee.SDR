@@ -1,5 +1,6 @@
 /* wspr_fano.c — see wspr_fano.h. Port of KA9Q's fano.c as used by wsprd, GPLv3. */
 #include "wspr_fano.h"
+#include "dec_scratch.h"
 
 #include <math.h>
 
@@ -7,7 +8,7 @@
 #define POLY2 0xe4613c47u
 
 /* 8-bit parity table (wsprd tab.c, generated here) */
-static uint8_t s_partab[256];
+static WSPR_SCRATCH uint8_t s_partab[256];      /* shares DTCM with FT8/FT4 (dec_scratch.h); wspr_fano_init rebuilds */
 static inline unsigned parity32(uint32_t x)
 {
     x ^= x >> 16;
@@ -46,7 +47,7 @@ static const float k_metric[256] = {
     -11.5327, -11.6692, -11.9376, -11.8606, -12.1372, -13.2539
 };
 
-static int16_t s_mettab[2][256];
+static WSPR_SCRATCH int16_t s_mettab[2][256];
 
 void wspr_fano_init(float bias)
 {
@@ -67,7 +68,7 @@ struct node {
     int      i;          /* current branch being tested */
 };
 
-static struct node s_nodes[82];
+static WSPR_SCRATCH struct node s_nodes[82];
 
 int wspr_fano(unsigned *metric, unsigned *cycles, unsigned *maxnp, uint8_t *data,
               const uint8_t *symbols, unsigned nbits, int delta, unsigned maxcycles)

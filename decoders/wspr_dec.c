@@ -1,5 +1,6 @@
 /* wspr_dec.c — see wspr_dec.h. Port of wsprd.c (WSJT-X), K1JT/K9AN, GPLv3. */
 #include "wspr_dec.h"
+#include "dec_scratch.h"
 #include "wspr_fano.h"
 
 #include <math.h>
@@ -45,21 +46,22 @@ WSPR_RAM_SECTION static union {
     float fft[NFFT][2];                     /* 4 KB, in place */
     float dc[2][DC_NIN];                    /* 2.8 KB */
 } s_b;
-static float s_fft_tw[NFFT / 2][2];     /* e^{-j 2 pi k / 512} */
-static float s_win[NFFT / 2];           /* sin(pi i / 511), symmetric */
-static float s_psavg[NFFT];
-static float s_tw[BB_SPS][2];           /* e^{-j 2 pi m / 32} */
-static float s_amp[256];                /* strip code -> amplitude */
-static float s_bbh[BB_TAPS];
-static float s_bbf0, s_bbscale;         /* centre frequency and scale of s_w.bb */
-static float s_lpw_sum;                 /* subtraction LPF normalisation */
-static float s_lpsum[360];              /* its partial sums (edge correction) */
-static bool  s_init;
+/* WSPR_SCRATCH: shares DTCM with FT8/FT4 (dec_scratch.h); zeroed s_init rebuilds the tables */
+static WSPR_SCRATCH float s_fft_tw[NFFT / 2][2];     /* e^{-j 2 pi k / 512} */
+static WSPR_SCRATCH float s_win[NFFT / 2];           /* sin(pi i / 511), symmetric */
+static WSPR_SCRATCH float s_psavg[NFFT];
+static WSPR_SCRATCH float s_tw[BB_SPS][2];           /* e^{-j 2 pi m / 32} */
+static WSPR_SCRATCH float s_amp[256];                /* strip code -> amplitude */
+static WSPR_SCRATCH float s_bbh[BB_TAPS];
+static WSPR_SCRATCH float s_bbf0, s_bbscale;         /* centre frequency and scale of s_w.bb */
+static WSPR_SCRATCH float s_lpw_sum;                 /* subtraction LPF normalisation */
+static WSPR_SCRATCH float s_lpsum[360];              /* its partial sums (edge correction) */
+static WSPR_SCRATCH bool  s_init;
 static wspr_dec_stats_t s_stats;
 
 typedef struct { float freq, snr, drift, sync; int shift, if0; } cand_t;
-static cand_t s_cand[WSPR_MAX_CAND];
-static wspr_dec_result_t s_res[WSPR_MAX_RESULTS];
+static WSPR_SCRATCH cand_t s_cand[WSPR_MAX_CAND];
+static WSPR_SCRATCH wspr_dec_result_t s_res[WSPR_MAX_RESULTS];
 
 void wspr_dec_default_cfg(wspr_dec_cfg_t *c)
 {
@@ -276,7 +278,7 @@ static void sync_search(float *f1, int ifmin, int ifmax, float fstep,
  * Symbols are correlated block by block (nblock <= 3), nothing stored. */
 static void nc_detect(uint8_t *symbols, float f0, int lag, float drift, int nblock, int bitbybit)
 {
-    static float fsymb[WSPR_NSYM];
+    static WSPR_SCRATCH float fsymb[WSPR_NSYM];
     int nseq = 1 << nblock;
 
     for (int i = 0; i < WSPR_NSYM; i += nblock) {
@@ -364,8 +366,8 @@ static inline void ref_next(refgen_t *g, int n, float f0, float drift0, const ui
 static void subtract_signal2(wspr_iq_t *d, float f0, int shift0, float drift0, const uint8_t *chan)
 {
     enum { NFILT = 360, H = NFILT / 2, NSIG = WSPR_NSYM * 256, RING = NFILT + 1 };
-    static float cre[RING], cim[RING];
-    static float wb[256][2];
+    static WSPR_SCRATCH float cre[RING], cim[RING];
+    static WSPR_SCRATCH float wb[256][2];
     const float th = PI_F / (NFILT - 1);
     const float ur = cosf(th), ui = sinf(th);                         /* e^{j th} */
     const float vr = cosf(th * NFILT), vi = sinf(th * NFILT);         /* e^{j th 360} */
@@ -533,7 +535,7 @@ int wspr_decode_iq(wspr_iq_t *d, const wspr_dec_cfg_t *cfg, wspr_dec_cb cb, void
         float namp = sqrtf(noise_level / (7.0f * (float)((NFFTS + 1) / 2)));   /* per-bin noise amplitude */
         for (int j = 0; j < npk; ++j) s_cand[j].if0 = (int)(s_cand[j].freq / DF2 + 256.0f);
         bool done[WSPR_MAX_CAND] = { 0 };
-        static int8_t doff[9][WSPR_NSYM];               /* drift offset in bins, floor as wsprd */
+        static WSPR_SCRATCH int8_t doff[9][WSPR_NSYM];               /* drift offset in bins, floor as wsprd */
         for (int idrift = -maxdrift; idrift <= maxdrift; ++idrift)
             for (int k = 0; k < WSPR_NSYM; ++k)
                 doff[idrift + 4][k] = (int8_t)floorf(((float)k - 81.0f) / 81.0f * (float)idrift / (2.0f * DF2));

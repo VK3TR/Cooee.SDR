@@ -1,5 +1,6 @@
 /* ftx_bb.c — see ftx_bb.h. */
 #include "ftx_bb.h"
+#include "dec_scratch.h"
 
 #include <ft8/constants.h>
 #include <fft/kiss_fft.h>
@@ -53,7 +54,7 @@ struct ftxbb {
 
 /* ---- fast sin/cos: 1024-entry table, linear interpolation, uint32 phase ---- */
 #define LUT_BITS 10
-static float s_sin[(1 << LUT_BITS) + 1];
+static FTX_SCRATCH float s_sin[(1 << LUT_BITS) + 1];   /* shares DTCM with WSPR (dec_scratch.h) */
 static void lut_init(void)
 {
     if (s_sin[1 << (LUT_BITS - 2)] != 0.0f) return;
@@ -348,9 +349,9 @@ static int decimate(ftxbb_t *b, int s_lo, double fm)
 static float dmetric(const ftxbb_t *b, int o, float fr, const uint8_t *tones, corr_t *cc)
 {
     const float fsd = (float)DSPS / b->T, df = 1.0f / b->T;
-    static float tab_r[8][DSPS], tab_i[8][DSPS];
-    static float tab_fr = 1e30f; static const ftxbb_t *tab_b;
-    if (fr != tab_fr || b != tab_b) {
+    static FTX_SCRATCH float tab_r[8][DSPS], tab_i[8][DSPS];
+    static FTX_SCRATCH float tab_fr; static FTX_SCRATCH const ftxbb_t *tab_b;   /* tab_b NULL: not built */
+    if (!tab_b || fr != tab_fr || b != tab_b) {
         for (int t = 0; t < b->ntones; ++t)
             for (int j = 0; j < DSPS; ++j) {
                 float a = 2.0f * (float)M_PI * (fr + t * df) * (j + 0.5f) / fsd;
@@ -651,7 +652,7 @@ int ftxbb_demod(ftxbb_t *b, const ftx_candidate_t *c, int sets, float llr[3][174
     decimate(b, s_lo, fm);
     const cpx_t *y = b->scratch;
     cpx_t *cs = b->scratch + (nn + 2) * DSPS;                 /* [nn][nt] */
-    static cpx_t tab[8][DSPS];
+    static FTX_SCRATCH cpx_t tab[8][DSPS];
 
     /* --- sync on the Costas symbols: time +-1/2 symbol (step 2), then
      * frequency +-1/2 tone (step 1/8), then time +-1 */

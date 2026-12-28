@@ -21,6 +21,7 @@
 #include "rx_chain.h"
 #include "audio_out.h"
 #include "ftx_rx.h"
+#include "dec_scratch.h"
 #include "cw_rx.h"
 #if COOEE_NN                                    /* CW-DEEP and RTTY-DEEP: not built (NN=1 retired; host-tested) */
 #include "deepcw_rx.h"
@@ -2006,6 +2007,7 @@ static void start_decoder(int dec)
     rttynn_stop();
     free(s_rtty); s_rtty = NULL;
     free(s_ncdxf); s_ncdxf = NULL;
+    dec_scratch_clear();                             /* FT8/FT4 and WSPR share it: all stopped above */
     ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);   /* the map's spots: heap, only while they decode */
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;

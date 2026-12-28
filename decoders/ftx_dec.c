@@ -1,6 +1,7 @@
 /* ftx_dec.c — see ftx_dec.h. LLR extraction follows ft8_lib decode.c (MIT,
  * kgoba) with an extra amplitude metric; LDPC is ft8_lib's bp_decode. */
 #include "ftx_dec.h"
+#include "dec_scratch.h"
 
 #include <ft8/crc.h>
 
@@ -8,8 +9,8 @@
 #include <string.h>
 
 /* linear amplitude for a waterfall byte: 10^((x/2 - 120)/20) */
-static float s_amp_lut[256];
-static bool s_lut_ok;
+static FTX_SCRATCH float s_amp_lut[256];       /* shares DTCM with WSPR (dec_scratch.h) */
+static FTX_SCRATCH bool s_lut_ok;
 
 static void lut_init(void)
 {
@@ -96,8 +97,8 @@ static int parity_errors(const uint8_t *cw)
 }
 
 /* Edge maps: check m, position k <-> variable n, slot j (kFTX_LDPC_Mn[n][j] == m) */
-static uint8_t s_edge_n[FTX_LDPC_M][7], s_edge_j[FTX_LDPC_M][7];
-static bool s_edges_ok;
+static FTX_SCRATCH uint8_t s_edge_n[FTX_LDPC_M][7], s_edge_j[FTX_LDPC_M][7];
+static FTX_SCRATCH bool s_edges_ok;
 static void edges_init(void)
 {
     if (s_edges_ok) return;

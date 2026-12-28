@@ -147,6 +147,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Narrow spectrum widths 20 / 10 / 5 kHz from the 32 kHz I/Q tap (shared with its decoders),
   15.6 / 15.6 / 7.8 Hz bins, the scale bottom lowered 7 / 10 dB so the noise floor stays put;
   snap works in ~105 Hz groups then the fine peak or edge; on air 2026-12-26 (+3 % DSP load)
+- ✅ (freertos-port) FT8/FT4 and WSPR share their largest DTCM buffers (a linker overlay, cleared
+  at each decoder start): DTCM 23 KB freer (129.7 KB -> 106.4 KB used); host-tested
 - ✅ (freertos-port) Colour themes from DL8LDN (issue #16): MENU > Display > Theme, Dark teal
   (as before), Blue, Amber, Light, Red night; hold MENU for the next. They replace Inverted
 - ✅ From DL8LDN (issue #16): the decoders' standard frequencies (band plan) and the 64 BAND

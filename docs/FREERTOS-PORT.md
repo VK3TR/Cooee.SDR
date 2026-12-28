@@ -532,7 +532,8 @@ locked, so the first read after midnight got the day before; fixed, `host/test_r
 task, 2026-12-28); the smoke test (it stops at `vTaskStartScheduler`).
 
 Still open:
-- **Memory.** DTCM has about 1.5 KB free, ITCM about 850 B, D2 3.5 KB, D3 1.7 KB; FT8's spare heap is about
+- **Memory.** DTCM has about 24 KB free since FT8/FT4 and WSPR share their largest buffers
+  (2026-12-28, `decoders/dec_scratch.h`; it had about 1.5 KB), ITCM about 850 B, D2 3.5 KB, D3 1.7 KB; FT8's spare heap is about
   21 KB. A new feature needs RAM found elsewhere first.
 - **The panorama pauses during FT8/FT4 decodes** (1.5-1.9 s in 15). Running it cost about 4 % of the
   decodes (1l).

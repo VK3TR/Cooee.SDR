@@ -44,6 +44,16 @@ SECTIONS
     . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(4); _edata = .;
   } >DTCM AT>FLASH
 
+  /* FT8/FT4 and WSPR never run at the same time: their largest DTCM buffers share this area
+   * (decoders/dec_scratch.h, about 23 KB saved). NOBITS, not zeroed at start-up: start_decoder
+   * zeroes it (dec_scratch_clear) before any decoder starts. Before .bss, so .bss's *(.bss*) does
+   * not take these sections; NOCROSSREFS: neither set may refer to the other. Each buffer keeps
+   * its own alignment (the input sections carry it). */
+  OVERLAY : NOCROSSREFS {
+    .ovl_ftx  { _sovl_ftx = .;  *(.bss.dtcm_ovl_ftx)  . = ALIGN(8); _eovl_ftx = .; }
+    .ovl_wspr { _sovl_wspr = .; *(.bss.dtcm_ovl_wspr) . = ALIGN(8); _eovl_wspr = .; }
+  } >DTCM
+
   .bss : {
     . = ALIGN(4); _sbss = .; __bss_start__ = _sbss;
     *(.bss) *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; __bss_end__ = _ebss;

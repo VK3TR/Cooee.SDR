@@ -1,5 +1,6 @@
 /* ftx_rx.c — see ftx_rx.h. Built on ft8_lib (third_party/ft8_lib, MIT). */
 #include "ftx_rx.h"
+#include "dec_scratch.h"
 #include "ftx_dec.h"
 #include "ftx_bb.h"
 
@@ -177,7 +178,7 @@ static float s_noise_db;
 
 static void estimate_noise_floor(const ftx_waterfall_t *wf)
 {
-    static uint32_t hist[256];
+    static FTX_SCRATCH uint32_t hist[256];
     memset(hist, 0, sizeof hist);
     size_t cells = (size_t)wf->num_blocks * wf->block_stride, total = 0;
     for (size_t i = 0; i < cells; ++i) if (wf->mag[i]) { hist[wf->mag[i]]++; total++; }  /* 0 = padding */
@@ -218,7 +219,7 @@ static pos_t cand_pos(const ftx_waterfall_t *wf, const ftx_candidate_t *c)
 
 /* does the candidate's tone span (+-1 tone) contain a sub-bin changed by the last subtraction? */
 #define MAX_NV 1024
-static uint8_t s_touched[MAX_NV];
+static FTX_SCRATCH uint8_t s_touched[MAX_NV];   /* shares DTCM with WSPR (dec_scratch.h), as the marked buffers below */
 
 static void mark_touched(const ftx_waterfall_t *wf, pos_t p, int ntones)
 {
@@ -296,10 +297,10 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
     const ftx_protocol_t proto = wf->protocol;
     const int ntones = proto == FTX_PROTOCOL_FT4 ? 4 : 8;
     const int nv = wf->num_bins * wf->freq_osr;
-    static ftx_candidate_t cand[MAX_CAND_LIMIT], fine[MAX_CAND_LIMIT];
-    static dec_t dec[MAX_DECODED];
-    static pos_t tried[MAX_CAND_LIMIT * MAX_PASSES];
-    static uint8_t vmask[MAX_NV];
+    static FTX_SCRATCH ftx_candidate_t cand[MAX_CAND_LIMIT], fine[MAX_CAND_LIMIT];
+    static FTX_SCRATCH dec_t dec[MAX_DECODED];
+    static FTX_SCRATCH pos_t tried[MAX_CAND_LIMIT * MAX_PASSES];
+    static FTX_SCRATCH uint8_t vmask[MAX_NV];
     int ndec = 0, ntried = 0;
     const uint32_t t_start = s_opts.clock_ms ? s_opts.clock_ms() : 0;
 #define OVER_BUDGET() (s_opts.clock_ms && s_opts.budget_ms && (uint32_t)(s_opts.clock_ms() - t_start) >= s_opts.budget_ms)
@@ -307,7 +308,7 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
                          && (s_stats.deadline_hit = true))
 
     /* AP bit sets available this slot */
-    static ftxd_ap_t ap[FTXD_AP_MAX];
+    static FTX_SCRATCH ftxd_ap_t ap[FTXD_AP_MAX];
     int nap = 0;
     if (s_opts.ap) {
         if (ftxd_ap_build(&ap[nap], FTXD_AP_CQ, proto, NULL, NULL)) ++nap;
@@ -372,7 +373,7 @@ int ftx_rx_decode(ftx_rx_cb cb, void *user, float min_snr_db)
             for (int k = 0; k < ndec && !skip; ++k) skip = near(p, cand_pos(wf, &dec[k].cand), 2, 2);
             if (skip) continue;
             s_stats.fine[pass]++;
-            static float llr3[3][FTX_LDPC_N];
+            static FTX_SCRATCH float llr3[3][FTX_LDPC_N];
             float f_hz, t_s, sync;
             const int sets = s_opts.fine_sets | (nap ? 1 << s_opts.ap_llr_set : 0);
             if (!ftxbb_demod(S.bb, &fine[i], sets, llr3, &f_hz, &t_s, &sync)) continue;
