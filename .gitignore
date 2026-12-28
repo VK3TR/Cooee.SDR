@@ -1,7 +1,6 @@
 build/
 build-smoke/
 build-rade/
-web/rade.wasm
 host/test_*
 !host/test_*.c
 *.o

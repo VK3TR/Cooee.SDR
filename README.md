@@ -258,7 +258,8 @@ Audio:
   radio's audio and plays the voice in place of the radio's audio. Tune the radio in USB,
   noise reduction off. The status shows sync, SNR and the frequency offset; for RADE v2 it
   says which way to tune when the signal is more than 31 Hz off. The decoder is the file
-  `rade.wasm` (about 22 MB, built by `tools/rade_web/build.sh` from rade_c and Opus); the
+  `rade.wasm` in `web/` (about 22 MB, built by `tools/rade_web/build.sh` from rade_c and Opus;
+  their licences in `web/rade-LICENSES.txt`); the
   page loads it only when you choose a FreeDV mode. A page opened from a file cannot load
   it by itself: press **Choose rade.wasm…** once and the browser keeps it. Tested with
   recordings (off air and generated) in Chrome and Node, faster than 8x real time on one

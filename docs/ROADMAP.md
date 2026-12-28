@@ -132,8 +132,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   `web/test_freedv.js` checks the resampler and, given the wasm and a recording, the decode.
   Off-air v1 recording: 96 % in sync, all 4 ends of over, 8x real time (Node, one core);
   headless Chrome with the recording as its microphone: sync in 5 s, speech played. Not yet on
-  air from the radio; callsign (end-of-over text) not decoded; how the wasm reaches GitHub Pages
-  is still to decide
+  air from the radio; callsign (end-of-over text) not decoded. The wasm is committed and Pages
+  serves it beside the page
 - ✅ FRAM settings + 64 BAND memories (4 pages of 16; older records load unchanged) (bench: save/load across reboot)
 - ✅ RTC on LSE (bench: keeps time across reboots); battery % (divider 1:2, confirmed by the schematic)
 - ✅ RTC drift learnt against the TCXO (2 h windows, RTC_CALR trim kept in the settings, 2026-12-26);
