@@ -73,8 +73,8 @@ void settings_defaults(settings_t *s)
 {
     memset(s, 0, sizeof *s);
     s->freq_hz = 774000u; s->mode = DM_AM;           /* owner's choice (bench 2026-12-12) */
-    s->step_i = 2;                                    /* 1 kHz */
-    s->step_tab = 1;                                  /* the 9-step table */
+    s->step_i = 3;                                    /* 1 kHz */
+    s->step_tab = 2;                                  /* the 10-step table */
     s->anf_mode = 0;
     s->touch_filter = 1;                              /* Low: 40 ms */
     s->man_gain = 20; s->man_gain_ok = 1;             /* the old fixed manual gain */
@@ -158,7 +158,12 @@ void settings_sanitize(settings_t *s)
         if (s->step_i == 6) s->step_i = 8;
         s->step_tab = 1;
     }
-    CLAMP(s->step_i, 0, 8);
+    if (s->step_tab == 1) {                           /* the 9-step table: 500 Hz goes in at 2 */
+        if (s->step_i >= 2) s->step_i++;
+        s->step_tab = 2;
+    }
+    if (s->step_tab > 2) s->step_tab = 2;             /* a later table: keep the index if it fits */
+    CLAMP(s->step_i, 0, 9);
     CLAMP(s->volume, 0, 63);
     if (s->out > OUT_BOTH) s->out = OUT_SPK;
     for (int m = 0; m < DM_COUNT; ++m) {

@@ -118,9 +118,10 @@ typedef struct {
      * axis is mirrored). Older records hold 0 here (padding, or past their length with the
      * defaults): settings_sanitize makes that 4096 / 0, no correction. */
     int16_t  tc_kx, tc_ox, tc_ky, tc_oy;
-    /* 1: step_i indexes the 9-step table (12.5k and 25k added). Older records hold 0
-     * (zero padding, or settings_load sets it when their length stops short):
-     * settings_sanitize moves their 100k (6) to 8 and sets 1. */
+    /* Which table step_i indexes. 0: the 7-step table (older records: zero padding, or
+     * settings_load sets it when their length stops short); 1: the 9-step table (12.5k and
+     * 25k added); 2: the 10-step table (500 Hz added at index 2). settings_sanitize moves
+     * an older index to the same step in the 10-step table and sets 2. */
     uint8_t  step_tab;
     /* DSP > Tone > Auto notch: 0 Off, 1 Light (32 taps), 2 Strong (128 taps). Older records hold
      * 0 here (the struct's trailing padding): Off. */

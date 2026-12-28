@@ -179,5 +179,6 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
 - ✅ (freertos-port) `NN=1` retired: with the FreeRTOS port it reached 1 MB. The neural decoders
   stay host-tested; CI no longer builds an NN image
+- ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

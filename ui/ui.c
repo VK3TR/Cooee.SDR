@@ -59,7 +59,7 @@
 #define DEC_MAX   DEC_BIG                    /* lines kept */
 #define DEC_W     53                         /* characters per decode line (font_tiny) */
 
-const uint32_t ui_steps[UI_NSTEPS] = { 10, 100, 1000, 5000, 9000, 10000, 12500, 25000, 100000 };
+const uint32_t ui_steps[UI_NSTEPS] = { 10, 100, 500, 1000, 5000, 9000, 10000, 12500, 25000, 100000 };
 
 static const char *const MODE_NAMES[DM_COUNT] = { "AM", "LSB", "USB", "NFM", "WFM", "CW", "SAM" };
 const char *ui_mode_name(int dm) { return dm >= 0 && dm < DM_COUNT ? MODE_NAMES[dm] : "?"; }
@@ -599,7 +599,7 @@ static const char *dec_name(void)                /* the decoder as shown: SONDE 
 
 /* ---------------------------------------------------------------- MODE
  * The seven modes (a tap chooses and goes back to the main screen; AM in AM swaps
- * its presets), then the tuning step (a tap chooses, stays): two rows of five and four. */
+ * its presets), then the tuning step (a tap chooses, stays): two rows of five. */
 #define MD_Y0   (CONT_Y + 22)
 #define MD_H    46
 #define MD_DY   52
@@ -612,7 +612,7 @@ static const char *dec_name(void)                /* the decoder as shown: SONDE 
 #define ST_X(i) (52 + ((i) % ST_COLS) * ST_DX)
 #define ST_YI(i) (ST_Y + ((i) / ST_COLS) * ST_DY)
 static const uint8_t MODE_ORDER[DM_COUNT] = { DM_USB, DM_LSB, DM_AM, DM_SAM, DM_CW, DM_NFM, DM_WFM };
-static const char *const STEPN[UI_NSTEPS] = { "10", "100", "1k", "5k", "9k", "10k", "12.5k", "25k", "100k" };
+static const char *const STEPN[UI_NSTEPS] = { "10", "100", "500", "1k", "5k", "9k", "10k", "12.5k", "25k", "100k" };
 static void mode_rect(int i, int *x, int *y) { *x = GB_X(i % 4); *y = MD_Y0 + (i / 4) * MD_DY; }
 static void draw_mode(void)
 {
@@ -1881,7 +1881,7 @@ static bool freq_digit_pos(uint32_t p, int *x, int *w)
 }
 static uint32_t step_place(void)
 {
-    uint32_t st = ui_steps[S->step_i], p = 1u;       /* the digit it moves most: 5k, 9k -> 1k; 12.5k, 25k -> 10k */
+    uint32_t st = ui_steps[S->step_i], p = 1u;       /* the digit it moves most: 500 -> 100; 5k, 9k -> 1k; 12.5k, 25k -> 10k */
     while (p * 10u <= st) p *= 10u;
     return p;
 }

@@ -408,8 +408,17 @@ int main(void)
     }
     NAV(1); CHECK(ui_in_menu(), "MODE opens"); ppm("mode");
     MODEB(6); CHECK(S.mode == DM_WFM && !ui_in_menu(), "MODE: WFM, back to the main screen");
-    NAV(1); tapxy(52 + 2 * 75 + 24, 214 + 18); CHECK(S.step_i == 2 && ui_in_menu(), "step 1k, MODE stays (%d)", S.step_i);
-    NAV(1);
+    NAV(1); tapxy(52 + 2 * 75 + 24, 214 + 18);
+    CHECK(S.step_i == 2 && ui_steps[S.step_i] == 500 && ui_in_menu(), "step 500 Hz, MODE stays (%d)", S.step_i);
+    tapxy(52 + 3 * 75 + 24, 214 + 18); CHECK(ui_steps[S.step_i] == 1000, "step 1k (%d)", S.step_i);
+    tapxy(52 + 4 * 75 + 24, 214 + 42 + 18); CHECK(ui_steps[S.step_i] == 100000, "100k: the last of the second row (%d)", S.step_i);
+    tapxy(52 + 2 * 75 + 24, 214 + 18); ui_draw(); ppm("mode_step500");
+    {   /* on the main screen the tuning knob's button steps through all ten and wraps */
+        ui_knob_button(1, UIB_SHORT); CHECK(!ui_in_menu(), "knob press leaves MODE");
+        const uint8_t i0 = S.step_i;
+        for (int k = 0; k < UI_NSTEPS; ++k) ui_knob_button(1, UIB_SHORT);
+        CHECK(S.step_i == i0, "ten presses come back round (%d)", S.step_i);
+    }
     #define DECSCR() NAV(4)
     DECSCR();
     CHECK(S.decoder == DEC_FT8 && ui_in_menu(), "DECODE opens the decoder choice, no change"); ppm("decoders");

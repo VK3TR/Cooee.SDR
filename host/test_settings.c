@@ -9,6 +9,12 @@ static bool rd(uint16_t a, void *d, uint32_t n) { if (a + n > sizeof fram) retur
 static bool wr(uint16_t a, const void *s, uint32_t n) { if (a + n > sizeof fram) return false; memcpy(fram + a, s, n); return true; }
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+/* the 10-step table (ui/ui.c ui_steps; host/test_ui.c checks the screen's buttons) */
+static uint32_t ui_steps_hz(int i)
+{
+    static const uint32_t T[10] = { 10, 100, 500, 1000, 5000, 9000, 10000, 12500, 25000, 100000 };
+    return i >= 0 && i < 10 ? T[i] : 0;
+}
 
 int main(void)
 {
@@ -19,15 +25,23 @@ int main(void)
     memset(fram, 0x00, sizeof fram);
     CHECK(settings_load(&s, rd) == SET_BLANK, "blank 00");
     CHECK(s.freq_hz == 774000u && s.mode == DM_AM, "defaults");
-    {   /* a record from the 7-step table: its 100k (index 6) becomes index 8, 1k stays */
+    {   /* older step tables move to the same step in the 10-step table (500 Hz at index 2) */
         settings_t o; settings_defaults(&o);
-        CHECK(o.step_tab == 1, "defaults use the 9-step table");
-        o.step_tab = 0; o.step_i = 6; settings_sanitize(&o);
-        CHECK(o.step_i == 8 && o.step_tab == 1, "old 100k step -> index %d", o.step_i);
-        o.step_tab = 0; o.step_i = 2; settings_sanitize(&o);
-        CHECK(o.step_i == 2, "old 1k step -> index %d", o.step_i);
-        o.step_i = 6; settings_sanitize(&o);
-        CHECK(o.step_i == 6, "new 12.5k step stays (%d)", o.step_i);
+        CHECK(o.step_tab == 2 && ui_steps_hz(o.step_i) == 1000, "defaults: 10-step table, 1 kHz");
+        static const struct { uint8_t tab, i; uint32_t hz; } M[] = {
+            { 0, 0, 10 }, { 0, 1, 100 }, { 0, 2, 1000 }, { 0, 3, 5000 }, { 0, 4, 9000 }, { 0, 5, 10000 }, { 0, 6, 100000 },
+            { 1, 0, 10 }, { 1, 1, 100 }, { 1, 2, 1000 }, { 1, 3, 5000 }, { 1, 4, 9000 }, { 1, 5, 10000 },
+            { 1, 6, 12500 }, { 1, 7, 25000 }, { 1, 8, 100000 },
+        };
+        for (unsigned k = 0; k < sizeof M / sizeof M[0]; ++k) {
+            o.step_tab = M[k].tab; o.step_i = M[k].i; settings_sanitize(&o);
+            CHECK(o.step_tab == 2 && ui_steps_hz(o.step_i) == M[k].hz, "table %d index %d -> %lu Hz, want %lu",
+                  M[k].tab, M[k].i, (unsigned long)ui_steps_hz(o.step_i), (unsigned long)M[k].hz);
+        }
+        o.step_i = 2; settings_sanitize(&o); settings_sanitize(&o);
+        CHECK(o.step_i == 2 && ui_steps_hz(2) == 500, "500 Hz stays through sanitize (%d)", o.step_i);
+        o.step_i = 200; settings_sanitize(&o);
+        CHECK(o.step_i == 9, "an index past the table is clamped (%d)", o.step_i);
     }
     settings_t d; settings_defaults(&d); t = d; settings_sanitize(&t);
     CHECK(memcmp(&d, &t, sizeof d) == 0, "defaults survive sanitize");

@@ -121,7 +121,7 @@ void ui_sstv_text(int line, const char *t);            /* text panel line 0..8 (
 void ui_geo_set(double lat, double lon);
 void ui_geo_clear(void);
 /* step table shared with the application */
-#define UI_NSTEPS 9
+#define UI_NSTEPS 10
 extern const uint32_t ui_steps[UI_NSTEPS];
 const char *ui_mode_name(int dm);
 const char *ui_sam_name(int sb);              /* 0 SAM, 1 SAM-U, 2 SAM-L */
