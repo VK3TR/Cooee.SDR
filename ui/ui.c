@@ -77,7 +77,9 @@ static settings_t  *S;
 static const char *ui_am_name(void) { return S->am_bc ? "AM BC" : "AM"; }   /* the two AM presets */
 const char *ui_sam_name(int sb) { return sb == 1 ? "SAM-U" : sb == 2 ? "SAM-L" : "SAM"; }
 static const char *mode_name_now(int m) { return m == DM_AM ? ui_am_name() : m == DM_SAM ? ui_sam_name(S->sam_sb) : ui_mode_name(m); }
-static const char *mode_text(void) { return mode_name_now(S->mode); }
+/* M17 is a tile on the MODE screen: NFM with the M17 receiver (settings_m17_rule) */
+static bool m17_on(void) { return S->mode == DM_NFM && S->decoder == DEC_M17; }
+static const char *mode_text(void) { return m17_on() ? "M17" : mode_name_now(S->mode); }
 static ui_status_t *ST;
 static spec_t      *SP;
 static view_t s_view;
@@ -604,8 +606,10 @@ static const char *dec_name(void)                /* the decoder as shown: SONDE 
 #define GB_X(c) (52 + (c) * GB_DX)
 
 /* ---------------------------------------------------------------- MODE
- * The seven modes (a tap chooses and goes back to the main screen; AM in AM swaps
- * its presets), then the tuning step (a tap chooses, stays): two rows of five. */
+ * The seven modes and M17 (a tap chooses and goes back to the main screen; AM in AM
+ * swaps its presets), then the tuning step (a tap chooses, stays): two rows of five.
+ * M17 is NFM with the M17 receiver (its voice on the speaker): the settings keep it
+ * as mode NFM and decoder M17, so the record does not change; another mode leaves it. */
 #define MD_Y0   (CONT_Y + 22)
 #define MD_H    46
 #define MD_DY   52
@@ -617,17 +621,20 @@ static const char *dec_name(void)                /* the decoder as shown: SONDE 
 #define ST_COLS 5
 #define ST_X(i) (52 + ((i) % ST_COLS) * ST_DX)
 #define ST_YI(i) (ST_Y + ((i) / ST_COLS) * ST_DY)
-static const uint8_t MODE_ORDER[DM_COUNT] = { DM_USB, DM_LSB, DM_AM, DM_SAM, DM_CW, DM_NFM, DM_WFM };
+#define MT_M17 0xFF                               /* the M17 tile */
+#define MD_TILES (DM_COUNT + 1)
+static const uint8_t MODE_ORDER[MD_TILES] = { DM_USB, DM_LSB, DM_AM, DM_SAM, DM_CW, DM_NFM, DM_WFM, MT_M17 };
+static bool mode_tile_on(int m) { return m == MT_M17 ? m17_on() : S->mode == m && !(m == DM_NFM && m17_on()); }
 static const char *const STEPN[UI_NSTEPS] = { "10", "100", "500", "1k", "5k", "9k", "10k", "12.5k", "25k", "100k" };
 static void mode_rect(int i, int *x, int *y) { *x = GB_X(i % 4); *y = MD_Y0 + (i / 4) * MD_DY; }
 static void draw_mode(void)
 {
     gfx_fill(CX, CONT_Y, CW, CONT_H, BG);
     gfx_text(52, CONT_Y + 4, &font_tiny, "MODE", FG, BG);
-    for (int i = 0; i < DM_COUNT; ++i) {
+    for (int i = 0; i < MD_TILES; ++i) {
         int x, y; mode_rect(i, &x, &y);
         int m = MODE_ORDER[i];
-        button(x, y, GB_W, MD_H, &font_small, mode_name_now(m), S->mode == m);
+        button(x, y, GB_W, MD_H, &font_small, m == MT_M17 ? "M17" : mode_name_now(m), mode_tile_on(m));
     }
     gfx_text(52, ST_Y - 18, &font_tiny, "TUNING STEP (Hz)", FG, BG);
     for (int i = 0; i < UI_NSTEPS; ++i) button(ST_X(i), ST_YI(i), ST_W, ST_H, &font_small, STEPN[i], S->step_i == i);
@@ -636,11 +643,13 @@ static void to_main(void);
 static ui_action_t tap_mode(int x, int y)
 {
     ui_action_t a = { UIA_NONE, 0 };
-    for (int i = 0; i < DM_COUNT; ++i) {
+    for (int i = 0; i < MD_TILES; ++i) {
         int bx, by; mode_rect(i, &bx, &by);
         if (!in(x, y, bx, by, GB_W, MD_H)) continue;
         s_haptic = true;
         int m = MODE_ORDER[i];
+        if (m == MT_M17) { S->mode = DM_NFM; S->decoder = DEC_M17; to_main(); return a; }
+        if (S->decoder == DEC_M17) S->decoder = DEC_OFF;               /* another mode leaves M17 */
         if (m == DM_AM && S->mode == DM_AM) settings_am_toggle(S);   /* AM <-> AM BC */
         if (m == DM_SAM && S->mode == DM_SAM) S->sam_sb = (uint8_t)((S->sam_sb + 1) % 3);   /* SAM -> SAM-U -> SAM-L */
         S->mode = (uint8_t)m;
@@ -842,16 +851,16 @@ static void draw_keypad(void)
 #define DB_H   40
 #define DB_DY  46                                 /* five rows of four */
 static void dec_rect(int i, int *x, int *y) { *x = GB_X(i % 4); *y = DB_Y0 + (i / 4) * DB_DY; }
-/* the buttons in screen order (HORUS is on the SONDE screen) */
+/* the buttons in screen order (HORUS is on the SONDE screen; M17 is on the MODE screen) */
 static const uint8_t DEC_SLOT[] = { DEC_OFF, DEC_CW, DEC_RTTY, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_SONDE, DEC_APRS,
-                                    DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_M17, DEC_ISM,
+                                    DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_ISM,
                                     DEC_NCDXF, DEC_WWV };
 #define NSLOT ((int)(sizeof DEC_SLOT / sizeof DEC_SLOT[0]))
-static int slot_of(int dec)                      /* HORUS: the SONDE button */
+static int slot_of(int dec)                      /* HORUS: the SONDE button; M17: none (-1) */
 {
     if (dec == DEC_HORUS) dec = DEC_SONDE;
     for (int i = 0; i < NSLOT; ++i) if (DEC_SLOT[i] == dec) return i;
-    return 0;
+    return -1;
 }
 static void draw_decbtn(int slot)
 {
@@ -2937,9 +2946,10 @@ ui_action_t ui_encoders(int dt, int dv)
         return a; }
     case V_DECODER:                                    /* volume steps through the buttons */
         if (dv) {
-            int old = slot_of(S->decoder), now = (old + NSLOT + (dv > 0 ? 1 : -1)) % NSLOT;
+            int old = slot_of(S->decoder), now = ((old < 0 ? 0 : old) + NSLOT + (dv > 0 ? 1 : -1)) % NSLOT;
             S->decoder = DEC_SLOT[now];
-            draw_decbtn(old); draw_decbtn(now);
+            if (old >= 0) draw_decbtn(old);
+            draw_decbtn(now);
         }
         if (dt) tune(dt);
         return a;

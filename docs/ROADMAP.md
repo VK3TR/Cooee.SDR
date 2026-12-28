@@ -95,6 +95,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ M17 phase 2: Codec 2 voice (3200 and 1600) on the speaker, in its own task with a
   21 KB stack from the heap while M17 runs; the FM buzz muted during a stream. Host-tested
   (bit-exact plumbing, Codec 2 encoder test speech); not yet heard on air. Image +19 KB
+- ✅ M17 moved from DECODE to the MODE screen (NFM + the M17 receiver; the settings record is
+  unchanged: another mode leaves M17, an older record with M17 loads in NFM)
 - ✅ ISM 433.92 MHz OOK (DL8LDN, issue #16): Nexus, Prologue, Acurite 609, Oregon v2.1, WH2,
   EV1527, and an analysis of unknown pulse trains; ±10 kHz from the 32 kHz I/Q, ±20 (default)
   or ±40 kHz from the 160 kHz I/Q. Nexus decodes on air (2026-12-24), the others host-tested

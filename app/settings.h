@@ -202,6 +202,10 @@ void     settings_defaults(settings_t *s);
 int      settings_mem_page(settings_t *s, unsigned first, int dec);
 /* clamp every field to its legal range (after load, and after UI edits) */
 void     settings_sanitize(settings_t *s);
+/* M17 is a mode on the MODE screen, kept as mode NFM with decoder DEC_M17. A mode change away from
+ * NFM leaves it (decoder off); M17 chosen another way (console `dec m17`, a record from before the
+ * MODE tile) brings NFM. prev: the settings before the change, or NULL (at load). */
+void     settings_m17_rule(settings_t *s, const settings_t *prev);
 
 /* storage: blob = magic, version, length, CRC32, payload */
 typedef bool (*set_read_fn)(uint16_t addr, void *dst, uint32_t n);

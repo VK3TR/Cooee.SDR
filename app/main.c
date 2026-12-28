@@ -2193,6 +2193,7 @@ static void decoder_preset(int dec)
 
 static void apply_settings(void)
 {
+    settings_m17_rule(&s_set, s_hw_valid ? &s_hw : NULL);   /* M17 = NFM + its receiver (the MODE tile) */
     settings_sanitize(&s_set);
     if (CH(rf_gain)) {                    /* AGC starts from the manual gain it replaces */
         s_backoff_db = 0;

@@ -221,7 +221,7 @@ int main(void)
     #define CAT(i)      tapxy(96, 68 + (i) * 32 + 15)            /* MENU / DSP category */
     #define ROWT(i)     tapxy(280, 66 + (i) * 31 + 15)           /* MENU / DSP row */
     #define GBX(c)      (52 + (c) * 95 + 44)                     /* four-column grids */
-    #define MODEB(i)    tapxy(GBX((i) % 4), 86 + ((i) / 4) * 52 + 23)   /* USB LSB AM SAM / CW NFM WFM */
+    #define MODEB(i)    tapxy(GBX((i) % 4), 86 + ((i) / 4) * 52 + 23)   /* USB LSB AM SAM / CW NFM WFM M17 */
     #define DECB(k)     tapxy(GBX((k) % 4), 86 + ((k) / 4) * 50 + 22)   /* decoder slots */
     #define SONDEB(i)   tapxy(52 + (i) * 76 + 35, 86 + 22)       /* RS41 iMet-4 C50 HORUS Back */
     #define BANDC(i)    (98 + ((i) / 4) * 50 + 22)
@@ -414,6 +414,25 @@ int main(void)
     tapxy(52 + 3 * 75 + 24, 214 + 18); CHECK(ui_steps[S.step_i] == 1000, "step 1k (%d)", S.step_i);
     tapxy(52 + 4 * 75 + 24, 214 + 42 + 18); CHECK(ui_steps[S.step_i] == 100000, "100k: the last of the second row (%d)", S.step_i);
     tapxy(52 + 2 * 75 + 24, 214 + 18); ui_draw(); ppm("mode_step500");
+    {   /* M17 on the MODE screen: NFM with the M17 receiver; another mode leaves it */
+        const uint8_t d0 = S.decoder, m0 = S.mode;
+        MODEB(7); CHECK(S.mode == DM_NFM && S.decoder == DEC_M17 && !ui_in_menu(), "MODE: M17 = NFM + the M17 receiver (%d %d)", S.mode, S.decoder);
+        ui_draw(); ppm("main_m17");
+        NAV(1); ui_draw(); ppm("mode_m17");
+        #define PX(x, y) ((uint32_t)fb[y][x][0] << 16 | fb[y][x][1] << 8 | fb[y][x][2])
+        int lit7 = 0, lit5 = 0;                                  /* the M17 tile lit, NFM not */
+        for (int y = 86 + 52; y < 86 + 52 + 46; ++y) {
+            for (int x = GBX(3) - 40; x < GBX(3) + 40; ++x) lit7 += PX(x, y) == THEMES[S.theme].acc_bg;
+            for (int x = GBX(1) - 40; x < GBX(1) + 40; ++x) lit5 += PX(x, y) == THEMES[S.theme].acc_bg;
+        }
+        CHECK(lit7 > 1000 && lit5 < 100, "M17 tile lit (%d), NFM not (%d)", lit7, lit5);
+        MODEB(5); CHECK(S.mode == DM_NFM && S.decoder == DEC_OFF, "NFM leaves M17: decoder off (%d)", S.decoder);
+        NAV(1); MODEB(7); NAV(1); MODEB(0);
+        CHECK(S.mode == DM_USB && S.decoder == DEC_OFF, "USB leaves M17 (%d %d)", S.mode, S.decoder);
+        NAV(1); MODEB(7); NAV(4); ui_draw(); ppm("decoders_m17");   /* no decoder button lit for M17 */
+        ui_encoders(0, 1); CHECK(S.decoder == DEC_CW, "volume knob from M17: CW (%d)", S.decoder);
+        NAV(4); DECB(0); S.decoder = d0; S.mode = m0;
+    }
     {   /* on the main screen the tuning knob's button steps through all ten and wraps */
         ui_knob_button(1, UIB_SHORT); CHECK(!ui_in_menu(), "knob press leaves MODE");
         const uint8_t i0 = S.step_i;
@@ -425,7 +444,7 @@ int main(void)
     CHECK(S.decoder == DEC_FT8 && ui_in_menu(), "DECODE opens the decoder choice, no change"); ppm("decoders");
     DECB(13); CHECK(S.decoder == DEC_WEFAX && !ui_in_menu(), "decoder button selects directly, back to the main screen (%d)", S.decoder);
     DECSCR();
-    ui_encoders(0, 1); CHECK(S.decoder == DEC_M17 && ui_in_menu(), "volume knob steps to the next decoder, stays");
+    ui_encoders(0, 1); CHECK(S.decoder == DEC_ISM && ui_in_menu(), "volume knob steps to the next decoder, stays (M17 is on MODE)");
     DECB(0); CHECK(S.decoder == DEC_OFF && !ui_in_menu(), "Off");
     DECSCR();
     DECB(6); CHECK(S.decoder == DEC_OFF && ui_in_menu(), "SONDE opens the radiosonde screen, no change yet"); ppm("sondes");

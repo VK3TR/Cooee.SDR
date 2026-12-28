@@ -20,6 +20,21 @@ int main(void)
 {
     settings_t s, t;
     printf("settings_t = %u bytes (area %u)\n", (unsigned)sizeof s, SET_FRAM_SIZE);
+    {   /* M17 = mode NFM + decoder M17 (the MODE tile): leaving and arriving */
+        settings_t a, p; settings_defaults(&a);
+        a.mode = DM_NFM; a.decoder = DEC_M17; p = a;
+        a.mode = DM_USB; settings_m17_rule(&a, &p);
+        CHECK(a.mode == DM_USB && a.decoder == DEC_OFF, "a mode change leaves M17 (%d %d)", a.mode, a.decoder);
+        settings_defaults(&a); a.mode = DM_USB; a.decoder = DEC_FT8; p = a;
+        a.decoder = DEC_M17; settings_m17_rule(&a, &p);
+        CHECK(a.mode == DM_NFM && a.decoder == DEC_M17, "M17 chosen another way brings NFM (%d %d)", a.mode, a.decoder);
+        settings_defaults(&a); a.mode = DM_LSB; a.decoder = DEC_M17; settings_m17_rule(&a, NULL);
+        CHECK(a.mode == DM_NFM && a.decoder == DEC_M17, "an older record with M17 in LSB loads as M17 (%d %d)", a.mode, a.decoder);
+        settings_defaults(&a); a.mode = DM_NFM; a.decoder = DEC_M17; p = a; settings_m17_rule(&a, &p);
+        CHECK(a.mode == DM_NFM && a.decoder == DEC_M17, "M17 stays M17");
+        settings_defaults(&a); a.mode = DM_USB; a.decoder = DEC_FT8; p = a; a.mode = DM_LSB; settings_m17_rule(&a, &p);
+        CHECK(a.mode == DM_LSB && a.decoder == DEC_FT8, "other decoders are left alone");
+    }
     memset(fram, 0xff, sizeof fram);
     CHECK(settings_load(&s, rd) == SET_BLANK, "blank FF");
     memset(fram, 0x00, sizeof fram);

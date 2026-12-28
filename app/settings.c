@@ -141,6 +141,13 @@ void settings_am_recall(settings_t *s, int lo, int hi)
 
 #define CLAMP(f, lo, hi) do { if ((f) < (lo)) (f) = (lo); if ((f) > (hi)) (f) = (hi); } while (0)
 
+void settings_m17_rule(settings_t *s, const settings_t *prev)
+{
+    if (s->decoder != DEC_M17 || s->mode == DM_NFM) return;
+    if (prev && prev->decoder == DEC_M17 && prev->mode != s->mode) s->decoder = DEC_OFF;
+    else s->mode = DM_NFM;
+}
+
 void settings_sanitize(settings_t *s)
 {
     CLAMP(s->freq_hz, 50000u, 2000000000u);

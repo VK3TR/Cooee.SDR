@@ -331,7 +331,8 @@ CooeeHF's firmware, 3-6 messages a slot, no I/Q blocks missing.
 - **POCSAG:** tune the pager frequency (NFM to listen); 512/1200/2400 Bd found
   automatically. Text wraps over the decoder lines; log: `POCSAG1200 capcode/function ...`
   and `pocsag: SYNC|searching ...` every 5 s. Decodes on air (reported 2026-12-16).
-- **M17:** tune the channel (NFM to listen; no voice decoding yet). Lines:
+- **M17:** MODE > M17 (NFM with the M17 receiver; the voice plays, the 4FSK buzz is
+  muted during a stream), then tune the channel. Lines:
   `M17 SRC > DST voice [CAN n]` at the start (`(joined)` if the LSF was missed and
   rebuilt from the LICH), `M17 SRC: text` for META text, `M17 SRC end, 3.2 s`, and
   `M17 SRC > DST: text` for SMS packets. Log: the same lines with the offset and the

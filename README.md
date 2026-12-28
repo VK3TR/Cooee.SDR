@@ -30,7 +30,8 @@ on air. `docs/ROADMAP.md` has the full status.
 - 160 kHz I/Q sample rate, as stock, which gives a 160 kHz span and WFM stereo.
 - Modes: AM, SAM (synchronous AM: both sidebands, or one with SAM-U / SAM-L), LSB, USB,
   CW, NFM, WFM mono/stereo with RDS (station name on screen; the RDS clock time sets an
-  unset clock).
+  unset clock), and M17 digital voice (NFM with the M17 receiver: MODE > M17; another
+  mode leaves it).
 - Variable filters. The FILTER screen draws the passband: the knobs set the low and high
   edges (50 Hz a step), a tap on the axis moves the nearer edge, and presets set a
   common width.
@@ -163,7 +164,7 @@ positions appear on the screen and in the USB log.
 | MESH | Meshtastic LoRa, receive only: LongFast (919.875 MHz AU), default channel key; text, positions, node names, telemetry | Decodes on air |
 | NAVTEX | Marine safety messages (SITOR-B, 100 Bd FSK): NAVTEX on 490/518/4209.5 kHz and the HF MSI broadcasts. USB with the dial 1 kHz below the published frequency; finds the tone polarity and bit order itself, AFC ±150 Hz | Host-tested to 2 dB SNR (500 Hz); not yet heard on air (Australia has no NAVTEX station) |
 | WEFAX | HF weather fax (120 lpm, IOC 576), e.g. the Bureau of Meteorology's VMC and VMW. USB with the dial 1.9 kHz below the published frequency; start/stop tones and phasing found automatically; the chart scrolls in the picture view, tap for full size | Decodes on air |
-| M17 | M17 digital voice/data (4FSK 4800 Bd), receive only: the voice on the speaker (Codec 2 3200 and 1600; the FM buzz is muted while a stream is in, and FM speech on the channel plays as usual between streams), callsigns, type and CAN of each stream (also when joined mid-stream), its META text, length; SMS packets. Encrypted voice is not played. Tune the channel in NFM | Host-tested to 6 dB CNR, voice host-tested; not yet heard on air |
+| M17 | M17 digital voice/data (4FSK 4800 Bd), receive only: the voice on the speaker (Codec 2 3200 and 1600; the FM buzz is muted while a stream is in, and FM speech on the channel plays as usual between streams), callsigns, type and CAN of each stream (also when joined mid-stream), its META text, length; SMS packets. Encrypted voice is not played. Chosen on the MODE screen (M17), not in DECODE | Host-tested to 6 dB CNR, voice host-tested; not yet heard on air |
 | NCDXF | The NCDXF/IARU beacons: 18 beacons take turns on 14.100, 18.110, 21.150, 24.930 and 28.200 MHz, each for 10 s every 3 minutes. Each sends its call, then four dashes at 100 W, 10 W, 1 W and 0.1 W. Each beacon heard gives a line: the beacon, where it is, the weakest dash heard, the SNR, and the distance and bearing from your locator. The maps mark all 18 beacons in grey; heard ones are drawn as spots with their paths. CW, with the dial 650 Hz below the beacon; needs the clock right to about a second | Host-tested; on air, the schedule runs (no beacon heard yet) |
 | WWV | The WWV/WWVH time code (2.5, 5, 10, 15, 20 and 25 MHz, AM): the 100 Hz BCD code, one bit a second. Two frames that agree give the time, date and DUT1, and set the clock: it steps when 1 s or more out (or not set), else slews; the RTC is written too. The radio path to the nearer station (from your locator) is taken off | Host-tested to about 12 dB CNR in ±300 Hz; on air, it locks to the seconds; no frame decoded yet |
 | ISM | 433.92 MHz OOK sensors and remotes (by DL8LDN): Nexus, Prologue, Acurite 609, Oregon Scientific v2.1 and Fine Offset WH2 temperature/humidity sensors, EV1527/PT2262 remotes; any other pulse train gets a one-line analysis (pulse widths, PPM or PWM, the first bits). Tunes 433.920 MHz AM; MENU > Decoders > ISM channel ±10, ±20 (default) or ±40 kHz | Nexus decodes on air; the others host-tested |
