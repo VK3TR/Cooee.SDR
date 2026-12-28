@@ -47,8 +47,14 @@ void spec_push(spec_t *s, const float *col_db);
 void spec_set_wf_gamma(spec_t *s, float gamma);
 void spec_draw(spec_t *s, int x, int y, int h_spec, int h_wf);
 void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf);
-#define SPEC_NPAL 5                   /* Inferno, Turbo, Rainbow, Magma, Okabe-Ito */
+#define SPEC_NPAL 5                   /* Inferno, Turbo, Rainbow, Magma, Okabe-Ito (MENU > Spectrum > Colours) */
+#define SPEC_PAL_RED   5              /* waterfall palettes only a theme chooses (ui/theme.h) */
+#define SPEC_PAL_AMBER 6
 gfx_color_t spec_palette(uint8_t v);
+/* the theme's scope colours (0xRRGGBB): ground, grid, the band, the trace, the tuning marker, the
+ * labels (bright, dim); force_pal >= 0 replaces the user's waterfall palette (SPEC_PAL_*) */
+void spec_set_theme(uint32_t bg, uint32_t grid, uint32_t band, uint32_t trace, uint32_t marker,
+                    uint32_t lab, uint32_t lab_dim, int force_pal);
 #define SPEC_GUIDE_MARK  RGB(250, 150, 40)   /* RTTY guide colours (the scale's M and S use them too) */
 #define SPEC_GUIDE_SPACE RGB(90, 170, 255)
 #endif

@@ -44,7 +44,7 @@ static char s_home_loc[10], s_mycall[12];
 static float s_zlon0, s_zlat_top;               /* zoomed view: its west edge and top (20 x 10 deg) */
 static char s_field[5];                         /* the square at its centre ("QF22") */
 
-static const uint32_t PAL[WMC_N] = {             /* the Cooee look (ui/ui.c colours) */
+static uint32_t PAL[WMC_N] = {                   /* Dark teal, the colours before the themes; wm_set_palette */
     [WMC_SEA] = 0x0d1724, [WMC_LAND] = 0x4a8a80,
     [WMC_PATH] = 0xffffff, [WMC_SPOT] = 0x35d6c0, [WMC_HOME] = 0xf2b33d, [WMC_TEXT] = 0xe8eef4,
     [WMC_EDGE] = 0x0a0e13, [WMC_STRIP] = 0x0a0e13, [WMC_DIM] = 0xe8eef4, [WMC_SEL] = 0xf2b33d,
@@ -58,6 +58,7 @@ static bool is_land(uint8_t c) { return c == WMC_LAND || (c >= WMC_C1 && c <= WM
 static bool s_az;                               /* azimuth view */
 static char s_az_sel[13];                       /* its selected call, "" none */
 uint32_t wm_color(int idx) { return idx >= 0 && idx < WMC_N ? PAL[idx] : 0; }
+void wm_set_palette(const uint32_t *pal) { for (int i = 0; i < WMC_N; ++i) PAL[i] = pal[i]; }
 bool wm_zoomed(void) { return s_zoom; }
 const char *wm_field(void) { return s_zoom ? s_field : ""; }
 int  wm_spots(void) { return s_n; }

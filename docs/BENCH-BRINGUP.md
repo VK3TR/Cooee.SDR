@@ -135,7 +135,7 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | Any knob button on a screen | Back to the main screen |
 | Rail button tap | Open that screen; tap again for the main screen |
 | DSP held 0.8 s | Noise reduction on/off |
-| MENU held 0.8 s | Inverted colours on/off |
+| MENU held 0.8 s | Next colour theme (Dark teal, Blue, Amber, Light, Red night) |
 | Chip tap | Mode → MODE, filter → FILTER, AGC → next AGC mode; any other chip switches it off |
 | S-meter tap | MENU > Radio |
 | Frequency tap | Keypad: digits, ".", then MHz or kHz |

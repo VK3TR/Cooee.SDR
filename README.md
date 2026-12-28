@@ -76,6 +76,10 @@ on air. `docs/ROADMAP.md` has the full status.
 - MENU > Spectrum > DC reject (on by default) removes the tuner's noise hump at the
   centre of the scope at 1x (the LO); a signal there still shows. The scope only: the
   audio is unaffected.
+- MENU > Display > Theme (by DL8LDN): Dark teal (the Cooee colours, the default), Blue
+  (black with blue accents and a yellow frequency), Amber, Light (for daylight) and Red night
+  (red only, for night vision). A theme sets the colours of the screen, the scope and the spot
+  map. Amber and Red night also give the waterfall their own colours. It replaces Inverted.
 - MENU > Display > Font: Default (DejaVu Sans Mono) or Cooee (Cooee Mono Regular and
   Bold, Cooee Display Black on the splash; fonts by VK3TR, in tools/fonts). Both use
   the same character cells, so the layout does not change.
@@ -107,7 +111,7 @@ on air. `docs/ROADMAP.md` has the full status.
   column): CW keying, an SSB voice's shape and carriers a few Hz apart show; decoders keep
   running; the waterfall scrolls at ~15 rows/s (5 kHz: ~8). The 480 and 960 kHz views
   sweep the tuner across 4 or 8 segments: the audio is muted, decoders pause and the S-meter holds. Hold DSP (0.8 s) to switch noise
-  reduction, hold MENU to invert the screen's colours. Hold both knob buttons to reset
+  reduction, hold MENU to step to the next colour theme. Hold both knob buttons to reset
   the settings. With a decoder on, the band buttons go to its usual frequency in the
   band.
 - Tap to tune lands on the signal: when there is a signal within 6 columns of the finger
@@ -379,8 +383,8 @@ GPL v3 (see `LICENSE`).
     ported from it; the waterfall gamma and the browser page's Sync time follow its ideas
   - DL8LDN's patches (GPL v3, issue #16): the ISM decoder (protocol layouts after rtl_433,
     GPL-2.0-or-later), USB audio buffers on the heap only while USB audio is on, the USB audio
-    fill control, the audio scope's noise floor inside the filter, and the `__ror` fix for
-    older toolchains; Auto level for the spectrum and waterfall (issue #24)
+    fill control, the audio scope's noise floor inside the filter, the colour themes, and the
+    `__ror` fix for older toolchains; Auto level for the spectrum and waterfall (issue #24)
   - The EiBi shortwave schedule (by Eike Bierwirth, www.eibispace.de: free to use, copy and
     distribute, also in other software): packed into `ui/stations_gen.c` by `tools/eibi_pack.py`
   - DeepSDR 101 open firmware (by gmtii): the ideas for tap-to-snap, the NCDXF beacon mode,

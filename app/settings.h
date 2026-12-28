@@ -111,7 +111,7 @@ typedef struct {
     uint8_t  dc_show;              /* VISUAL "DC reject": 0 = On (the default; older records hold 0 in this
                                     * byte, which was trailing padding), 1 = Off (the LO hump shown raw) */
     uint8_t  font;                 /* VISUAL "Font": GFX_FONT_* (0 Default, older records; 1 Cooee) */
-    uint8_t  invert;               /* 1: the panel shows inverted colours (a long press on MENU toggles) */
+    uint8_t  invert;               /* not used since the themes (theme, below) replaced it; kept for the record's layout, always 0 */
     mem_cell_t mem_b[SET_NMEM - SET_NMEM_A];   /* BAND memories 51..64 (older records: unused) */
     uint8_t  nr_type;              /* NR_TYPE_*: 0 Spectral (spectral / LMS, older records), 1 Neural (Cooee NR networks) */
     /* MENU > Touch > Touch calibration: screen = raw * k / 4096 + o per axis (k < 0: the
@@ -164,7 +164,12 @@ typedef struct {
     /* MENU > Spectrum > Auto level. 0 = on (the default; older records hold 0 here):
      * the scale of trace and waterfall follows the noise floor and the signals; 1 = off (Range) */
     uint8_t  wtf_auto_off;
+    /* MENU > Display > Theme (ui/theme.h, a long press on MENU steps): 0 Dark teal, the colours as
+     * before (older records hold 0 here), 1 Blue, 2 Amber, 3 Light, 4 Red night. It replaces
+     * Inverted (invert, above): a record with invert 1 starts in Dark teal, not inverted. */
+    uint8_t  theme;
 } settings_t;
+#define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };
 #define TC_K_MIN  2867             /* |k|: 0.7 .. 1.4 */
 #define TC_K_MAX  5734

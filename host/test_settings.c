@@ -43,6 +43,25 @@ int main(void)
         o.step_i = 200; settings_sanitize(&o);
         CHECK(o.step_i == 9, "an index past the table is clamped (%d)", o.step_i);
     }
+    {   /* the themes replace Inverted: an old record with invert 1 starts in Dark teal, not inverted */
+        typedef struct { uint32_t magic, version, len, crc; } hdr_t;
+        settings_t o; settings_defaults(&o);
+        CHECK(o.theme == 0 && o.invert == 0, "defaults: Dark teal, not inverted");
+        o.invert = 1; o.theme = 3;
+        const uint32_t old_len = (uint32_t)offsetof(settings_t, theme);   /* a record from before the themes */
+        memset(fram, 0xA5, sizeof fram);
+        memcpy(fram + SET_FRAM_ADDR + sizeof(hdr_t), &o, old_len);
+        hdr_t h = { SET_MAGIC, SET_VERSION, old_len, settings_crc32(&o, old_len) };
+        memcpy(fram + SET_FRAM_ADDR, &h, sizeof h);
+        settings_t l;
+        CHECK(settings_load(&l, rd) == SET_LOADED && l.theme == 0 && l.invert == 0,
+              "pre-theme record with invert 1: theme %d, invert %d (want 0, 0)", l.theme, l.invert);
+        l.theme = 4; CHECK(settings_save(&l, wr, rd), "save Red night");
+        settings_t m; CHECK(settings_load(&m, rd) == SET_LOADED && m.theme == 4, "theme round trip (%d)", m.theme);
+        m.theme = SET_NTHEMES; settings_sanitize(&m); CHECK(m.theme == 0, "a theme past the list: Dark teal (%d)", m.theme);
+        m.theme = 255; settings_sanitize(&m); CHECK(m.theme == 0, "theme 255: Dark teal (%d)", m.theme);
+        memset(fram, 0x00, sizeof fram);                 /* the checks below start from a blank FRAM */
+    }
     settings_t d; settings_defaults(&d); t = d; settings_sanitize(&t);
     CHECK(memcmp(&d, &t, sizeof d) == 0, "defaults survive sanitize");
     CHECK(d.wtf_auto_off == 0, "auto level on by default");
@@ -153,16 +172,16 @@ int main(void)
         settings_t o; settings_defaults(&o);
         for (unsigned i = 50; i < SET_NMEM; ++i) memset(settings_mem(&o, i), 0, sizeof(mem_cell_t));
         *settings_mem(&o, 49) = (mem_cell_t){ .freq_hz = 18058100u, .mode = DM_USB, .used = 1, .bw_lo = 100, .bw_hi = 2800 };
-        o.am_fixed = 1; o.invert = 1;
+        o.am_fixed = 1; o.font = 1;
         uint32_t old_len = (uint32_t)offsetof(settings_t, mem_b);
-        CHECK(old_len >= offsetof(settings_t, invert) + 1, "mem_b after every older field");
+        CHECK(old_len >= offsetof(settings_t, font) + 1, "mem_b after every older field");
         memset(fram, 0xA5, sizeof fram);
         memcpy(fram + SET_FRAM_ADDR + sizeof(hdr_t), &o, old_len);
         hdr_t h = { SET_MAGIC, SET_VERSION, old_len, settings_crc32(&o, old_len) };
         memcpy(fram + SET_FRAM_ADDR, &h, sizeof h);
         CHECK(settings_load(&t, rd) == SET_LOADED, "50-memory record loads");
         int used_b = 0; for (unsigned i = 50; i < SET_NMEM; ++i) used_b += settings_mem(&t, i)->used;
-        CHECK(settings_mem(&t, 49)->used && settings_mem(&t, 49)->freq_hz == 18058100u && t.invert == 1 && used_b == 0,
+        CHECK(settings_mem(&t, 49)->used && settings_mem(&t, 49)->freq_hz == 18058100u && t.font == 1 && used_b == 0,
               "50-memory record: M50 and later fields kept, M51..M64 empty (%d used)", used_b);
         settings_mem(&t, 63)->used = 1; settings_mem(&t, 63)->freq_hz = 145000000u;
         CHECK(settings_save(&t, wr, rd), "save with 64 memories");

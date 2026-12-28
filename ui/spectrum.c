@@ -127,13 +127,31 @@ static const uint8_t PAL_INFERNO[][3] = { {0,0,4}, {11,7,36}, {33,12,74}, {61,9,
 static const uint8_t PAL_MAGMA[][3]   = { {0,0,4}, {10,8,34}, {29,17,71}, {54,16,107}, {81,18,124}, {106,28,129}, {131,38,129}, {156,46,127}, {183,55,121}, {208,65,111}, {231,82,99}, {245,107,92}, {252,137,97}, {254,167,114}, {254,196,136}, {253,226,163}, {252,253,191} };
 static const uint8_t PAL_OKABE[][3]   = { {0,0,0}, {0,114,178}, {86,180,233}, {0,158,115}, {240,228,66}, {230,159,0}, {213,94,0} };
 #define PAL(p) { p, (int)(sizeof p / sizeof p[0]) }
-static const struct { const uint8_t (*k)[3]; int n; } PALS[SPEC_NPAL] = {
+/* the Red night and Amber themes' waterfalls (DL8LDN, issue #16): one hue, dark to light */
+static const uint8_t PAL_RED[][3]     = { {24,0,0}, {90,0,0}, {160,8,8}, {225,40,30}, {255,110,90}, {255,215,205} };
+static const uint8_t PAL_AMBER[][3]   = { {30,14,0}, {96,52,0}, {170,98,0}, {230,150,0}, {255,200,50}, {255,240,190} };
+#define SPEC_NPAL_ALL 7
+static const struct { const uint8_t (*k)[3]; int n; } PALS[SPEC_NPAL_ALL] = {
     PAL(PAL_INFERNO), PAL(PAL_TURBO), PAL(PAL_RAINBOW), PAL(PAL_MAGMA), PAL(PAL_OKABE),
+    [SPEC_PAL_RED] = PAL(PAL_RED), [SPEC_PAL_AMBER] = PAL(PAL_AMBER),
 };
+
+/* the scope's colours (ui/theme.h; these are Dark teal's, the colours before the themes) */
+static gfx_color_t s_c_bg = RGB(12, 18, 26), s_c_grid = RGB(24, 33, 43), s_c_band = RGB(16, 38, 44),
+                   s_c_trace = RGB(64, 224, 96), s_c_marker = RGB(53, 214, 192),
+                   s_c_lab = RGB(242, 179, 61), s_c_lab_dim = RGB(150, 160, 172);
+static int s_force_pal = -1;
+void spec_set_theme(uint32_t bg, uint32_t grid, uint32_t band, uint32_t trace, uint32_t marker,
+                    uint32_t lab, uint32_t lab_dim, int force_pal)
+{
+    s_c_bg = bg; s_c_grid = grid; s_c_band = band; s_c_trace = trace; s_c_marker = marker;
+    s_c_lab = lab; s_c_lab_dim = lab_dim;
+    s_force_pal = force_pal >= 0 && force_pal < SPEC_NPAL_ALL ? force_pal : -1;
+}
 
 gfx_color_t spec_palette(uint8_t v)
 {
-    int id = s_pal_id >= 0 && s_pal_id < SPEC_NPAL ? s_pal_id : 0;
+    int id = s_pal_id >= 0 && s_pal_id < SPEC_NPAL_ALL ? s_pal_id : 0;
     const uint8_t (*K)[3] = PALS[id].k;
     int segs = PALS[id].n - 1;
     int pos = v * segs * 256 / 255;                  /* 8.8 fixed point along the stops */
@@ -164,7 +182,7 @@ static void row_labels(const trace_ctx *t, int row, uint8_t *p0, int w)
     for (int i = 0; i < t->s->n_lab; ++i) {
         const int gy = row - t->s->lab[i].row * f->h;
         if (gy < 0 || gy >= f->h) continue;
-        const gfx_color_t c = t->s->lab[i].bright ? RGB(242, 179, 61) : RGB(150, 160, 172);
+        const gfx_color_t c = t->s->lab[i].bright ? s_c_lab : s_c_lab_dim;
         const int cr = c >> 16 & 255, cg = c >> 8 & 255, cb = c & 255;
         if (gy >= f->h - 2 && t->s->lab[i].col >= 0 && t->s->lab[i].col < w) {   /* the tick: 3 px wide, 2 rows */
             for (int x = t->s->lab[i].col - 1; x <= t->s->lab[i].col + 1; ++x)
@@ -206,15 +224,15 @@ static void row_trace(int row, uint8_t *p, int w, void *vctx)
     const int from_bottom = t->h - 1 - row;
     const int grid = (row % (t->h / 4) == 0);
     for (int x = 0; x < w; ++x, p += 3) {
-        gfx_color_t c = RGB(12, 18, 26);                           /* the Cooee look (ui/ui.c) */
-        if (grid || x % 76 == 0) c = RGB(24, 33, 43);
-        if (x >= t->s->band_x0 && x <= t->s->band_x1) c = RGB(16, 38, 44);
+        gfx_color_t c = s_c_bg;                                    /* the theme's (ui/theme.h) */
+        if (grid || x % 76 == 0) c = s_c_grid;
+        if (x >= t->s->band_x0 && x <= t->s->band_x1) c = s_c_band;
         if ((row & 4) == 0) {                                      /* dashed, under the trace: the tones stay visible */
             if (x == t->s->guide_x[0]) c = SPEC_GUIDE_MARK;
             else if (x == t->s->guide_x[1]) c = SPEC_GUIDE_SPACE;
         }
-        if (from_bottom >= t->lo[x] && from_bottom <= t->hi[x]) c = RGB(64, 224, 96);
-        if (x == t->s->marker_x) c = RGB(53, 214, 192);
+        if (from_bottom >= t->lo[x] && from_bottom <= t->hi[x]) c = s_c_trace;
+        if (x == t->s->marker_x) c = s_c_marker;
         gfx_put(p, c);
     }
     if (t->s->n_lab) row_labels(t, row, p - 3 * w, w);
@@ -253,8 +271,9 @@ void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf)
     }
     SPEC_RAM static wf_ctx w; static int pal_ready;     /* pal_ready (zeroed .bss): w.pal is filled before first use */
     w.s = s;
-    if (!pal_ready || s_pal_id != s->pal_id) {
-        s_pal_id = s->pal_id;
+    const int pid = s_force_pal >= 0 ? s_force_pal : s->pal_id;   /* a theme may choose the palette */
+    if (!pal_ready || s_pal_id != pid) {
+        s_pal_id = pid;
         for (int i = 0; i < 256; ++i) gfx_put(w.pal[i], spec_palette((uint8_t)i));
         pal_ready = 1;
     }
@@ -264,12 +283,12 @@ void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf)
      * whole waterfall (USB full speed cannot carry 10 of those a second). */
     static uint32_t m_seq; static int m_pal;
     const uint32_t k = s->wf_seq - m_seq;
-    const bool keep = mirror_region_valid(x, y_wf, SPEC_W, hw) && m_pal == s->pal_id;
+    const bool keep = mirror_region_valid(x, y_wf, SPEC_W, hw) && m_pal == pid;
     mirror_pause(true);
     gfx_rows(x, y_wf, SPEC_W, hw, row_wf, &w);
     mirror_pause(false);
     if (!keep || k >= (uint32_t)hw) mirror_rows(x, y_wf, SPEC_W, hw, row_wf, &w);
     else if (k) { mirror_scroll(x, y_wf, SPEC_W, hw, (int)k); mirror_rows(x, y_wf, SPEC_W, (int)k, row_wf, &w); }
-    m_seq = s->wf_seq; m_pal = s->pal_id;
+    m_seq = s->wf_seq; m_pal = pid;
     mirror_region_set(x, y_wf, SPEC_W, hw);
 }

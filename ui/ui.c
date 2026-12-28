@@ -10,6 +10,7 @@
 #include "stations.h"
 #include "ncdxf.h"
 #include "geo.h"
+#include "theme.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -17,20 +18,25 @@
 #include <string.h>
 
 /* ---------------------------------------------------------------- colours */
-#define BG       RGB(10, 14, 19)            /* ground */
-#define SURF     RGB(17, 24, 33)            /* rails, buttons */
-#define RAISE    RGB(26, 34, 48)            /* selected row */
-#define LINE     RGB(42, 52, 66)            /* outlines */
-#define LINE2    RGB(34, 44, 56)            /* dividers */
-#define FG       RGB(232, 238, 244)
-#define DIM      RGB(147, 161, 176)
-#define ACC      RGB(53, 214, 192)          /* teal: active, selected, tuning */
-#define ACC_BG   RGB(24, 48, 58)
-#define ACC_DK   RGB(6, 32, 25)             /* text on teal */
-#define FREQ_C   RGB(250, 150, 40)          /* the frequency's MHz and kHz digits: orange */
-#define AMBER    RGB(242, 179, 61)          /* warnings, over S9, the high filter edge */
-#define AMB_BG   RGB(46, 38, 20)
-#define PANEL    RGB(12, 18, 26)
+/* The active theme's (ui/theme.h; MENU > Display > Theme, after DL8LDN). Dark teal, the first,
+ * is the Cooee look: teal accents, orange frequency, amber warnings. */
+static const theme_t *T = &THEMES[0];
+#define BG       ((gfx_color_t)T->bg)       /* ground */
+#define SURF     ((gfx_color_t)T->surf)     /* rails, buttons */
+#define RAISE    ((gfx_color_t)T->raise)    /* selected row */
+#define LINE     ((gfx_color_t)T->line)     /* outlines */
+#define LINE2    ((gfx_color_t)T->line2)    /* dividers */
+#define FG       ((gfx_color_t)T->fg)
+#define DIM      ((gfx_color_t)T->dim)
+#define ACC      ((gfx_color_t)T->acc)      /* the accent: active, selected, tuning */
+#define ACC_BG   ((gfx_color_t)T->acc_bg)
+#define ACC_DK   ((gfx_color_t)T->acc_dk)   /* text on the accent */
+#define FREQ_C   ((gfx_color_t)T->freq)     /* the frequency's MHz and kHz digits */
+#define AMBER    ((gfx_color_t)T->amber)    /* warnings, over S9, the high filter edge */
+#define AMB_BG   ((gfx_color_t)T->amb_bg)
+#define PANEL    ((gfx_color_t)T->panel)
+#define PASS_C   ((gfx_color_t)T->pass)     /* the filter picture's passband */
+#define SMETER_C ((gfx_color_t)T->smeter)   /* the S-meter below S9 */
 
 /* ---------------------------------------------------------------- layout */
 #define NAV_W     48                         /* left rail: x 0..47 */
@@ -212,7 +218,7 @@ static const row_t R_DISPLAY[] = {
     ROW("Sleep after", T_INT, 1, sleep_time, 0, 240, 5, NULL, "s", 0),
     TOG("LCD sleep", lcd_sleep),
     ROW("Font", T_ENUM, 1, font, 0, GFX_FONT_COUNT - 1, 1, FONTN, NULL, 0),
-    TOG("Inverted", invert),
+    ROW("Theme", T_ENUM, 1, theme, 0, UI_NTHEMES - 1, 1, THEMEN, NULL, 0),   /* ui/theme.h */
 };
 static const row_t R_TOUCH[] = {
     ROW("Touch filter", T_ENUM, 1, touch_filter, 0, 3, 1, TFN, NULL, 0),   /* ghost touches: a touch counts after 40/60/80 ms */
@@ -1118,7 +1124,7 @@ static void draw_filter_dyn(void)
     gfx_fill(FG_X, FG_Y, FG_W, FG_H, PANEL);
     int s = fl_span(), xl = fl_x(lo), xh = fl_x(hi), base = FG_Y + FG_H - 1;
     for (int k = 1; k < 4; ++k) gfx_fill(FG_X + 6 + k * (FG_W - 12) / 4, FG_Y, 1, FG_H - 1, LINE2);
-    gfx_fill(xl, FG_Y + 8, xh - xl + 1, FG_H - 9, RGB(20, 56, 58));
+    gfx_fill(xl, FG_Y + 8, xh - xl + 1, FG_H - 9, PASS_C);
     gfx_fill(xl - 1, FG_Y, 2, FG_H, ACC); gfx_fill(xl - 6, FG_Y + FG_H / 2 - 10, 12, 20, ACC);
     gfx_fill(xh - 1, FG_Y, 2, FG_H, AMBER); gfx_fill(xh - 6, FG_Y + FG_H / 2 - 10, 12, 20, AMBER);
     gfx_fill(FG_X, base, FG_W, 1, LINE);
@@ -1978,7 +1984,7 @@ static void draw_smeter(void)
     if (changed(E_SMETER, b)) {
         int sw = SM_W / SM_SEGS;
         for (int i = 0; i < SM_SEGS; ++i)
-            gfx_fill(SM_X + i * sw, 22, sw - 1, 6, i < lit ? (i < s9 ? ACC : AMBER) : LINE);
+            gfx_fill(SM_X + i * sw, 22, sw - 1, 6, i < lit ? (i < s9 ? SMETER_C : AMBER) : LINE);
     }
     /* "SNR" and "dB" at fixed places, the number right-aligned between them (room for "-99") */
     snprintf(b, sizeof b, "%d", (int)(ST->snr_db + 0.5f));
@@ -2263,12 +2269,22 @@ static void draw_az_panel(bool all)
     az_line(y, &font_tiny, "5000 km", FG, BG);
 }
 
+/* the theme in S->theme: the UI colours, the scope's and the map's, then everything redrawn */
+static void theme_apply(void)
+{
+    T = &THEMES[S->theme < UI_NTHEMES ? S->theme : 0];
+    spec_set_theme(T->sp_bg, T->sp_grid, T->sp_band, T->sp_trace, T->sp_marker, T->sp_lab, T->sp_lab_dim, T->wf_pal);
+    wm_set_palette(T->map);
+    s_need_full = true; s_map_dirty = true;
+}
+
 void ui_draw(void)
 {
     if (s_splash) return;
     { static int last_mc = -1;                                                  /* MENU > Decoders > Map centre */
       if (S->map_centre != last_mc) { last_mc = S->map_centre; wm_set_centre(S->map_centre); s_map_dirty = true; } }
     if (S->font != gfx_font_get()) { gfx_font_set(S->font); s_need_full = true; s_map_dirty = true; }   /* MENU > Display > Font */
+    if (T != &THEMES[S->theme < UI_NTHEMES ? S->theme : 0]) theme_apply();                 /* MENU > Display > Theme */
     if (s_view == V_SSTV) { draw_sstv_full(); return; }
     if (s_view == V_TCAL) { draw_tcal(); return; }
     if (s_need_full) { s_need_full = false; ui_full_redraw(); return; }
@@ -2297,6 +2313,7 @@ void ui_full_redraw(void)
 void ui_init(settings_t *s, ui_status_t *st, spec_t *spec)
 {
     S = s; ST = st; SP = spec;
+    theme_apply();
     s_view = V_MAIN; s_sel = -1; s_ndec = 0;
     ui_full_redraw();
 }
@@ -2622,7 +2639,7 @@ static ui_action_t long_press(int x, int y)
 {
     ui_action_t a = { UIA_NONE, 0 };
     if (x < NAV_W) {
-        if (y >= nav_y(5)) { S->invert ^= 1; s_haptic = true; }          /* MENU held: inverted colours */
+        if (y >= nav_y(5)) { S->theme = (uint8_t)((S->theme + 1) % UI_NTHEMES); s_haptic = true; }   /* MENU held: the next theme */
         else if (y >= nav_y(3) && y < nav_y(4)) { S->nr_on ^= 1; s_haptic = true; }   /* DSP held: noise reduction */
         return a;
     }

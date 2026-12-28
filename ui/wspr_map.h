@@ -86,5 +86,6 @@ const char *wm_field(void);                  /* zoomed: the square at the view's
 void wm_draw(int x, int y, int w, int h);
 /* for tests */
 uint32_t wm_color(int idx);                  /* 0xRRGGBB */
+void     wm_set_palette(const uint32_t *pal);   /* WMC_N colours 0xRRGGBB: the theme (ui/theme.h) */
 bool wm_project(double lat, double lon, int w, int h, int *x, int *y);   /* false: off the map */
 #endif

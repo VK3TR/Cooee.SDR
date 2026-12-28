@@ -7,6 +7,7 @@
 #include "stations.h"
 #include "settings.h"
 #include "wspr_map.h"
+#include "theme.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -524,13 +525,33 @@ int main(void)
     }
     a = NAVHOLD(0); CHECK(a.kind == UIA_NONE, "long BAND does nothing");
     if (ui_in_menu()) NAV(0);
-    {   /* a long press on MENU toggles inverted colours, on DSP noise reduction; no screen opens */
-        uint8_t i0 = S.invert, n0 = S.nr_on; ui_take_haptic();
-        NAVHOLD(5); CHECK(S.invert == !i0 && !ui_in_menu() && ui_take_haptic(), "long MENU: inverted (%d)", S.invert);
-        NAVHOLD(5); CHECK(S.invert == i0 && !ui_in_menu(), "long MENU again: normal (%d)", S.invert);
+    {   /* a long press on MENU steps to the next theme (wraps), on DSP noise reduction; no screen opens */
+        const uint8_t t0 = S.theme, n0 = S.nr_on; ui_take_haptic();
+        NAVHOLD(5); CHECK(S.theme == (t0 + 1) % UI_NTHEMES && !ui_in_menu() && ui_take_haptic(), "long MENU: next theme (%d)", S.theme);
+        for (int k = 1; k < UI_NTHEMES; ++k) NAVHOLD(5);
+        CHECK(S.theme == t0 && !ui_in_menu(), "long MENU %d times: back to the first theme (%d)", UI_NTHEMES, S.theme);
         NAVHOLD(3); CHECK(S.nr_on == !n0 && !ui_in_menu(), "long DSP: NR (%d)", S.nr_on);
         NAVHOLD(3); CHECK(S.nr_on == n0, "long DSP again");
-        NAV(5); CHECK(S.invert == i0 && ui_in_menu(), "a tap still opens MENU"); NAV(5);
+        NAV(5); CHECK(S.theme == t0 && ui_in_menu(), "a tap still opens MENU"); NAV(5);
+    }
+    {   /* each theme draws the whole screen in its own colours: its ground fills most of it, and
+         * no pixel keeps Dark teal's ground or rails (a colour left hard-coded would) */
+        const uint8_t t0 = S.theme;
+        for (int k = 0; k < UI_NTHEMES; ++k) {
+            S.theme = (uint8_t)k; ui_draw(); ui_draw();
+            char nm[24]; snprintf(nm, sizeof nm, "theme%d", k); ppm(nm);
+            long own = 0, old = 0;
+            for (int y = 0; y < LCD_H; ++y)
+                for (int x = 0; x < LCD_W; ++x) {
+                    const uint32_t c = (uint32_t)fb[y][x][0] << 16 | fb[y][x][1] << 8 | fb[y][x][2];
+                    if (c == THEMES[k].bg) own++;
+                    if (k && (c == THEMES[0].bg || c == THEMES[0].surf)) old++;
+                }
+            CHECK(own > 20000, "%s: its ground on %ld pixels", THEMEN[k], own);
+            CHECK(old == 0, "%s: %ld pixels in Dark teal's ground or rails", THEMEN[k], old);
+        }
+        NAV(5); CAT(MENU_DISPLAY); S.theme = 2; ui_draw(); ui_draw(); ppm("theme2_menu_display");
+        NAV(5); S.theme = t0; ui_draw(); ui_draw();
     }
     /* MENU > System > Set clock: the CLOCK screen; arrows above / below each field */
     NAV(5); CAT(MENU_SYSTEM);
@@ -1087,6 +1108,13 @@ int main(void)
         CHECK(!IS(hx, hy, WMC_HOME), "WSPR starts on the scope, not the map");
         holdxy_ms(240, MY + 30, 1000); ppm("wspr_map");
         CHECK(IS(hx, hy, WMC_HOME), "a long press on the scope shows the map");
+        for (int k = 1; k < UI_NTHEMES; ++k) {                       /* the map in each theme's palette */
+            S.theme = (uint8_t)k; ui_draw(); ui_draw();
+            char nm[24]; snprintf(nm, sizeof nm, "theme%d_map", k); ppm(nm);
+            CHECK(wm_color(WMC_HOME) == THEMES[k].map[WMC_HOME] && IS(hx, hy, WMC_HOME), "%s: home in its colour", THEMEN[k]);
+            CHECK(AT(-15, -125, WMC_SEA), "%s: the sea in its colour", THEMEN[k]);
+        }
+        S.theme = 0; ui_draw(); ui_draw();
         CHECK(wm_spots() == 6, "6 spots placed (%d)", wm_spots());
         CHECK(AT(-15, -125, WMC_SEA), "Pacific (-15, -125) is sea");
         CHECK(AT(-27, 125, WMC_LAND) || AT(-23, 138, WMC_LAND), "Australia is land");

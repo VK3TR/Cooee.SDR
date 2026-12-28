@@ -153,6 +153,7 @@ void settings_sanitize(settings_t *s)
     if (s->stn_mode > STN_ALL) s->stn_mode = STN_HEARD;
     if (s->stn_jump > 1) s->stn_jump = 0;
     if (s->map_centre > 3) s->map_centre = 0;
+    if (s->theme >= SET_NTHEMES) s->theme = 0;
     if (s->mode >= DM_COUNT) s->mode = DM_AM;
     if (s->step_tab == 0) {                           /* the 7-step table: 100k was 6 */
         if (s->step_i == 6) s->step_i = 8;
@@ -190,7 +191,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->bright_min, 1, 100); CLAMP(s->bright_max, 1, 100);
     if (s->bright_min > s->bright_max) s->bright_min = s->bright_max;
     CLAMP(s->reduce_time, 0, 240); CLAMP(s->sleep_time, 0, 240); s->lcd_sleep &= 1;
-    CLAMP(s->fft_ave, 0, 10); CLAMP(s->fft_scale, 20, 120); CLAMP(s->fft_color, 0, 4); CLAMP(s->font, 0, 1); CLAMP(s->invert, 0, 1);
+    CLAMP(s->fft_ave, 0, 10); CLAMP(s->fft_scale, 20, 120); CLAMP(s->fft_color, 0, 4); CLAMP(s->font, 0, 1); s->invert = 0;
     if (abs(s->tc_kx) < TC_K_MIN || abs(s->tc_kx) > TC_K_MAX || abs(s->tc_ox) > TC_O_MAX) { s->tc_kx = 4096; s->tc_ox = 0; }
     if (abs(s->tc_ky) < TC_K_MIN || abs(s->tc_ky) > TC_K_MAX || abs(s->tc_oy) > TC_O_MAX) { s->tc_ky = 4096; s->tc_oy = 0; }
     CLAMP(s->pan_percent, 10, 90); CLAMP(s->wtf_delay, 0, 10); CLAMP(s->wtf_gain, 0, 100);
