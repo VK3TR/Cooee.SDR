@@ -2028,6 +2028,17 @@ static void rds_clock_poll(void)
 }
 
 /* FT8/FT4/WSPR decode only within about 2 s (FT4: 1 s) of the right time */
+/* A decoder could not get its memory: say so in the log and on the decode lines (it was only in
+ * the log, and FT8 with USB audio on looked as if it ran: radio, 2026-12-28). */
+static void dec_failed(const char *name)
+{
+    char b[64];
+    rtt_printf("decoder: %s start failed (heap)\n", name);
+    snprintf(b, sizeof b, "%s cannot start: not enough memory", name);
+    ui_decode_line(b);
+    if (g_usb_audio) ui_decode_line("USB audio holds 22 KB: off in MENU > System");
+}
+
 static void clock_warning(int dec)
 {
     if (!(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF)) return;
@@ -2101,7 +2112,7 @@ static void start_decoder(int dec)
     clock_warning(dec);
 #if COOEE_NN
     if (dec == DEC_CW && s_set.cw_deep) {
-        if (!deepcw_start()) rtt_printf("decoder: CW-DEEP start failed\n");
+        if (!deepcw_start()) dec_failed("CW-DEEP");
     } else
 #endif
     if (dec == DEC_CW) {
@@ -2113,7 +2124,7 @@ static void start_decoder(int dec)
         cw_rx_init(&s_cw, &c, dfr_text, NULL);
     } else if (dec == DEC_WSPR) {
         /* WSPR: dial 1.5 kHz below the band's WSPR window (e.g. 14.0956 USB), audio 1400-1600 Hz */
-        if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) rtt_printf("decoder: WSPR start failed\n");
+        if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) dec_failed("WSPR");
         wspr_rx_cfg()->abort = wspr_abort_check;
     } else if (dec == DEC_RTTY) {
         /* the last entry of each is Auto (0: found from the signal) */
@@ -2133,7 +2144,7 @@ static void start_decoder(int dec)
         c.reverse_guess = usb;
         s_rtty = malloc(sizeof *s_rtty);            /* before RTTY-DEEP's block */
         if (s_rtty) rtty_auto_init(s_rtty, &c, dfr_text, NULL);
-        else rtt_printf("decoder: RTTY start failed (heap)\n");
+        else dec_failed("RTTY");
         s_rtty_gen = ~0u;
 #if COOEE_NN
         s_rttynn_failed = false;
@@ -2147,25 +2158,25 @@ static void start_decoder(int dec)
     } else if (dec == DEC_NCDXF) {
         s_ncdxf = malloc(sizeof *s_ncdxf);
         if (s_ncdxf) ncdxf_rx_init(s_ncdxf, RX_FS_OUT, dfr_ncdxf, NULL);
-        else rtt_printf("decoder: NCDXF start failed (heap)\n");
+        else dec_failed("NCDXF");
     }
     if (dec == DEC_FT8 || dec == DEC_FT4) {
         const ftx_rx_proto_t p = dec == DEC_FT8 ? FTX_RX_FT8 : FTX_RX_FT4;
         bool ok = ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f);
         if (!ok && s_hn) { hn_give_up("FT8/FT4 needs the heap"); ok = ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f); }
-        if (!ok) rtt_printf("decoder: start failed (heap)\n");
+        if (!ok) dec_failed(dec == DEC_FT8 ? "FT8" : "FT4");
     }
-    if (dec == DEC_HORUS && !horus_start()) rtt_printf("decoder: HORUS start failed (heap)\n");
-    if (dec == DEC_SONDE && !sonde_start()) rtt_printf("decoder: SONDE start failed (heap)\n");
-    if (dec == DEC_MESH && !mesh_start()) rtt_printf("decoder: MESH start failed (heap)\n");
-    if (dec == DEC_AIS && !ais_start()) rtt_printf("decoder: AIS start failed (heap)\n");
-    if (dec == DEC_APRS && !aprs_start()) rtt_printf("decoder: APRS start failed (heap)\n");
-    if (dec == DEC_SSTV && !sstv_start()) rtt_printf("decoder: SSTV start failed (heap)\n");
-    if (dec == DEC_POCSAG && !pocsag_start()) rtt_printf("decoder: POCSAG start failed (heap)\n");
-    if (dec == DEC_WWV && !wwv_start()) rtt_printf("decoder: WWV start failed (heap)\n");
-    if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
-    if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
-    if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
+    if (dec == DEC_HORUS && !horus_start()) dec_failed("HORUS");
+    if (dec == DEC_SONDE && !sonde_start()) dec_failed("SONDE");
+    if (dec == DEC_MESH && !mesh_start()) dec_failed("MESH");
+    if (dec == DEC_AIS && !ais_start()) dec_failed("AIS");
+    if (dec == DEC_APRS && !aprs_start()) dec_failed("APRS");
+    if (dec == DEC_SSTV && !sstv_start()) dec_failed("SSTV");
+    if (dec == DEC_POCSAG && !pocsag_start()) dec_failed("POCSAG");
+    if (dec == DEC_WWV && !wwv_start()) dec_failed("WWV");
+    if (dec == DEC_WEFAX && !wefax_start()) dec_failed("WEFAX");
+    if (dec == DEC_M17 && !m17_start()) dec_failed("M17");
+    if (dec == DEC_ISM && !ism_start()) dec_failed("ISM");
     /* every decoder but FT8/FT4/WSPR (their results come through s_decq) sends results this way */
     if (dec != DEC_OFF && dec != DEC_FT8 && dec != DEC_FT4 && dec != DEC_WSPR) dfr_alloc();
     /* The map's spot store (heap, only while a spot decoder runs) after the decoder: FT8 needs about

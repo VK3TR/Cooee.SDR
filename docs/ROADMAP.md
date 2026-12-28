@@ -74,7 +74,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ FT8 with USB audio on: the map's spot store (17 KB) was opened before the decoder and left
   FT8 3.5 KB short with the 22 KB USB audio rings (radio 2026-12-28: "start failed (heap)", no
   decodes, no message on screen). The store now opens after the decoder and takes what is left
-  (1024 spots, or 512/256/128 when short). Host-tested; on the radio to check
+  (1024 spots, or 512/256/128 when short). On the radio with USB audio on: FT8 decodes
+  (2026-12-28). A decoder that cannot get its memory now says so on the decode lines
+  ("FT8 cannot start: not enough memory", and that USB audio holds 22 KB when it is on)
 - ✅ USB audio fill control (DL8LDN): no more short packets before each SAI block (were
   15-17/s I/Q, 59-71/s audio); 0 under / 0 over on the bench (2026-12-24)
 - ✅ MENU > Radio / System: LNA/MIX GR, RF gain, preamp, ATT, antenna, F-correct, encoder reverse, Vbat
