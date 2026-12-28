@@ -527,7 +527,8 @@ power-on and a battery-disconnect test by the maintainer.
 
 ## 4. Open points
 
-Answered: the stack placement (above); `board_delay_ms` after the scheduler starts (it sleeps in a
+Answered: `rtc_read_ms()`'s stale date (2026-12-28: it read TR again after DR, which left DR
+locked, so the first read after midnight got the day before; fixed, `host/test_rtc_calc.c`); the stack placement (above); `board_delay_ms` after the scheduler starts (it sleeps in a
 task, 2026-12-28); the smoke test (it stops at `vTaskStartScheduler`).
 
 Still open:
@@ -535,6 +536,5 @@ Still open:
   21 KB. A new feature needs RAM found elsewhere first.
 - **The panorama pauses during FT8/FT4 decodes** (1.5-1.9 s in 15). Running it cost about 4 % of the
   decodes (1l).
-- **`rtc_read_ms()`** can read a stale date (minor, found during the clock work).
 - **Not yet tested on the port with real traffic:** SSTV and WEFAX pictures, Horus, APRS, the sondes,
   M17; WFM stereo and the RDS clock; CAT with a logging program; the web pages; LCD sleep and the beeps.

@@ -6,23 +6,13 @@
  * Unverified: whether the owner's board has the LSE crystal and VBAT cell fitted;
  * rtc_start() reports it, and nothing else depends on it. */
 #include "hal.h"
+#include "rtc_calc.h"
 
 static bool s_ok;
 static int64_t s_steps;
 
-static uint32_t bcd2(uint32_t v) { return (v >> 4) * 10u + (v & 0xfu); }
 static uint32_t tobcd(uint32_t v) { return (v / 10u) << 4 | (v % 10u); }
 
-/* days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant) */
-static int64_t days_from_civil(int y, unsigned m, unsigned d)
-{
-    y -= m <= 2;
-    const int era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = (unsigned)(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return (int64_t)era * 146097 + (int64_t)doe - 719468;
-}
 static void civil_from_days(int64_t z, int *y, unsigned *m, unsigned *d)
 {
     z += 719468;
@@ -56,22 +46,18 @@ bool rtc_start(void)
     return true;
 }
 
-/* true when the calendar has been set (INITS) */
+static uint32_t cal_reg(int reg)
+{
+    return reg == RTC_CAL_SSR ? RTC->SSR : reg == RTC_CAL_TR ? RTC->TR : RTC->DR;
+}
+
+/* true when the calendar has been set (INITS). The read order and the signed fraction: rtc_calc.h. */
 bool rtc_read_ms(int64_t *utc_ms)
 {
     if (!s_ok || !(RTC->ISR & RTC_ISR_INITS)) return false;
-    uint32_t tr, dr, ss, tr2;
-    do { ss = RTC->SSR; tr = RTC->TR; dr = RTC->DR; tr2 = RTC->TR; } while (tr != tr2);
-    uint32_t prediv_s = RTC->PRER & 0x7fffu;
-    int y = 2000 + (int)bcd2(dr >> 16 & 0xffu);
-    unsigned mo = bcd2(dr >> 8 & 0x1fu), d = bcd2(dr & 0x3fu);
-    uint32_t h = bcd2(tr >> 16 & 0x3fu), mi = bcd2(tr >> 8 & 0x7fu), s = bcd2(tr & 0x7fu);
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
-    int64_t days = days_from_civil(y, mo, d);
-    int64_t ms = (((days * 24 + h) * 60 + mi) * 60 + s) * 1000;
-    ms += (int64_t)(prediv_s - (ss & 0xffffu)) * 1000 / (prediv_s + 1u);
-    *utc_ms = ms;
-    return true;
+    uint32_t ss, tr, dr;
+    rtc_cal_read(cal_reg, &ss, &tr, &dr);
+    return rtc_cal_to_ms(tr, dr, ss, RTC->PRER & 0x7fffu, utc_ms);
 }
 
 /* Set the calendar to utc_ms, to the millisecond: whole seconds in init mode, then
@@ -90,7 +76,7 @@ bool rtc_write_ms(int64_t utc_ms)
     /* A clock without a date (set by time of day only: the CLOCK menu, `utc MS`, or
      * `make settime` before it sent the day): 2001-01-01, not 2000. INITS ("calendar set") reads 1 only when the year
      * field is not 0, so with year 2000 the next boot found the RTC "not set". */
-    if (y < 2001 || y > 2099) { y = 2001; mo = 1; d = 1; days = days_from_civil(y, mo, d); }
+    if (y < 2001 || y > 2099) { y = 2001; mo = 1; d = 1; days = rtc_days_from_civil(y, mo, d); }
     unsigned wd = (unsigned)((days + 3) % 7) + 1;              /* 1 = Monday */
     const uint32_t tmo = clock_cpu_hz() / 10u;                 /* 100 ms; the steps take µs */
     RTC->WPR = 0xCA; RTC->WPR = 0x53;
