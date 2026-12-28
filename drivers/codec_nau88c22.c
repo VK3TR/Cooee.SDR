@@ -48,10 +48,12 @@ void codec_set_volume(uint8_t vol)
     codec_write(53, v); codec_write(52, v); codec_write(55, v); codec_write(54, v);
 }
 
-void codec_set_iq_gain(uint8_t pga)
+void codec_set_iq_gain(uint8_t pga, bool boost)
 {
     uint16_t v = 0x180u | (pga & 0x3fu);
     codec_write(45, v); codec_write(46, v);
+    uint16_t b = boost ? 0x100 : 0x000;
+    codec_write(47, b); codec_write(48, b);
 }
 
 void codec_mute(bool on) { codec_write(10, on ? 0x040 : 0x000); }

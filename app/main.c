@@ -424,7 +424,7 @@ static bool lna_on(const settings_t *s, uint32_t hz)
 static float front_gain_at(uint32_t hz)   /* as tuned to hz (a scan's step) */
 {
     return (float)eff_gain() - (lna_on(&s_set, hz) ? lna_gr_db(hz) : 0.0f) - (s_set.mix_gr ? 19.0f : 0.0f)
-           + (s_set.preamp ? 15.0f : 0.0f);
+           + (s_set.preamp ? 15.0f : 0.0f)+ (s_set.pga_boost ? 0.0f : -20.0f);
 }
 static float front_gain_db(void) { return front_gain_at(s_set.freq_hz); }
 
@@ -2417,11 +2417,12 @@ static void apply_settings(void)
     if (s_hw_valid && CH(freq_hz))
         spec_auto_tuned(&s_spec, s_set.freq_hz, (uint32_t)(s_st.hz_per_col * (float)SPEC_W));
     if (s_hw_valid && (CH(zoom) || CH(att_db) || CH(preamp) || CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(ant_hiz) ||
-                       CH(decoder) || CH(mode)))
+                       CH(decoder) || CH(mode) || CH(pga_boost)))
         spec_auto_settle(&s_spec);
     if (tune_needed) retune();
     if (CH(att_db)) fe_set_attenuator_db(s_set.att_db);
     if (CH(preamp)) fe_preamp(s_set.preamp);
+    if (CH(pga_boost)) codec_set_iq_gain(0, s_set.pga_boost);
     fe_set_antenna(s_set.ant_hiz, s_set.freq_hz);      /* HF board relay: pulses on change only (stock 0x0800e746) */
     if (CH(volume)) codec_set_volume(s_set.volume);
     if (CH(out)) codec_set_output((codec_out_t)s_set.out);
@@ -2448,7 +2449,7 @@ static void apply_settings(void)
     }
     if (CH(nr_on) || CH(nr_thresh) || CH(nr_type) || CH(anf_mode) || CH(man_gain) || CH(voice_comp) || CH(agc_mode) || CH(agc_lim) || CH(agc_gain) || CH(eq_type) || CH(sql_on) ||
         CH(sql_thresh) || CH(asql_on) || CH(nb_on) || CH(nb_thresh) || CH(nb_config) || CH(mode) || CH(bw_lo) || CH(bw_hi) ||
-        CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(preamp))
+        CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(preamp) || CH(pga_boost))
         apply_audio();
     else if (CH(freq_hz) && (lna_on(&s_set, s_set.freq_hz) != lna_on(&s_hw, s_hw.freq_hz) ||
              (lna_on(&s_set, s_set.freq_hz) && lna_gr_db(s_set.freq_hz) != lna_gr_db(s_hw.freq_hz))))

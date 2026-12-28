@@ -218,6 +218,7 @@ static const row_t R_RADIO[] = {
     ROW("RF gain", T_INT, 1, rf_gain, 0, 60, 1, NULL, "dB", 0),          /* 60 = AGC */
     ROW("LNA gain red.", T_ENUM, 1, lna_gr, 0, 2, 1, REVN, NULL, 0),    /* Auto: on 1.8-4.5 MHz */
     TOG("Mixer gain red.", mix_gr),
+    TOG("PGA boost", pga_boost),
     ROW("Freq correction", T_INT, 4, fcorr_hz, -20000, 20000, 1, NULL, "ppm", 0),
 };
 static const row_t R_DISPLAY[] = {

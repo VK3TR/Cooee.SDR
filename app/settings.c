@@ -90,6 +90,7 @@ void settings_defaults(settings_t *s)
      * carrier/noise 19.5 dB with it, 32.9 dB without; IF gain 30 vs 40 makes no SNR
      * difference). Strong stations are handled by the IF gain back-off in main.c. */
     s->lna_gr = 0;
+    s->pga_boost = 1;
     s->rf_gain = 30;                                  /* see main.c: 40 clipped on the bench */
     s->agc_mode = AGC_MEDIUM; s->agc_lim = 70; s->agc_gain = 60;
     s->nb_thresh = 10; s->nb_config = 1;
@@ -198,6 +199,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->am_alt_hi, 100, 8000);
     if (s->am_alt_hi <= s->am_alt_lo + 50) s->am_alt_hi = (int16_t)(s->am_alt_lo + 50);
     s->enc1_rev &= 1; s->enc2_rev &= 1; s->vbat_low &= 1; s->ant_hiz &= 1; s->preamp &= 1;
+    s->pga_boost &= 1;
     CLAMP(s->att_db, 0, 30);
     CLAMP(s->rf_gain, 0, 60);                         /* 60 = AGC */
     CLAMP(s->lna_gr, 0, 2); s->mix_gr &= 1; s->usb_audio &= 1;

@@ -14,7 +14,7 @@ void codec_init(void);
 /* 0..63: speaker/headphone volume (0x3f = +6 dB, 0x39 = 0 dB, 0 = -57 dB) */
 void codec_set_volume(uint8_t vol);
 /* IQ input PGA 0..63 (0x10 = 0 dB, 0 = -12 dB stock default) */
-void codec_set_iq_gain(uint8_t pga);
+void codec_set_iq_gain(uint8_t pga, bool boost);
 void codec_mute(bool on);
 /* Audio output (stock 0x08008ffc, manual 6.9). Stock leaves jack detection on
  * (R9 = 0x050) but writes the same output set for both jack states into R13
