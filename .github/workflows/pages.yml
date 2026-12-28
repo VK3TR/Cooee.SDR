@@ -1,11 +1,12 @@
-# GitHub Pages: the browser pages in web/ (firmware update and screen mirror), published at
+# GitHub Pages: the browser pages in web/ (firmware update and screen mirror, with the screen
+# page's FreeDV decoder rade.wasm and its licences), published at
 # https://vk3tr.github.io/Cooee.SDR/flash.html and https://vk3tr.github.io/Cooee.SDR/
 name: Pages
 
 on:
   push:
     branches: [main]
-    paths: ['web/*.html', '.github/workflows/pages.yml']
+    paths: ['web/*.html', 'web/rade.wasm', 'web/rade-LICENSES.txt', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
       - name: Collect the pages
         run: |
           mkdir _site
-          cp web/flash.html web/index.html _site/
+          cp web/flash.html web/index.html web/rade.wasm web/rade-LICENSES.txt _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

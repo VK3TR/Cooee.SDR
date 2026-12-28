@@ -4,7 +4,9 @@
 # Needs Emscripten (emsdk; tested with emcc 7.0.5), cmake, git and network access (rade_c's
 # build downloads the Opus 1.6.1 release and checks its SHA-256). Usage:
 #   . ~/emsdk/emsdk_env.sh && tools/rade_web/build.sh [work-dir]
-# rade_c is pinned below; a newer commit needs the web page tested again.
+# rade_c is pinned below; a newer commit needs the web page tested again. web/rade.wasm is
+# committed (GitHub Pages serves it beside index.html) with its notices in web/rade-LICENSES.txt:
+# update that file too when the pinned versions change.
 set -eu
 RADE_URL=https://github.com/freedv/rade_c.git
 RADE_COMMIT=e60b1b3
