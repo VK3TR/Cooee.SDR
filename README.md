@@ -113,7 +113,12 @@ on air. `docs/ROADMAP.md` has the full status.
   running; the waterfall scrolls at ~15 rows/s (5 kHz: ~8). The 480 and 960 kHz views
   sweep the tuner across 4 or 8 segments: the audio is muted, decoders pause and the S-meter holds. Hold DSP (0.8 s) to switch noise
   reduction, hold MENU to step to the next colour theme. Hold both knob buttons to reset
-  the settings. With a decoder on, the band buttons go to its usual frequency in the
+  the settings.
+- Volume knob button: a press switches the touch panel off (the screen stays on, a
+  **TOUCH OFF** chip shows) and the next press switches it on again; every power-on starts
+  with touch on, and the web page's clicks still work. Hold it for 1 s to step the audio
+  output: speaker, both, headphones (a **SPK+HP** or **HP** chip shows when not the
+  speaker). Settings save themselves a few seconds after a change. With a decoder on, the band buttons go to its usual frequency in the
   band.
 - Tap to tune lands on the signal: when there is a signal within 6 columns of the finger
   (about 630 Hz in the 20 / 10 / 5 kHz views), the dial goes to it. AM and SAM tune to the carrier (nearest kHz), NFM to its centre,

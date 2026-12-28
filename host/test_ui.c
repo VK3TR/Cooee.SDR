@@ -433,6 +433,37 @@ int main(void)
         ui_encoders(0, 1); CHECK(S.decoder == DEC_CW, "volume knob from M17: CW (%d)", S.decoder);
         NAV(4); DECB(0); S.decoder = d0; S.mode = m0;
     }
+    {   /* volume-knob button: short = touch panel off/on (screen stays on), long = output SPK -> BOTH -> HP */
+        #define CHIPPX(c) ({ int n_ = 0; for (int y = 46; y < 62; ++y) for (int x = 52; x < 330; ++x) n_ += PX(x, y) == (c); n_; })
+        const uint8_t o0 = S.out, q0 = S.sql_on; S.sql_on = 0; S.out = OUT_SPK;
+        ui_full_redraw(); ui_draw();
+        const int amb0 = CHIPPX(THEMES[S.theme].amber), acc0 = CHIPPX(THEMES[S.theme].acc);
+        CHECK(!ui_touch_off() && !ui_in_menu(), "touch on at the start, main screen");
+        ui_knob_button(2, UIB_SHORT); ui_draw();
+        CHECK(ui_touch_off(), "short press: touch off");
+        CHECK(CHIPPX(THEMES[S.theme].amber) > amb0 + 50, "TOUCH OFF chip shown (amber %d, was %d)", CHIPPX(THEMES[S.theme].amber), amb0);
+        ppm("main_touch_off");
+        ui_knob_button(2, UIB_SHORT); ui_draw();
+        CHECK(!ui_touch_off() && CHIPPX(THEMES[S.theme].amber) == amb0, "short press again: touch on, chip gone");
+        static const uint8_t WANT[] = { OUT_BOTH, OUT_HP, OUT_SPK, OUT_BOTH };
+        for (int k = 0; k < 4; ++k) {
+            ui_action_t r = ui_knob_button(2, UIB_LONG);
+            CHECK(S.out == WANT[k] && r.kind == UIA_NONE && !ui_touch_off(), "long press %d: output %d, want %d", k + 1, S.out, WANT[k]);
+        }
+        ui_draw(); CHECK(CHIPPX(THEMES[S.theme].acc) > acc0 + 50, "SPK+HP chip shown"); ppm("main_out_both");
+        ui_knob_button(2, UIB_LONG); ui_knob_button(2, UIB_LONG); ui_draw();
+        CHECK(S.out == OUT_SPK && CHIPPX(THEMES[S.theme].acc) == acc0, "back to the speaker: no output chip");
+        /* the web page's taps still arrive while touch is off: a tap on TOUCH OFF turns it on */
+        ui_knob_button(2, UIB_SHORT); ui_draw();
+        int cx = -1;
+        for (int x = 52; x < 330 && cx < 0; ++x) if (PX(x, 47) == THEMES[S.theme].amber) cx = x + 10;
+        CHECK(cx > 0, "TOUCH OFF chip found");
+        if (cx > 0) { tapxy(cx, 54); }
+        CHECK(!ui_touch_off(), "a tap on TOUCH OFF (web page): touch on");
+        /* in a menu a press still only leaves it */
+        NAV(1); ui_knob_button(2, UIB_SHORT); CHECK(!ui_in_menu() && !ui_touch_off(), "in MODE: a press leaves, touch stays on");
+        S.out = o0; S.sql_on = q0; ui_full_redraw(); ui_draw();
+    }
     {   /* on the main screen the tuning knob's button steps through all ten and wraps */
         ui_knob_button(1, UIB_SHORT); CHECK(!ui_in_menu(), "knob press leaves MODE");
         const uint8_t i0 = S.step_i;

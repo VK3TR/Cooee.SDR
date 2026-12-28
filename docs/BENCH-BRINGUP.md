@@ -130,7 +130,7 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | Tuning knob | Tune by the step; fast turns ×10. On a screen: as the knob rail says (MENU/DSP: the row; BAND: tabs and memory pages; FILTER: low edge) |
 | Volume knob | Volume. On a screen: as the knob rail says (MENU/DSP: the selected row's value; FILTER: high edge; DECODE: steps the decoders) |
 | Tuning-knob button short / long | Next tuning step (10, 100, 500, 1k, 5k, 9k, 10k, 12.5k, 25k, 100k Hz) / AM → USB → LSB |
-| Volume-knob button short / long | Output SPK → HP → BOTH / save settings now |
+| Volume-knob button short / long | Touch panel off / on (screen stays on; TOUCH OFF chip) / output SPK → BOTH → HP (chip SPK+HP or HP) |
 | Both knob buttons held | Reset all settings to defaults (manual §6.1) |
 | Any knob button on a screen | Back to the main screen |
 | Rail button tap | Open that screen; tap again for the main screen |

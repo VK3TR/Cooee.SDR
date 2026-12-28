@@ -3442,7 +3442,7 @@ static void ui_task(void *arg)
                 }
                 else { ui_touch_second(false, 0, 0); do_action(ui_touch(vx, vy, vdown)); }
             }
-            else if (tid && !(s_emi & 1u) && !lcd_off) {   /* screen off: the chip hibernates */
+            else if (tid && !(s_emi & 1u) && !lcd_off && !ui_touch_off()) {   /* screen off: the chip hibernates; touch off (volume knob): ignored */
                 static int up_polls, held; static bool was_down;
                 bool raw = ft6x36_poll(&tp);
                 int tx = tp.x, ty = tp.y;                 /* MENU > Touch > Touch calibration */

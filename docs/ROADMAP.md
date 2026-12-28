@@ -145,6 +145,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Crash/hang recovery: fault capture to backup registers, IWDG ~8 s, reset cause in the log
 
 ## M7 — UI
+- ✅ Volume knob button: press = touch panel off/on (screen on, TOUCH OFF chip, not saved),
+  hold = output speaker → both → headphones (SPK+HP / HP chip); replaces press = output,
+  hold = save now. Host-tested (test_ui); not yet on the radio
 - ✅ Own layout (2026-12-22, replaces the stock-style screens): navigation rail (BAND,
   MODE, FILTER, DSP, DECODE, MENU), knob rail, header with frequency, S-meter + SNR and
   chips; BAND with amateur/broadcast tabs and 64 memories, MODE with the tuning step,
