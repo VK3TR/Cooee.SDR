@@ -25,8 +25,9 @@ typedef struct {
 #define MAP_RAM __attribute__((section(".d3_ram")))
 #define STRIP 16
 MAP_RAM static uint8_t s_fb[STRIP + 1][WM_W];       /* + 1: the row below the strip, for the borders */
-/* The store: WM_MAX_SPOTS packed records, a heap block while open (wm_open), 17 KB
- * (FT8 takes 320 of the 355 KB heap). call: up to 12 characters, 6 bits each (0 end,
+/* The store: up to WM_MAX_SPOTS packed records, a heap block while open (wm_open), 17 KB;
+ * with less heap free half as many, down to WM_MIN_SPOTS (FT8 takes 320 of the 355 KB heap,
+ * and USB audio 22 KB more: the decoder comes first, the store takes what is left). call: up to 12 characters, 6 bits each (0 end,
  * 1-10 digits, 11-36 letters, 37 '/', 38 other); loc: the locator's indexes in 25 bits
  * and the SNR + 64 in the top 7; t: UTC seconds. All bytes: no padding. */
 typedef struct { uint8_t call[9], loc[4], t[4]; } rec_t;
@@ -35,7 +36,7 @@ MAP_RAM static spot_t s_vis[WM_MAP_SPOTS];      /* the newest spots, unpacked, n
 static int s_nshow;
 static int s_y0, s_rows;                        /* the strip being rendered: map rows */
 static uint8_t *row(int y) { return y >= s_y0 && y < s_y0 + s_rows ? s_fb[y - s_y0] : NULL; }
-static int  s_n;
+static int  s_n, s_cap;                         /* spots kept, and room for (0: closed) */
 static bool s_home_ok, s_zoom;
 static float s_home_lat, s_home_lon;
 static const wm_mark_t *s_marks;
@@ -65,10 +66,12 @@ int  wm_spots(void) { return s_n; }
 void wm_clear(void) { s_n = 0; }
 bool wm_open(void)
 {
-    if (!s_rec) { s_rec = malloc(WM_MAX_SPOTS * sizeof *s_rec); s_n = 0; }
+    for (int c = WM_MAX_SPOTS; !s_rec && c >= WM_MIN_SPOTS; c /= 2)
+        if ((s_rec = malloc((size_t)c * sizeof *s_rec)) != NULL) { s_cap = c; s_n = 0; }
     return s_rec != NULL;
 }
-void wm_close(void) { free(s_rec); s_rec = NULL; s_n = 0; s_nshow = 0; }
+void wm_close(void) { free(s_rec); s_rec = NULL; s_n = 0; s_cap = 0; s_nshow = 0; }
+int  wm_capacity(void) { return s_cap; }
 bool wm_is_open(void) { return s_rec != NULL; }
 int  wm_shown(void) { return s_nshow; }
 
@@ -204,7 +207,7 @@ static bool add_spot(const char *call, const char *loc, float snr_db, int64_t t_
     while (i < s_n && memcmp(s_rec[i].call, pc, 9)) ++i;
     if (i == s_n) {
         if (!loc) return false;                         /* a call not yet placed, no locator */
-        if (s_n < WM_MAX_SPOTS) i = s_n++;
+        if (s_n < s_cap) i = s_n++;
         else { i = 0; for (int k = 1; k < s_n; ++k) if (rec_t_s(k) < rec_t_s(i)) i = k; }   /* the oldest goes */
         memset(&s_rec[i], 0, sizeof s_rec[i]);
         memcpy(s_rec[i].call, pc, 9);

@@ -90,6 +90,11 @@ static bool at_(double lat, double lon, int c, int x0, int y0, int w, int h)
     return hits >= 5;
 }
 
+/* malloc with a short heap on demand: blocks over g_malloc_max fail (0: no limit) */
+static size_t g_malloc_max;
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n) { return g_malloc_max && n > g_malloc_max ? NULL : __real_malloc(n); }
+
 int main(void)
 {
     settings_defaults(&S);
@@ -1340,6 +1345,17 @@ int main(void)
         ui_full_redraw(); CHECK(wm_shown() == WM_MAP_SPOTS, "still %d drawn", WM_MAP_SPOTS);
         ui_spot_store(false); CHECK(!wm_is_open() && wm_spots() == 0, "store closed: no spots");
         ui_spot_store(true); CHECK(wm_is_open(), "store open again");
+        CHECK(wm_capacity() == WM_MAX_SPOTS, "room for %d (%d)", WM_MAX_SPOTS, wm_capacity());
+        /* a short heap (FT8 with USB audio on leaves about 15 KB): fewer spots, not none */
+        ui_spot_store(false); g_malloc_max = 15000; ui_spot_store(true);
+        CHECK(wm_is_open() && wm_capacity() == WM_MAX_SPOTS / 2, "15 KB free: room for %d (%d)", WM_MAX_SPOTS / 2, wm_capacity());
+        for (int i = 0; i < 600; ++i) { CALL(i); snprintf(m, sizeof m, "CQ %s %c%c55", call, 'A' + i % 18, 'D' + i % 4 * 3); ui_ft8_spot(m, -10, t + 3000000 + i * 1000); }
+        CHECK(wm_spots() == WM_MAX_SPOTS / 2, "600 calls in the half store: %d kept (%d)", WM_MAX_SPOTS / 2, wm_spots());
+        ui_spot_store(false); g_malloc_max = 2200; ui_spot_store(true);
+        CHECK(wm_is_open() && wm_capacity() == WM_MIN_SPOTS, "2.2 KB free: the smallest store, %d (%d)", WM_MIN_SPOTS, wm_capacity());
+        ui_spot_store(false); g_malloc_max = 100; ui_spot_store(true);
+        CHECK(!wm_is_open() && wm_capacity() == 0, "no room: no store (the decoder still runs)");
+        g_malloc_max = 0; ui_spot_store(true);
         #undef CALL
         #undef SQLAT
         #undef SQLON

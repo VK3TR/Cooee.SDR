@@ -2072,7 +2072,7 @@ static void start_decoder(int dec)
     free(s_rtty); s_rtty = NULL;
     free(s_ncdxf); s_ncdxf = NULL;
     dec_scratch_clear();                             /* FT8/FT4 and WSPR share it: all stopped above */
-    ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);   /* the map's spots: heap, only while they decode */
+    ui_spot_store(false);                            /* the map's spots: opened after the decoder, below */
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;
     {   /* FT8/FT4 time budget (soft: no new pass or AP try after it). 1.8 s found no more decodes than
@@ -2159,6 +2159,10 @@ static void start_decoder(int dec)
     if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
     /* every decoder but FT8/FT4/WSPR (their results come through s_decq) sends results this way */
     if (dec != DEC_OFF && dec != DEC_FT8 && dec != DEC_FT4 && dec != DEC_WSPR) dfr_alloc();
+    /* The map's spot store (heap, only while a spot decoder runs) after the decoder: FT8 needs about
+     * 328 KB in one piece, and with USB audio on (22 KB) the store's 17 KB taken first left it short
+     * (radio, 2026-12-28: 324,168 B free in one piece). The store takes what is left (wm_open). */
+    ui_spot_store(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF);
     s_strm_dec = dec;
     ring_loss_clear();
     iq_unlock();

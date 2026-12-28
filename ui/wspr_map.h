@@ -11,7 +11,7 @@
  * A drag moves the zoomed view (wm_drag); a tap there goes back to the world.
  *
  * A strip at the bottom (WM_STRIP_H) says what is shown. Spots are kept per call sign
- * (the newest decode wins), at most WM_MAX_SPOTS (the oldest goes), and drop off
+ * (the newest decode wins), at most WM_MAX_SPOTS (fewer when the heap is short; the oldest goes), and drop off
  * WM_KEEP_MS after their last decode; the map shows the WM_MAP_SPOTS newest. The store
  * (17 KB: 17-byte packed records) is a heap block, taken by wm_open() while a spot decoder runs and given back
  * by wm_close(); closed, spots are not kept. Countries: Natural Earth 1:110m (ui/world_map_gen.c).
@@ -28,6 +28,7 @@
 #define WM_AZ_MAX     284                    /* the azimuth map: at most this square */
 #define WM_STRIP_H    14
 #define WM_MAX_SPOTS  1024                   /* kept */
+#define WM_MIN_SPOTS  128                    /* kept at least, when the heap is short (wm_open halves down to it) */
 #define WM_MAP_SPOTS  64                     /* drawn: the newest */
 #define WM_KEEP_MS    (60LL * 60 * 1000)     /* one hour (30 WSPR slots) */
 #define WM_LAT_TOP    80                     /* world view: field rows Q .. D */
@@ -53,6 +54,7 @@ bool wm_set_marks(const wm_mark_t *m, int n);
 bool wm_open(void);                          /* the store from the heap (keeps it if open); false: no memory */
 void wm_close(void);                         /* give the store back; no spots */
 bool wm_is_open(void);
+int  wm_capacity(void);                      /* spots the open store has room for (0: closed) */
 int  wm_shown(void);                         /* spots drawn at the last wm_draw */
 int  wm_spots(void);
 /* home locator ("" or invalid: none) and the label for it in the zoomed view */

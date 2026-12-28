@@ -71,6 +71,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   ITCM: heap 361 KB
 - ✅ USB audio rings on the heap only while USB audio is on (DL8LDN): heap 377 KB, FT8
   starts with 32 KB to spare (2026-12-24)
+- ✅ FT8 with USB audio on: the map's spot store (17 KB) was opened before the decoder and left
+  FT8 3.5 KB short with the 22 KB USB audio rings (radio 2026-12-28: "start failed (heap)", no
+  decodes, no message on screen). The store now opens after the decoder and takes what is left
+  (1024 spots, or 512/256/128 when short). Host-tested; on the radio to check
 - ✅ USB audio fill control (DL8LDN): no more short packets before each SAI block (were
   15-17/s I/Q, 59-71/s audio); 0 under / 0 over on the bench (2026-12-24)
 - ✅ MENU > Radio / System: LNA/MIX GR, RF gain, preamp, ATT, antenna, F-correct, encoder reverse, Vbat
