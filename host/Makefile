@@ -236,6 +236,7 @@ test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo te
 	./test_mirror
 	node ../web/test_proto.js mirror_stream.bin mirror_expect.rgb565
 	node ../web/test_flash.js
+	node ../web/test_freedv.js
 	./test_settings
 	./test_console
 	./test_input
