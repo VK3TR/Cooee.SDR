@@ -318,13 +318,13 @@ int main(void)
     CAT(MENU_DISPLAY);
     {   /* Font: a tap toggles Default <-> Cooee; the main screen redraws in it */
         uint8_t f0 = S.font;
-        ROWT(5); CHECK(S.font == GFX_FONT_COOEE && ui_in_menu(), "Font row: Cooee (%d)", S.font);
+        ROWT(4); CHECK(S.font == GFX_FONT_COOEE && ui_in_menu(), "Font row: Cooee (%d)", S.font);
         ui_draw(); CHECK(gfx_font_get() == GFX_FONT_COOEE, "the Cooee glyphs in use");
         CHECK(gfx_font(&font_med) != &font_med && gfx_font(&font_med)->w == font_med.w && gfx_font(&font_med)->h == font_med.h,
               "Cooee font_med: other glyphs, same cell");
         ui_draw(); ppm("menu_cooee");
         NAV(5); ui_draw(); ui_draw(); ppm("main_cooee");
-        NAV(5); ROWT(5); ui_draw();
+        NAV(5); ROWT(4); ui_draw();
         CHECK(S.font == GFX_FONT_DEFAULT && gfx_font_get() == GFX_FONT_DEFAULT && gfx_font(&font_med) == &font_med, "Font row again: Default");
         S.font = GFX_FONT_COOEE; ui_draw(); ui_splash_show(); ppm("splash_cooee"); ui_splash_end();
         S.font = f0; ui_draw(); ui_splash_show(); ppm("splash"); ui_splash_end(); ui_draw();
@@ -390,6 +390,14 @@ int main(void)
         CHECK(d.kind == UIA_TOUCH_CAL && ui_in_menu() && !ui_touch_raw() && S.tc_kx > 4500 && S.tc_kx < 4600,
               "Done: saved (action %d), back to MENU, kx %d", d.kind, S.tc_kx);
         CAT(MENU_DISPLAY); ui_draw(); ppm("menu_display");
+        {   /* one Brightness row first, then Dim after (the old min/max pair is gone) */
+            const uint8_t b0 = S.bright_max, m0 = S.bright_min, r0 = S.reduce_time;
+            ROWT(0); ui_encoders(0, 1);
+            CHECK(S.bright_max == b0 + 1 && S.bright_min == m0, "row 0 = Brightness: %d -> %d", b0, S.bright_max);
+            ROWT(1); ui_encoders(0, 1);
+            CHECK(S.reduce_time == r0 + 5 && S.bright_max == b0 + 1, "row 1 = Dim after: %d -> %d", r0, S.reduce_time);
+            S.bright_max = b0; S.reduce_time = r0; ui_draw();
+        }
         S.tc_kx = S.tc_ky = 4096; S.tc_ox = S.tc_oy = 0;
     }
     CAT(MENU_DECODERS);

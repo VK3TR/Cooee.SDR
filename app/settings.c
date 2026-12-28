@@ -148,6 +148,12 @@ void settings_m17_rule(settings_t *s, const settings_t *prev)
     else s->mode = DM_NFM;
 }
 
+uint8_t settings_dim_level(const settings_t *s)
+{
+    const unsigned d = (unsigned)s->bright_max * 2u / 5u;
+    return (uint8_t)(d < 1u ? 1u : d);
+}
+
 void settings_sanitize(settings_t *s)
 {
     CLAMP(s->freq_hz, 50000u, 2000000000u);

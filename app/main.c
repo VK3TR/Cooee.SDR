@@ -3487,7 +3487,7 @@ static void ui_task(void *arg)
         if (!lcd_off && !(s_emi & 32u)) {
             uint32_t idle_s = (now_ms - last_activity) / 1000u;
             uint8_t b = s_set.bright_max;
-            if (s_set.reduce_time && idle_s >= s_set.reduce_time) b = s_set.bright_min;
+            if (s_set.reduce_time && idle_s >= s_set.reduce_time) b = settings_dim_level(&s_set);
             if (s_set.lcd_sleep && s_set.sleep_time && idle_s >= s_set.sleep_time) b = 0;
             static uint8_t b_prev = 255;
             if (b != b_prev) { lcd_backlight(b); b_prev = b; }

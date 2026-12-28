@@ -138,7 +138,8 @@ on air. `docs/ROADMAP.md` has the full status.
 - Haptic feedback (MENU > System): an audio click, a screen flash, or both, for each
   tap. MENU > Touch: a touch filter against false touches (40, 60 or 80 ms) and touch
   calibration.
-- Backlight brightness, dimming and sleep timers. The backlight dims at 1 kHz (stock:
+- Backlight brightness (MENU > Display > Brightness), dimming and sleep timers: after
+  **Dim after** the backlight goes down to 40 % of the brightness. The backlight dims at 1 kHz (stock:
   62.5 kHz, which put lines and spurs into the receiver on LF and 160 m); at brightness 100
   it is on steadily, the quietest setting. Battery percentage; tap the battery to see the
   voltage for 2 s.

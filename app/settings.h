@@ -83,7 +83,8 @@ typedef struct {
     uint8_t  wfm_stereo;
     uint8_t  notch_on; uint16_t notch_hz;
     /* VISUAL menu */
-    uint8_t  bright_min, bright_max;         /* % */
+    uint8_t  bright_min, bright_max;         /* %; bright_max is MENU > Display > Brightness; bright_min is no longer
+                                              * used (the dimmed level is settings_dim_level()), kept for the layout */
     uint8_t  reduce_time, sleep_time;        /* s / min, 0 = off */
     uint8_t  lcd_sleep;
     uint8_t  fft_ave, fft_scale, fft_color;
@@ -202,6 +203,8 @@ void     settings_defaults(settings_t *s);
 int      settings_mem_page(settings_t *s, unsigned first, int dec);
 /* clamp every field to its legal range (after load, and after UI edits) */
 void     settings_sanitize(settings_t *s);
+/* The backlight after "Dim after": 40 % of the brightness, at least 1 % (the defaults' 50 -> 20 %). */
+uint8_t  settings_dim_level(const settings_t *s);
 /* M17 is a mode on the MODE screen, kept as mode NFM with decoder DEC_M17. A mode change away from
  * NFM leaves it (decoder off); M17 chosen another way (console `dec m17`, a record from before the
  * MODE tile) brings NFM. prev: the settings before the change, or NULL (at load). */

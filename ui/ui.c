@@ -217,8 +217,7 @@ static const row_t R_RADIO[] = {
     ROW("Freq correction", T_INT, 4, fcorr_hz, -20000, 20000, 1, NULL, "ppm", 0),
 };
 static const row_t R_DISPLAY[] = {
-    ROW("Brightness min", T_INT, 1, bright_min, 1, 100, 1, NULL, "", 0),
-    ROW("Brightness max", T_INT, 1, bright_max, 1, 100, 1, NULL, "", 0),
+    ROW("Brightness", T_INT, 1, bright_max, 1, 100, 1, NULL, "%", 0),   /* dims to 40 % of it (settings_dim_level) */
     ROW("Dim after", T_INT, 1, reduce_time, 0, 240, 5, NULL, "s", 0),
     ROW("Sleep after", T_INT, 1, sleep_time, 0, 240, 5, NULL, "s", 0),
     TOG("LCD sleep", lcd_sleep),

@@ -30,7 +30,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Touch: FocalTech FT6236/FT6336U @0x38 identified from stock; init, rotation mapping,
   jitter filter as stock; bench: coordinates correct
 - ✅ Backlight TIM4 CH3 (62.5 kHz as stock, 1 kHz since 2026-12-26, issue #18); MENU > Display
-  brightness min/max, dim/sleep timers
+  brightness (one setting since 2026-12-28; dims to 40 % of it), dim/sleep timers
 - ✅ Encoders + knob buttons (ADC ladder on PA1, bench-verified), encoder reverse from settings
 - ✅ Power button: short = display off/on, hold = save settings + power off as stock: MCU Standby,
   woken by the button (bench 2026-12-14; releasing PC6 alone left the CPU running on the battery)

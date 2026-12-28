@@ -35,6 +35,13 @@ int main(void)
         settings_defaults(&a); a.mode = DM_USB; a.decoder = DEC_FT8; p = a; a.mode = DM_LSB; settings_m17_rule(&a, &p);
         CHECK(a.mode == DM_LSB && a.decoder == DEC_FT8, "other decoders are left alone");
     }
+    {   /* one Brightness: the dimmed level follows it */
+        settings_t a; settings_defaults(&a);
+        CHECK(settings_dim_level(&a) == 20, "default 50 %% dims to 20 %% (%d)", settings_dim_level(&a));
+        a.bright_max = 100; CHECK(settings_dim_level(&a) == 40, "100 %% dims to 40 %%");
+        a.bright_max = 1;   CHECK(settings_dim_level(&a) == 1, "1 %% dims to 1 %% (never off)");
+        a.bright_max = 80; a.bright_min = 5; CHECK(settings_dim_level(&a) == 32, "the old minimum is not used (%d)", settings_dim_level(&a));
+    }
     memset(fram, 0xff, sizeof fram);
     CHECK(settings_load(&s, rd) == SET_BLANK, "blank FF");
     memset(fram, 0x00, sizeof fram);
