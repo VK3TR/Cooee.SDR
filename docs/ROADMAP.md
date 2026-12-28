@@ -144,6 +144,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   serves it beside the page
 - ✅ FRAM settings + 64 BAND memories (4 pages of 16; older records load unchanged) (bench: save/load across reboot)
 - ✅ RTC on LSE (bench: keeps time across reboots); battery % (divider 1:2, confirmed by the schematic)
+- ✅ Clock after a loss of supply (battery out, 2026-12-28): the RTC came back "set" but wrong and
+  FT8 decoded nothing, silently. A power-on/brown-out reset that is not a Standby exit now marks
+  the RTC's time doubtful: boot log and decode lines ask for a sync; any sync clears it.
+  Host-tested (test_clock_trust); 🔶 on the radio: a battery-out start
 - ✅ RTC drift learnt against the TCXO (2 h windows, RTC_CALR trim kept in the settings, 2026-12-26);
   main() zeroes D2/D3 SRAM statics at boot as it does AXI SRAM. 🔶 drift trim on the radio over hours
 - ✅ Crash/hang recovery: fault capture to backup registers, IWDG ~8 s, reset cause in the log

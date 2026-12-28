@@ -105,6 +105,8 @@ test_stations: test_stations.c ../ui/stations.c ../ui/stations_gen.c ../ui/stati
 
 test_dec_scratch: test_dec_scratch.c ../decoders/dec_scratch.c ../decoders/dec_scratch.h $(FTX_SRC) $(WSPR_SRC)
 	$(CC) $(CFLAGS) test_dec_scratch.c ../decoders/dec_scratch.c $(FTX_SRC) $(WSPR_SRC) $(FT8_SRC) -lm -o $@
+test_clock_trust: test_clock_trust.c ../app/clock_trust.h
+	$(CC) $(CFLAGS) -I../app test_clock_trust.c -o $@
 test_rtc_calc: test_rtc_calc.c ../hal/rtc_calc.h
 	$(CC) $(CFLAGS) -I../hal test_rtc_calc.c -o $@
 test_task_name: test_task_name.c ../hal/task_name.h
@@ -255,7 +257,7 @@ test_mesh: test_mesh.c $(MESH_SRC) $(MESH_H)
 test_mesh_asan: test_mesh.c $(MESH_SRC) $(MESH_H)
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) test_mesh.c $(MESH_SRC) -lm -o $@
-test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
 	./test_band_plan
 	./test_battery
 	./test_cat
@@ -287,6 +289,7 @@ test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo te
 	./test_wwv
 	./test_rtc_drift
 	./test_rtc_calc
+	./test_clock_trust
 	./test_dec_scratch
 	./test_task_name
 	./test_msg_ring

@@ -20,6 +20,7 @@
 #include "frontend.h"
 #include "rx_chain.h"
 #include "audio_out.h"
+#include "clock_trust.h"
 #include "ftx_rx.h"
 #include "dec_scratch.h"
 #include "cw_rx.h"
@@ -184,6 +185,7 @@ static int eff_gain(void)
 static char s_boot_fram[120], s_boot_clock[80];
 static char s_boot_touch[112];            /* the touch-controller boot line, for status */
 static bool s_clock_set;               /* UTC came from the RTC, HARD > Set Clock or `make settime` */
+static bool s_clock_doubt;             /* from the RTC after a loss of supply: may be off until synced (clock_trust.h) */
 static uint32_t s_rtc_synced_at;       /* board_millis() of the last FT8 write-back check, 0 = never */
 
 void app_tick_1khz(void) { utc_tick_1khz(); }
@@ -1929,7 +1931,7 @@ static void on_wwv_time(const wwv_time_t *t, void *u)
         snprintf(line, sizeof line, "clock corrected by %+lld ms (WWV)", (long long)-off);
     } else snprintf(line, sizeof line, "clock right to %lld ms (WWV)", (long long)off);
     const bool rtc = rtc_write_ms(truth);
-    s_clock_set = true;
+    s_clock_set = true; s_clock_doubt = false;
     ui_decode_line(line);
     rtt_printf("%s, path delay %.0f ms%s\n", line, delay, rtc ? ", RTC updated" : "");
 }
@@ -2028,7 +2030,14 @@ static void rds_clock_poll(void)
 /* FT8/FT4/WSPR decode only within about 2 s (FT4: 1 s) of the right time */
 static void clock_warning(int dec)
 {
-    if (s_clock_set || !(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF)) return;
+    if (!(dec == DEC_FT8 || dec == DEC_FT4 || dec == DEC_WSPR || dec == DEC_NCDXF)) return;
+    if (s_clock_set && s_clock_doubt) {                /* the battery was out: the RTC may have stopped */
+        ui_decode_line("Clock may be off (power was lost): sync it");
+        ui_decode_line("Web page: Sync time; USB: make settime");
+        rtt_printf("decoder: the clock came from the RTC after a loss of supply and may be off; sync it\n");
+        return;
+    }
+    if (s_clock_set) return;
     ui_decode_line("Clock not set: no decodes until it is right");
     ui_decode_line("Set it: make settime (USB) or HARD > Set Clock");
     rtt_printf("decoder: the clock is not set; FT8/FT4/WSPR need UTC to within ~1-2 s (make settime)\n");
@@ -2280,6 +2289,7 @@ static void save_settings(const char *why)
 static void rtc_from_timesync(void)
 {
     const uint32_t now = board_millis();
+    if (utc_slew_pending() == 0) s_clock_doubt = false;   /* locked and settled: the decodes vouch for the clock */
     if (!rtc_ok() || utc_slew_pending() != 0) return;
     if (s_rtc_synced_at && now - s_rtc_synced_at < 10u * 60u * 1000u) return;
     s_rtc_synced_at = now ? now : 1u;
@@ -2502,7 +2512,7 @@ static void do_action(ui_action_t a)
     case UIA_SET_CLOCK: {
         const int64_t DAY = 86400000;
         int64_t now = utc_now_ms(), t = now - now % DAY + (int64_t)a.arg * 1000;
-        utc_set_ms(t); rtc_write_ms(t); s_clock_set = true;
+        utc_set_ms(t); rtc_write_ms(t); s_clock_set = true; s_clock_doubt = false;
         rtt_printf("clock set from HARD > Set Clock\n");
         break; }
     case UIA_SET_GRID: {
@@ -2622,7 +2632,7 @@ static void audio_to_scale(float *cols)
 static void set_clock_from(int64_t t, const char *src)
 {
     const int64_t DAY = 86400000, now = utc_now_ms();
-    utc_set_ms(t); s_clock_set = true;         /* applied at the next 1 kHz tick: write t, not utc_now_ms() */
+    utc_set_ms(t); s_clock_set = true; s_clock_doubt = false;   /* applied at the next 1 kHz tick: write t, not utc_now_ms() */
     bool r = rtc_write_ms(t);
     const int64_t off = now - t;               /* newlib-nano printf: no %lld; a date change is days off */
     if (off > DAY || off < -DAY) rtt_printf("clock and date set from %s (was %+ld days off)%s\n", src, (long)(off / DAY), r ? ", RTC updated" : ", no RTC");
@@ -2948,7 +2958,13 @@ int main(void)
     /* clock from the RTC (stock keeps it on LSE + backup battery) */
     bool rtc = rtc_start();
     int64_t t_rtc;
-    if (rtc && rtc_read_ms(&t_rtc)) { utc_set_ms(t_rtc); s_clock_set = true; snprintf(s_boot_clock, sizeof s_boot_clock, "clock: from RTC"); }
+    bool power_reset, from_standby;
+    board_boot_kind(&power_reset, &from_standby);
+    const clock_trust_t ct = clock_trust_at_boot(rtc && rtc_read_ms(&t_rtc), power_reset, from_standby);
+    if (ct != CLOCK_UNSET) {
+        utc_set_ms(t_rtc); s_clock_set = true; s_clock_doubt = ct == CLOCK_RTC_DOUBT;
+        snprintf(s_boot_clock, sizeof s_boot_clock, "clock: from RTC%s", s_clock_doubt ? ", after a loss of supply: it may be off (sync it)" : "");
+    }
     else snprintf(s_boot_clock, sizeof s_boot_clock, "clock: %s (set it with make settime or the CLOCK menu)", rtc ? "RTC not set yet" : "no LSE crystal / RTC");
     rtt_printf("%s\n", s_boot_clock);
 

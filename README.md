@@ -294,6 +294,12 @@ audio, and the speaker mute works.
   clock, or the WWV decoder; an RDS station's clock time sets it if it is not set.
   A firmware update over USB DFU sets the clock back by about 0.2 s; `make flash-dfu` sets
   it from the PC afterwards. `status` shows the RTC against the running clock.
+- After the battery has been taken out, the real-time clock can come back with the wrong
+  time (seen on one radio; FT8 then decoded nothing). The radio cannot tell how far off it
+  is, so it says so: the boot log reads "it may be off", and FT8, FT4, WSPR and NCDXF show
+  "Clock may be off (power was lost): sync it" on the decode lines. Sync time, `make
+  settime`, Set clock, WWV or a locked FT8 time sync clears it. Switching off with the power
+  button does not cause it.
 - The radio learns how fast the real-time clock's crystal runs. While the radio is on,
   it compares the clock with the TCXO for 2 hours. If the clock is more than 0.7 ppm
   out, the radio trims it (RTC calibration, steps of 0.95 ppm) and keeps the trim in

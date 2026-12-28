@@ -113,6 +113,7 @@ void     board_power_off(void);             /* MCU Standby, wake on the power bu
 void     board_standby(void);               /* Standby now, wake-up pin 4 (PC13) armed */
 void     board_off_check(void);             /* boot: a watchdog wake-up after power-off goes back to Standby */
 const char *board_off_report(void);         /* boot log line after a power-off, or NULL */
+void     board_boot_kind(bool *power_reset, bool *from_standby);   /* this boot's reset: power-on/brown-out; out of Standby */
 
 /* ---- DFU bootloader entry (hal/dfu_boot.c) ---- */
 void     dfu_boot_check(void);       /* first thing in main: PA1 held (or dfu_reboot) -> ROM DFU */

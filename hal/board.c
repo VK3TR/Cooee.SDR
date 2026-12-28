@@ -246,8 +246,12 @@ void board_power_off(void)
 
 /* First thing at boot (backup domain access on, clocks at reset state). */
 static char s_off_msg[200];
+static bool s_power_reset, s_from_standby;
 void board_off_check(void)
 {
+    /* for app/clock_trust.h (was the supply lost?), read before fault_report() clears RCC_RSR */
+    s_power_reset = (RCC->RSR & (RCC_RSR_PORRSTF | RCC_RSR_BORRSTF)) != 0;
+    s_from_standby = (PWR->CPUCR & PWR_CPUCR_SBF) != 0;
     if (RTC->BKP8R != OFF_MAGIC) return;
     bool pressed = (GPIOC->IDR >> 13) & 1u;
     if ((RCC->RSR & RCC_RSR_IWDG1RSTF) && !pressed) {
@@ -268,6 +272,7 @@ void board_off_check(void)
                  (unsigned long)RTC->BKP15R);
 }
 const char *board_off_report(void) { return s_off_msg[0] ? s_off_msg : NULL; }
+void board_boot_kind(bool *power_reset, bool *from_standby) { *power_reset = s_power_reset; *from_standby = s_from_standby; }
 void fe_delay_us(uint32_t us) { board_delay_us(us); }
 
 /* ---- MPU + caches ---------------------------------------------------------- */
