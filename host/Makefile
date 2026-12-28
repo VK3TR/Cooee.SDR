@@ -5,6 +5,15 @@ CFLAGS = -O2 -g -std=gnu11 -DCOOEE_NN=1 -DCOOEE_HN=1 -Wall -Wextra -Wno-unused-p
 FT8_SRC = $(FT8)/ft8/constants.c $(FT8)/ft8/crc.c $(FT8)/ft8/decode.c $(FT8)/ft8/encode.c \
           $(FT8)/ft8/ldpc.c $(FT8)/ft8/message.c $(FT8)/ft8/text.c \
           $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
+# Codec 2 (M17 voice): the firmware's subset and flags; its warnings are not ours (-w)
+C2 = ../third_party/codec2/src
+C2_SRC = $(addprefix $(C2)/,codec2.c sine.c quantise.c lpc.c lsp.c phase.c postfilter.c interp.c nlp.c codec2_fft.c \
+         pack.c mbest.c codebook.c codebookd.c codebookge.c codebookjmv.c)
+C2_FLAGS = -D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1600_EN=1 -I$(C2) -I$(FT8)/fft
+libc2_host.a: $(C2_SRC) $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c
+	rm -rf c2_obj && mkdir -p c2_obj
+	for f in $^; do $(CC) -O2 -g -std=gnu11 -w -ffunction-sections -fdata-sections $(C2_FLAGS) -c $$f -o c2_obj/$$(basename $${f%.c}).o || exit 1; done
+	rm -f $@ && ar rcs $@ c2_obj/*.o
 FTX_SRC = ../decoders/ftx_rx.c ../decoders/ftx_dec.c ../decoders/ftx_bb.c
 FW_SRC  = ../dsp/rx_chain.c ../dsp/rds.c $(FTX_SRC)
 
@@ -137,6 +146,9 @@ test_ism: test_ism.c ../decoders/ism_rx.c ../decoders/ism_rx.h
 test_ism_san: test_ism.c ../decoders/ism_rx.c ../decoders/ism_rx.h
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../decoders test_ism.c ../decoders/ism_rx.c -lm -o $@
+test_m17_voice: test_m17_voice.c ../decoders/m17_voice.c ../decoders/m17_voice.h libc2_host.a
+	$(CC) $(CFLAGS) -I$(C2) test_m17_voice.c ../decoders/m17_voice.c libc2_host.a -lm -Wl,--gc-sections -Wl,--wrap=codec2_decode -o $@  # Codec 2 refers to modes not built
+
 test_m17: test_m17.c ../dsp/sonde_iq.c ../decoders/m17_rx.c ../dsp/sonde_iq.h ../decoders/m17_rx.h
 	$(CC) $(CFLAGS) test_m17.c ../dsp/sonde_iq.c ../decoders/m17_rx.c -lm -o $@
 test_pocsag: test_pocsag.c $(POCSAG_SRC) ../dsp/sonde_iq.h ../decoders/pocsag_rx.h
@@ -243,7 +255,7 @@ test_mesh: test_mesh.c $(MESH_SRC) $(MESH_H)
 test_mesh_asan: test_mesh.c $(MESH_SRC) $(MESH_H)
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) test_mesh.c $(MESH_SRC) -lm -o $@
-test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
 	./test_band_plan
 	./test_battery
 	./test_cat
@@ -292,6 +304,7 @@ test: test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo te
 	./test_ism
 	./test_ism_san
 	./test_m17 quick
+	./test_m17_voice
 	./test_sonde_afsk quick
 	./test_deepcw quick
 	./test_rttynn
@@ -364,6 +377,6 @@ m7bench: m7bench/bench.elf test_ftx_sens
 	$(PYTHON) m7bench/m7bench.py m7bench/bench.elf m7bench/bench.bin m7bench/ft4_crowd.f32 ft4
 clean:
 	rm -f m7bench/bench.elf m7bench/bench.bin m7bench/*.f32 test_ftx_sens
-	rm -f test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
-	rm -rf wspr_m7/out horus_m7/out sstv_m7/out pocsag_m7/out ais_m7/out mesh_m7/out
+	rm -f test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_m17_voice libc2_host.a test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
+	rm -rf c2_obj wspr_m7/out horus_m7/out sstv_m7/out pocsag_m7/out ais_m7/out mesh_m7/out
 .PHONY: all test clean wspr_m7 horus_m7 sstv_m7 soak m7bench rs41_san pocsag_san pocsag_m7 ais_m7 mesh_m7 deepcw_m7 rttynn_m7 hn_m7

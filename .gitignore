@@ -21,3 +21,5 @@ host/mirror_stream.bin
 host/mirror_expect.rgb565
 tools/rtty_nn/runs/
 host/rttynn_m7/out/
+host/c2_obj/
+host/libc2_host.a

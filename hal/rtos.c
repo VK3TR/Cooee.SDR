@@ -41,10 +41,14 @@ static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
 
 /* ---- per-task CPU time: cycles between switch-in and switch-out (interrupts inside included) ---- */
-#define CPU_SLOTS 8                 /* ui (the main loop), four added tasks (rtos_task_add), wdog, idle, other */
+#define CPU_SLOTS 9                 /* ui (the main loop), four added tasks (rtos_task_add), one spawned (rtos_task_spawn),
+                                     * wdog, idle, other */
+#define CPU_SPAWN 5
+#define CPU_WDOG  6
+#define CPU_IDLE  7
 static uint32_t s_cpu_at, s_cpu[CPU_SLOTS];
 static TaskHandle_t s_cpu_h[CPU_SLOTS - 1];
-static const char *s_cpu_name[CPU_SLOTS] = { "ui", "-", "-", "-", "-", "wdog", "idle", "other" };
+static const char *s_cpu_name[CPU_SLOTS] = { "ui", "-", "-", "-", "-", "-", "wdog", "idle", "other" };
 void rtos_trace_in(void) { s_cpu_at = DWT->CYCCNT; }
 void rtos_trace_out(void)
 {
@@ -56,7 +60,7 @@ void rtos_trace_out(void)
 /* "main 12.3%, deco 40.1%, ..." since the last call (call every few seconds: 32-bit cycle counts) */
 void rtos_cpu_report(char *out, unsigned n, uint32_t window_ms)
 {
-    if (!s_cpu_h[6]) s_cpu_h[6] = xTaskGetIdleTaskHandle();
+    if (!s_cpu_h[CPU_IDLE]) s_cpu_h[CPU_IDLE] = xTaskGetIdleTaskHandle();
     uint32_t c[CPU_SLOTS];
     taskENTER_CRITICAL();
     for (int i = 0; i < CPU_SLOTS; ++i) { c[i] = s_cpu[i]; s_cpu[i] = 0; }
@@ -175,6 +179,42 @@ void *rtos_task_add(void (*fn)(void *), const char *name, unsigned long prio, vo
     return h;
 }
 
+/* A supervised task made while the scheduler runs (one at a time: M17 voice), with its stack and TCB
+ * from the caller (the heap: held only while the feature runs). Starts unarmed (waiting for work).
+ * NULL if a slot is taken. It runs no sooner than the caller lets it (it is made in a critical
+ * section, with its watchdog slot). */
+void *rtos_task_spawn(void (*fn)(void *), const char *name, unsigned long prio, void *stack, uint32_t stack_bytes,
+                      void *tcb, void *arg, uint32_t limit_ms)
+{
+    TaskHandle_t h = NULL;
+    const bool up = xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED;   /* at boot (the saved decoder): no critical section */
+    if (up) taskENTER_CRITICAL();
+    if (s_wd_n < WD_SLOTS && !s_cpu_h[CPU_SPAWN]) {
+        h = xTaskCreateStatic(fn, name, stack_bytes / sizeof(StackType_t), arg, prio, (StackType_t *)stack, (StaticTask_t *)tcb);
+        wd_register(h, (StaticTask_t *)tcb, name, limit_ms);
+        s_wd[s_wd_n - 1].armed = false;
+        s_cpu_h[CPU_SPAWN] = h; s_cpu_name[CPU_SPAWN] = name;
+    }
+    if (up) taskEXIT_CRITICAL();
+    return h;
+}
+
+/* deletes a spawned task (from another task): out of the watchdog and CPU slots, then gone. Its stack
+ * and TCB may be freed when this returns (a static task deleted by another is not referenced again).
+ * The task must hold no lock: one that only waits for notifications and computes is fine. */
+void rtos_task_remove(void *task)
+{
+    TaskHandle_t h = (TaskHandle_t)task;
+    if (!h) return;
+    const bool up = xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED;
+    if (up) taskENTER_CRITICAL();
+    for (int i = 0; i < s_wd_n; ++i)
+        if (s_wd[i].h == h) { for (int j = i; j + 1 < s_wd_n; ++j) s_wd[j] = s_wd[j + 1]; s_wd_n--; break; }
+    if (s_cpu_h[CPU_SPAWN] == h) { s_cpu_h[CPU_SPAWN] = NULL; s_cpu_name[CPU_SPAWN] = "-"; s_cpu[CPU_SPAWN] = 0; }
+    vTaskDelete(h);
+    if (up) taskEXIT_CRITICAL();
+}
+
 void rtos_systick(void) { if (s_kt_on) NVIC_SetPendingIRQ(KTICK_IRQn); }
 
 void KTICK_IRQHandler(void)
@@ -231,7 +271,7 @@ void rtos_start(void (*fn)(void *), const char *name, unsigned long prio)
     wd_register(s_main, &s_main_tcb, name, 3000u);
     TaskHandle_t wd = xTaskCreateStatic(wd_task, "wdog", sizeof s_wd_stack / sizeof s_wd_stack[0], NULL,
                                         configMAX_PRIORITIES - 1, s_wd_stack, &s_wd_tcb);
-    cpu_slot(0, s_main); cpu_slot(5, wd);
+    cpu_slot(0, s_main); cpu_slot(CPU_WDOG, wd);
     vTaskStartScheduler();
     for (;;) {}                     /* not reached */
 }

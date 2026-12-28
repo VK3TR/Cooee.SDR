@@ -93,6 +93,9 @@ void     rtos_cpu_report(char *out, unsigned n, uint32_t window_ms);   /* per-ta
 void     rtos_wd_arm(bool on);            /* the calling task: supervised (true) or waiting for work */
 void    *rtos_task_add(void (*fn)(void *), const char *name, unsigned long prio, void *stack, uint32_t stack_bytes,
                        void *tcb, uint32_t limit_ms, bool armed);
+void    *rtos_task_spawn(void (*fn)(void *), const char *name, unsigned long prio, void *stack, uint32_t stack_bytes,
+                         void *tcb, void *arg, uint32_t limit_ms);   /* while running; NULL if no slot */
+void     rtos_task_remove(void *task);    /* a spawned task, from another task */
 void     fault_rtos(uint32_t kind, uint32_t a, uint32_t b);
 void     rtos_systick(void);
 void     rtos_start(void (*fn)(void *), const char *name, unsigned long prio);

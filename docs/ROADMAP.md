@@ -91,8 +91,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ APRS (AFSK 1200, Mic-E/compressed/objects/messages), AIS (both channels, NMEA out) and
   SSTV (Robot/Martin/Scottie/PD, picture view): decode on air
 - ✅ M17 phase 1 (receive): LSF callsigns/type/CAN, late join from the LICH, META text,
-  SMS packets; host-tested (spec transmitter, AWGN, +-1 kHz, +-100 ppm). Phase 2:
-  Codec 2 voice. Not yet heard on air
+  SMS packets; host-tested (spec transmitter, AWGN, +-1 kHz, +-100 ppm). Not yet heard on air
+- ✅ M17 phase 2: Codec 2 voice (3200 and 1600) on the speaker, in its own task with a
+  21 KB stack from the heap while M17 runs; the FM buzz muted during a stream. Host-tested
+  (bit-exact plumbing, Codec 2 encoder test speech); not yet heard on air. Image +19 KB
 - ✅ ISM 433.92 MHz OOK (DL8LDN, issue #16): Nexus, Prologue, Acurite 609, Oregon v2.1, WH2,
   EV1527, and an analysis of unknown pulse trains; ±10 kHz from the 32 kHz I/Q, ±20 (default)
   or ±40 kHz from the 160 kHz I/Q. Nexus decodes on air (2026-12-24), the others host-tested

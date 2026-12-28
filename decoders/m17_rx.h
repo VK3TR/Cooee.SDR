@@ -1,6 +1,7 @@
-/* m17_rx.h — M17 digital voice/data receiver, phase 1: link setup and packets
- * (main-loop side). Voice (Codec 2) is not decoded yet: streams are reported
- * with their callsigns, type, META text and length.
+/* m17_rx.h — M17 digital voice/data receiver: link setup, packets and the voice
+ * payload. Streams are reported with their callsigns, type, META text and length;
+ * each stream frame's 16 payload bytes go to the voice callback (Codec 2 is
+ * decoded by m17_voice.c, not here).
  *
  * Input: complex int16 baseband at 32 kHz (dsp/sonde_iq.c: the dial frequency at
  * 0 Hz, passband +-10 kHz). Chain:
@@ -93,6 +94,14 @@ typedef struct {
 
 typedef void (*m17_cb_t)(const m17_event_t *e, void *user);
 
+/* A stream frame's payload, for voice: called for each frame of a stream whose LSF is known
+ * (from the LSF frame, or rebuilt from the LICH after a late join) and is not encrypted,
+ * data type voice (two Codec 2 3200 frames) or voice + data (one Codec 2 1600 frame, then
+ * 8 data bytes). ber: the frame's channel bit errors corrected by the FEC (fraction); a
+ * frame found by the flywheel (no sync) comes too, usually with a high ber. Runs inside
+ * m17_rx_process(), after the M17_EV_STREAM event and before M17_EV_STREAM_END. */
+typedef void (*m17_voice_cb_t)(const uint8_t payload[16], uint8_t data_type, float ber, void *user);
+
 typedef struct m17_rx m17_rx_t;
 
 typedef struct {
@@ -113,6 +122,7 @@ void   m17_rx_destroy(m17_rx_t *rx);
 void   m17_rx_reset(m17_rx_t *rx);          /* drop any transmission (e.g. after a retune) */
 size_t m17_rx_state_size(void);
 void   m17_rx_set_invert(m17_rx_t *rx, bool invert);
+void   m17_rx_set_voice_cb(m17_rx_t *rx, m17_voice_cb_t cb, void *user);   /* NULL: none */
 
 /* n complex samples, interleaved re,im int16 (any n). */
 void   m17_rx_process(m17_rx_t *rx, const int16_t *iq, size_t n);

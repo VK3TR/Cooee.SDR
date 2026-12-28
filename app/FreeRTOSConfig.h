@@ -59,7 +59,7 @@ void fault_rtos_assert(const char *file, int line);
 
 #define INCLUDE_vTaskPrioritySet                1
 #define INCLUDE_uxTaskPriorityGet               1
-#define INCLUDE_vTaskDelete                     0
+#define INCLUDE_vTaskDelete                     1   /* M17 voice: its task comes and goes (rtos_task_remove) */
 #define INCLUDE_vTaskSuspend                    1
 #define INCLUDE_vTaskDelayUntil                 1
 #define INCLUDE_vTaskDelay                      1

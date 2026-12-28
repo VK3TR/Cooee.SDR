@@ -15,6 +15,9 @@ OBJCOPY = $(CROSS)objcopy
 SIZE    = $(CROSS)size
 TP      = third_party
 FT8     = $(TP)/ft8_lib
+C2      = $(TP)/codec2/src
+C2_SRC  = $(addprefix $(C2)/,codec2.c sine.c quantise.c lpc.c lsp.c phase.c postfilter.c interp.c nlp.c codec2_fft.c \
+          pack.c mbest.c codebook.c codebookd.c codebookge.c codebookjmv.c)
 
 FPU    ?= fpv5-d16
 MCU     = -mcpu=cortex-m7 -mthumb -mfpu=$(FPU) -mfloat-abi=hard
@@ -39,6 +42,7 @@ SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c
       $(FT8)/ft8/constants.c $(FT8)/ft8/crc.c $(FT8)/ft8/decode.c $(FT8)/ft8/encode.c \
       $(FT8)/ft8/ldpc.c $(FT8)/ft8/message.c $(FT8)/ft8/text.c \
       $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c \
+      $(C2_SRC) \
       $(TP)/cmsis_device_h7/Source/Templates/system_stm32h7xx.c \
       $(TUSB)/tusb.c $(TUSB)/common/tusb_fifo.c $(TUSB)/device/usbd.c $(TUSB)/class/cdc/cdc_device.c \
       $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c \
@@ -57,6 +61,11 @@ DEFS   += -DCOOEE_HN=$(HN) -DCOOEE_CNR=$(HN)
 ifeq ($(HN),0)
 SRC := $(filter-out dsp/ap_cnr.c,$(SRC))
 endif
+# Codec 2 (M17 voice): the 3200 and 1600 decode path, codebooks in flash (__EMBEDDED__); it uses
+# ft8_lib's kiss_fft (the same library). Its warnings are not ours.
+$(BUILD)/$(C2)/%.o: CFLAGS += -D__EMBEDDED__ -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1600_EN=1 \
+                              -I$(C2) -I$(FT8)/fft -w
+$(BUILD)/decoders/m17_voice.o: CFLAGS += -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -DCODEC2_MODE_1600_EN=1 -I$(C2)
 OBJ = $(addprefix $(BUILD)/,$(SRC:.c=.o)) $(addprefix $(BUILD)/,$(ASM:.s=.o))
 # the FreeRTOS kernel for size: nothing in it is on a hot path (the context switch is assembly in port.c)
 $(BUILD)/$(RTOS)/%.o: CFLAGS += -Os

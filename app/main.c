@@ -45,6 +45,7 @@
 #include "c50_rx.h"
 #include "pocsag_rx.h"
 #include "m17_rx.h"
+#include "m17_voice.h"
 #include "ism_rx.h"
 #include "sstv_rx.h"
 #include "aprs_rx.h"
@@ -192,6 +193,9 @@ void app_tick_1khz(void) { utc_tick_1khz(); }
 static sonde_iq_t s_siq;
 static pocsag_rx_t *s_pocsag;
 static m17_rx_t *s_m17;
+/* M17 voice: the audio interrupt reads it, the decode task decodes into it (m17_voice.h). Cleared
+ * with interrupts off before it is freed (m17_voice_stop) */
+static m17_voice_t *volatile s_m17v;
 static ism_rx_t *s_ism;                      /* ISM 433.92 MHz OOK (heap while selected) */
 static sstv_rx_t *s_sstv;
 static wefax_rx_t *s_wefax;                  /* WEFAX (heap while selected; draws into s_sstv_img) */
@@ -308,6 +312,8 @@ void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
         aout_push_stereo(&s_aout, audio, right, n);
     } else {
         audio_proc_run(&s_ap, audio, n, s_level_dbfs);   /* NR, AGC, EQ, squelch */
+        m17_voice_t *const mv = s_m17v;
+        if (mv) (void)m17_voice_read(mv, audio, n);  /* an M17 transmission: its voice, or silence */
         usb_audio_push(iq, frames, audio, (uint32_t)n);
         aout_push(&s_aout, audio, n);
     }
@@ -1366,6 +1372,8 @@ DFR_STRUCT(rs41, rs41_frame_t)
 DFR_STRUCT(imet, imet_frame_t)
 DFR_STRUCT(c50, c50_frame_t)
 
+static void m17_voice_stop(void);
+
 static void sonde_stop(void)
 {
     rs41_rx_destroy(s_rs41); s_rs41 = NULL;
@@ -1373,6 +1381,7 @@ static void sonde_stop(void)
     c50_rx_destroy(s_c50); s_c50 = NULL;
     pocsag_rx_destroy(s_pocsag); s_pocsag = NULL;
     m17_rx_destroy(s_m17); s_m17 = NULL; s_st.decoder_busy = false;
+    m17_voice_stop();                                /* after the receiver: it calls the voice */
     ism_rx_destroy(s_ism); s_ism = NULL;
     for (int i = 0; i < 2; ++i) { ais_rx_destroy(s_ais[i]); s_ais[i] = NULL; }
     free(s_ais_names); s_ais_names = NULL;
@@ -1733,7 +1742,7 @@ static bool mesh_start(void)
     return true;
 }
 
-/* M17 (phase 1): callsigns, META text and packets on the decode lines */
+/* M17: callsigns, META text and packets on the decode lines; the voice on the speaker */
 static void on_m17(const m17_event_t *e, void *u)
 {
     (void)u;
@@ -1764,12 +1773,67 @@ static void on_m17(const m17_event_t *e, void *u)
 
 DFR_STRUCT(m17, m17_event_t)
 
+/* the receiver's events, in its context (the stream task, or the ui task in a retune's reset): a
+ * stream mutes the FM audio for its voice until it ends; the events go on to the ui task */
+static void m17_rx_event(const m17_event_t *e, void *u)
+{
+    m17_voice_t *const v = u;
+    if (v && e->kind == M17_EV_STREAM) m17_voice_begin(v);
+    if (v && e->kind == M17_EV_STREAM_END) m17_voice_end(v);
+    dfr_m17(e, NULL);
+}
+/* M17 voice decodes in its own task (priority 1, with deco and pan, below the ui task), on a stack from
+ * the heap held only while M17 runs: Codec 2's 1600 decode is 17.1 KB deep and codec2_create 8.3 KB
+ * (-fcallgraph-info=su on the M7), m17_voice_work 1.9 KB more. About 1 ms of Codec 2 a 40 ms frame. */
+#define M17V_STACK 21504u
+static void *s_m17v_mem;                             /* its stack, then its TCB */
+static TaskHandle_t s_m17v_task;
+static void m17v_task(void *arg)
+{
+    m17_voice_t *const v = arg;
+    for (;;) {
+        rtos_wd_arm(false);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        rtos_wd_arm(true);
+        (void)m17_voice_work(v);
+    }
+}
+/* a voice frame (stream task): queued for the voice task, which it wakes */
+static void m17_rx_voice(const uint8_t payload[16], uint8_t data_type, float ber, void *u)
+{
+    m17_voice_frame((m17_voice_t *)u, payload, data_type, ber);
+    if (s_m17v_task) xTaskNotifyGive(s_m17v_task);
+}
+
+/* M17 voice goes (sonde_stop, under the I/Q lock: no frame comes meanwhile): the audio interrupt lets
+ * go first, then the task is deleted (it holds no lock: the heap lock stops the scheduler, so it is
+ * never preempted inside malloc), then the memory is freed */
+static void m17_voice_stop(void)
+{
+    m17_voice_t *const v = s_m17v;
+    __disable_irq(); s_m17v = NULL; __enable_irq();
+    rtos_task_remove(s_m17v_task); s_m17v_task = NULL;
+    free(s_m17v_mem); s_m17v_mem = NULL;
+    m17_voice_destroy(v);
+}
+
+
 static bool m17_start(void)
 {
     sonde_stop();
-    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, dfr_m17, NULL);
+    m17_voice_t *v = m17_voice_create();             /* without it (heap): callsigns and packets only */
+    if (v) {
+        s_m17v_mem = malloc(M17V_STACK + sizeof(StaticTask_t));   /* 8-byte aligned: the stack's base */
+        s_m17v_task = s_m17v_mem ? rtos_task_spawn(m17v_task, "m17v", 1, s_m17v_mem, M17V_STACK,
+                                                   (uint8_t *)s_m17v_mem + M17V_STACK, v, 3000u) : NULL;
+        if (!s_m17v_task) { free(s_m17v_mem); s_m17v_mem = NULL; m17_voice_destroy(v); v = NULL; }
+    }
+    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, m17_rx_event, v);
+    if (v) s_m17v = v;                               /* sonde_stop frees it with the receiver */
     if (!s_m17 || !siq_start(false)) { sonde_stop(); return false; }
-    rtt_printf("m17: %lu bytes of heap; NFM channel, link setup + packets (no voice yet)\n", (unsigned long)m17_rx_state_size());
+    if (v) m17_rx_set_voice_cb(s_m17, m17_rx_voice, v);
+    rtt_printf("m17: %lu + %lu + %lu bytes of heap and Codec 2's; NFM channel, link setup, packets%s\n", (unsigned long)m17_rx_state_size(),
+               (unsigned long)m17_voice_mem_bytes(), (unsigned long)(M17V_STACK + sizeof(StaticTask_t)), v ? ", voice" : ", no voice (heap)");
     return true;
 }
 
@@ -2108,7 +2172,7 @@ static void start_decoder(int dec)
                dec == DEC_WSPR ? "WSPR (2-minute slots, even minutes)" :
                dec == DEC_NAVTEX ? "NAVTEX (SITOR-B, USB with the dial 1 kHz below; BAND page 4)" :
                dec == DEC_WEFAX ? "WEFAX (120 lpm, IOC 576, USB with the dial 1.9 kHz below; BAND page 5)" :
-               dec == DEC_M17 ? "M17 (4FSK 4800 Bd on the dial; callsigns, text, packets; no voice yet)" :
+               dec == DEC_M17 ? "M17 (4FSK 4800 Bd on the dial; voice, callsigns, text, packets)" :
                dec == DEC_NCDXF ? "NCDXF beacons (CW, dial 650 Hz below 14.100 18.110 21.150 24.930 28.200; needs the clock)" :
                dec == DEC_WWV ? "WWV/WWVH time code (AM on 2.5/5/10/15/20/25 MHz; sets the clock)" :
                dec == DEC_ISM ? "ISM (OOK 433.92 MHz: Nexus, Prologue, Acurite 609, Oregon v2.1, WH2, EV1527, other pulse trains analysed; AM to listen)" : "(not available yet)");
@@ -3588,6 +3652,16 @@ static void ui_task(void *arg)
                            (unsigned long)st.stream_frames, (unsigned long)st.lich_ok, (unsigned long)st.lich_bad,
                            (unsigned long)st.packet_frames, (unsigned long)st.packets_ok, (unsigned long)st.packets_bad,
                            (unsigned long)sonde_iq_take_overruns(&s_siq));
+                m17_voice_t *const mv = s_m17v;
+                if (mv && st.stream_frames) {
+                    m17_voice_stats_t vs; m17_voice_get_stats(mv, &vs);
+                    rtt_printf("m17 voice: frames %lu, Codec 2 frames %lu, muted (FEC) %lu, dropped %lu + %lu samples, underruns %lu, "
+                               "stack %lu of %lu\n",
+                               (unsigned long)vs.frames, (unsigned long)vs.codec_frames, (unsigned long)vs.frames_muted,
+                               (unsigned long)vs.frames_dropped, (unsigned long)vs.pcm_dropped, (unsigned long)vs.underruns,
+                               (unsigned long)(s_m17v_task ? M17V_STACK - uxTaskGetStackHighWaterMark(s_m17v_task) * sizeof(StackType_t) : 0),
+                               (unsigned long)M17V_STACK);
+                }
             }
             iq_unlock();
             if (g_usb_audio) {

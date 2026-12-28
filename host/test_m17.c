@@ -6,6 +6,8 @@
  * and white Gaussian noise. Checks:
  *   CRC, Golay, address, interleaver vectors from the spec;
  *   a voice stream: callsigns, TYPE, META text, length; joined late (LICH);
+ *   the voice callback: every frame's 16 payload bytes, in order, for voice and voice + data;
+ *   none for data-only or encrypted streams; after a late join, from the rebuilt LSF on;
  *   an SMS packet over several frames;
  *   +-1 kHz offset and +-100 ppm symbol rate (the spec's tolerances);
  *   sensitivity over CNR (12.5 kHz);
@@ -134,6 +136,16 @@ static m17_event_t g_ev[MAXEV];
 static int g_nev;
 static void on_ev(const m17_event_t *e, void *u) { (void)u; if (g_nev < MAXEV) g_ev[g_nev++] = *e; }
 
+#define MAXFR 64
+/* the voice callback's frames */
+static uint8_t g_pl_rx[MAXFR][16], g_dt_rx[MAXFR];
+static int g_npl;
+static void on_voice(const uint8_t pl[16], uint8_t dt, float ber, void *u)
+{
+    (void)u; (void)ber;
+    if (g_npl < MAXFR) { memcpy(g_pl_rx[g_npl], pl, 16); g_dt_rx[g_npl] = dt; }
+    g_npl++;
+}
 static sonde_iq_t g_sq;
 static sonde_iq_sample_t g_ring[SONDE_IQ_RING_DEFAULT];
 static m17_rx_t *g_rx;
@@ -172,6 +184,8 @@ static void rx_begin(void)
     sonde_iq_set_shift(&g_sq, 0.0f);
     sonde_iq_enable(&g_sq, 1);
     g_rx = m17_rx_create(SONDE_IQ_FS_OUT, on_ev, NULL);
+    g_npl = 0;
+    m17_rx_set_voice_cb(g_rx, on_voice, NULL);
 }
 static void rx_end(void) { if (g_nlr) flush_block(); }
 
@@ -230,23 +244,27 @@ static const char *TEXT = "Cooee SDR M17 test, three blocks";
 #define VOICE_TYPE (1u | 2u << 1 | 0u << 3 | 0u << 5 | 3u << 7)       /* stream, voice, no enc, text, CAN 3 */
 
 static int g_lsf_at;                                           /* symbol index where the LSF frame starts */
-static void build_stream(int nframes)
+static uint8_t g_pl_tx[MAXFR][16];                             /* the payloads sent */
+static void build_stream_type(int nframes, uint16_t type)
 {
     g_nsym = 0;
     uint8_t meta[14];
     meta_text_block(TEXT, 0, meta);
-    lsf_t f = make_lsf("@ALL", "VK3ABC", VOICE_TYPE, meta);
+    lsf_t f = make_lsf("@ALL", "VK3ABC", type, meta);
     preamble();
     g_lsf_at = g_nsym;
     tx_lsf(&f);
     uint8_t pl[16];
     for (int fn = 0; fn < nframes; ++fn) {
-        if (fn % 6 == 0) { meta_text_block(TEXT, (fn / 6) % 3, meta); f = make_lsf("@ALL", "VK3ABC", VOICE_TYPE, meta); }
+        if (fn % 6 == 0) { meta_text_block(TEXT, (fn / 6) % 3, meta); f = make_lsf("@ALL", "VK3ABC", type, meta); }
         for (int i = 0; i < 16; ++i) pl[i] = (uint8_t)rnd32();
+        if (fn < MAXFR) memcpy(g_pl_tx[fn], pl, 16);
         tx_stream_frame(&f, fn, fn == nframes - 1, pl);
     }
     eot();
 }
+static void build_stream(int nframes) { build_stream_type(nframes, VOICE_TYPE); }
+
 
 static const char *SMS = "Hello from the Cooee SDR test: this SMS spans three packet frames.";
 static void build_packet(void)
@@ -311,6 +329,9 @@ static void test_stream(const chan_t *c, const char *what, bool quiet)
           s->data_type == M17_DT_VOICE && s->can == 3, "%s: stream start (%s %s)", what, s ? s->src : "-", s ? s->dst : "-");
     CHECK(t && strcmp(t->text, TEXT) == 0, "%s: META text '%s'", what, t ? t->text : "-");
     CHECK(e && e->frames == 30, "%s: stream end, %d frames", what, e ? e->frames : -1);
+    int bad = 0;
+    for (int i = 0; i < g_npl && i < 30; ++i) bad += memcmp(g_pl_rx[i], g_pl_tx[i], 16) != 0 || g_dt_rx[i] != M17_DT_VOICE;
+    CHECK(g_npl == 30 && bad == 0, "%s: voice payloads %d of 30, %d differ", what, g_npl, bad);
     if (!quiet && s) printf("  %-28s offset %+6.0f Hz (true %+5.0f), frames %d, missed syncs %d, BER %.3f\n", what,
                             (double)s->freq_offset_hz, c->off_hz, e ? e->frames : -1, e ? e->missed : -1, e ? (double)e->ber : -1.0);
     m17_rx_destroy(g_rx);
@@ -326,7 +347,35 @@ static void test_late(void)
     const m17_event_t *s = find(M17_EV_STREAM), *e = find(M17_EV_STREAM_END);
     CHECK(s && s->late && strcmp(s->src, "VK3ABC") == 0, "late join: LSF from the LICH");
     CHECK(e && e->frames >= 34 && e->frames <= 36, "late join: %d frames", e ? e->frames : -1);
+    /* voice from the frame that completed the LICH's LSF (frame 5 of each 6) on: frames 6.. */
+    int first = 40 - g_npl, bad = 0;
+    for (int i = 0; i < g_npl && first + i < 40; ++i) bad += memcmp(g_pl_rx[i], g_pl_tx[first + i], 16) != 0;
+    CHECK(g_npl >= 29 && g_npl <= 34 && bad == 0, "late join: voice payloads %d (frames %d..39), %d differ", g_npl, first, bad);
     m17_rx_destroy(g_rx);
+}
+
+/* the voice callback by data type and encryption */
+static void test_voice_types(void)
+{
+    static const struct { uint16_t type; int want; const char *what; } T[] = {
+        { 1u | 2u << 1 | 0u << 3, 20, "voice" },
+        { 1u | 3u << 1 | 0u << 3, 20, "voice + data" },
+        { 1u | 1u << 1 | 0u << 3, 0, "data only" },
+        { 1u | 2u << 1 | 1u << 3, 0, "voice, scrambled" },
+        { 1u | 2u << 1 | 2u << 3, 0, "voice, AES" },
+    };
+    chan_t c = { 200, 20, 300 };
+    for (size_t k = 0; k < sizeof T / sizeof T[0]; ++k) {
+        build_stream_type(20, T[k].type);
+        rx_begin();
+        modulate(&c, 0, g_nsym, 0.1, 0.3);
+        rx_end();
+        int bad = 0;
+        for (int i = 0; i < g_npl && i < 20; ++i) bad += memcmp(g_pl_rx[i], g_pl_tx[i], 16) != 0 || g_dt_rx[i] != (T[k].type >> 1 & 3);
+        CHECK(g_npl == T[k].want && bad == 0, "%s: %d voice frames (want %d), %d differ", T[k].what, g_npl, T[k].want, bad);
+        CHECK(find(M17_EV_STREAM_END), "%s: stream end", T[k].what);
+        m17_rx_destroy(g_rx);
+    }
 }
 
 static void test_packet(const chan_t *c)
@@ -410,6 +459,7 @@ int main(int argc, char **argv)
     test_stream(&hi, "+1 kHz, +100 ppm", false);
     test_stream(&noisy, "CNR 14 dB", false);
     test_late();
+    test_voice_types();
     test_packet(&clean);
     test_packet(&hi);
     sensitivity(quick);

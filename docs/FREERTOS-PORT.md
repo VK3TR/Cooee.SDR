@@ -451,6 +451,21 @@ The slot number picked the arm, in turn. Decodes per slot:
 - Image 916,252 B; `_heap_start` unchanged.
 
 
+## 1m. M17 voice: a task that comes and goes (2026-12-28)
+
+- Codec 2's decoder needs a deep stack: 17.1 KB for the 1600 mode and 14.3 KB for 3200 (worst path
+  `codec2_decode_1600` > `aks_to_M2` > `lpc_post_filter`), and `codec2_create` 8.3 KB
+  (`-fcallgraph-info=su` on the M7). The decode task has 8 KB, and the ui task about 4 KB to spare.
+- So M17 voice runs in its own task, `m17v` (priority 1), whose 21 KB stack and TCB come from the heap
+  when M17 starts and go back when it stops. A fixed 21 KB stack would have cost DTCM all the time.
+- `hal/rtos.c`: `rtos_task_spawn` makes a supervised task while the scheduler runs (one spare watchdog
+  and CPU slot), `rtos_task_remove` deletes it (`INCLUDE_vTaskDelete` 1). The voice task holds no lock,
+  so it can be deleted between frames or mid-frame; the audio interrupt lets go of the voice first.
+- The stream task queues each frame and wakes the voice task; the audio interrupt plays the result.
+- Host-tested (`test_m17_voice`, `test_m17`). The task's start and removal are not host-testable;
+  they are to be checked on the radio (decoder changes to and from M17, `status`, the 5 s log's
+  `m17v` CPU and `m17 voice` stack line).
+
 ## 2. Design as built (after phase 6, 2026-12-28)
 
 Section 1 records the plan's survey and each phase's measurements as they were. This section and the

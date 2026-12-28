@@ -158,6 +158,7 @@ typedef struct {
 
 struct m17_rx {
     m17_cb_t cb; void *user;
+    m17_voice_cb_t vcb; void *vuser;
     bool     invert;
     float    ch[CH_TAPS], rrc[RRC_TAPS];
     float    hre[2 * CH_TAPS], him[2 * CH_TAPS]; int hpos;   /* doubled: a linear window at hpos+1 */
@@ -195,6 +196,7 @@ struct m17_rx {
 
 size_t m17_rx_state_size(void) { return sizeof(struct m17_rx); }
 void m17_rx_set_invert(m17_rx_t *rx, bool inv) { rx->invert = inv; }
+void m17_rx_set_voice_cb(m17_rx_t *rx, m17_voice_cb_t cb, void *user) { rx->vcb = cb; rx->vuser = user; }
 int m17_rx_busy(const m17_rx_t *rx) { return rx->mode != 0; }
 float m17_rx_freq_offset_hz(const m17_rx_t *rx) { return rx->freq_hz; }
 void m17_rx_get_stats(const m17_rx_t *rx, m17_stats_t *st) { *st = rx->st; }
@@ -468,6 +470,15 @@ static bool decode_stream(m17_rx_t *rx, const frame_t *f)
                 if (!rx->have_lsf) start_stream(rx, rx->lich, true);
                 else { memcpy(rx->lsf + 14, rx->lich + 14, 14); meta_text(rx, rx->lich); }
             }
+        }
+    }
+    if (rx->vcb && rx->have_lsf) {                       /* the payload, for voice */
+        const uint16_t ty = (uint16_t)(rx->lsf[12] << 8 | rx->lsf[13]);
+        const uint8_t dt = (uint8_t)(ty >> 1 & 3);
+        if ((ty >> 3 & 3) == M17_ENC_NONE && (dt == M17_DT_VOICE || dt == M17_DT_VOICE_DATA)) {
+            uint8_t pl[16];
+            bits_to_bytes(rx->bits + 16, 128, pl);
+            rx->vcb(pl, dt, ber, rx->vuser);
         }
     }
     if (fn & 0x8000) end_transmission(rx);
