@@ -137,7 +137,7 @@ spectrum, frequency scale, waterfall and the decoder lines (when a decoder is on
 | DSP held 0.8 s | Noise reduction on/off |
 | MENU held 0.8 s | Next colour theme (Dark teal, Blue, Amber, Light, Red night) |
 | Chip tap | Mode → MODE, filter → FILTER, AGC → next AGC mode; any other chip switches it off |
-| S-meter tap | MENU > Radio |
+| S-meter tap | swap bar and dial |
 | Frequency tap | Keypad: digits, ".", then MHz or kHz |
 | NR box tap (rail, bottom right) | NR OFF → NR (spectral) → NR N (neural) → NR OFF; NR has no chip under the frequency since this box (2026-12-23). In a build without the neural NR: NR OFF ↔ NR |
 | MENU > System > Audio output | Headphones / Speaker / Both (the volume-knob button steps it too) |

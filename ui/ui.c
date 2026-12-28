@@ -56,6 +56,8 @@ static const theme_t *T = &THEMES[0];
 #define SM_SEGS   22
 #define CHIP_Y    46
 #define CHIP_H    16
+#define CHIP_X1   (SM_X + SM_W - 76)         /* chips end here: the SNR is at the right */
+#define CHIP_X1_DIAL (SM_X - 4)              /* ... with the S-meter dial, which reaches into the chip row */
 #define INFO_H    16
 #define SCALE_H   16
 #define DEC_LINES 3                          /* decoder lines under the waterfall */
@@ -1939,15 +1941,16 @@ static void draw_chips(void)
     show[CH_PRE] = S->preamp; show[CH_ANT] = S->ant_hiz; show[CH_ATT] = S->att_db > 0;
     char key[96]; int k = 0;
     for (int i = 0; i < CH_N; ++i) if (show[i]) k += snprintf(key + k, sizeof key - (size_t)k, "%s,", t[i]);
-    k += snprintf(key + k, sizeof key - (size_t)k, "%d", S->sql_on && !ST->squelch_open);
+    k += snprintf(key + k, sizeof key - (size_t)k, "%d,%d", S->sql_on && !ST->squelch_open, S->smeter_dial);
+    const int x1 = S->smeter_dial ? CHIP_X1_DIAL : CHIP_X1;
     if (!changed(E_CHIPS, key)) return;
-    gfx_fill(CX, CHIP_Y - 1, SM_X + SM_W - 76 - CX, CHIP_H + 2, BG);
+    gfx_fill(CX, CHIP_Y - 1, x1 - CX, CHIP_H + 2, BG);
     int x = FQ_X;
     for (int i = 0; i < CH_N; ++i) {
         s_chip_w[i] = 0;
         if (!show[i]) continue;
         int w = tiny_w(t[i]) + 8;
-        if (x + w > SM_X + SM_W - 76) continue;        /* no room (the SNR is at the right): not shown */
+        if (x + w > x1) continue;                       /* no room (the SNR or the dial): not shown */
         gfx_color_t fg = FG, bg = BG, br = LINE;
         if (i == CH_MODE) { fg = ACC_DK; bg = ACC; br = ACC; }
         else if (i == CH_TOUCH) { fg = AMBER; br = AMBER; }
@@ -1966,12 +1969,245 @@ static float sm_frac(float dbm)                  /* S-meter scale: S0 = -127 dBm
     return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-/* S-meter: the S reading (over S9 in amber) and dBm on top, a bar of segments (teal
- * to S9, amber above), the scale under it; the SNR at the right of the chip row. */
+/* ---- analogue S-meter: a needle dial in the bar's place, swapped with it by a tap on the
+ * S-meter (S->smeter_dial). After a patch by PR2RG (issue #25).
+ * Layout (VK3TR's mock-up, 2026-12-29): the S reading and the dBm where the bar has them
+ * (font_small, rows 2..19), and under them the dial, left-right symmetrical about the
+ * S-meter's middle (x 346), in x 264..427, rows 20..61: it reaches into the chip row, whose
+ * chips then end at x 262. The arc is half an ellipse (Rx 82 px, Ry 36 px, +-81 degrees),
+ * its top at row 20 and its ends at the space's edges at row 50, around a pivot and hub at
+ * row 56; fitted to the mock-up's arc (its edge drops 3.7 / 12 / 28 px at 40 / 60 / 80 px
+ * from the middle, the ellipse 4.6 / 11.4 / 28), 2 px lower to stay clear of the readings.
+ * The dial is computed pixel by pixel as the strip is sent, so it needs no picture in RAM
+ * (RAM is nearly full). The arc, the ticks and the numbers do not change, so a moving needle
+ * redraws only the pixels near its old and new places: the window is cut into bands of
+ * DL_BAND rows, and each band is sent from the leftmost to the rightmost needle pixel in it.
+ * Colours are the theme's, as the bar's. */
+#define DL_X      (SM_X - 2)                     /* dial window: the S-meter's whole width, x 264..427, */
+#define DL_W      (CX1 - DL_X)                   /* rows 20..61 (under the readings, to the chip row's foot) */
+#define DL_Y      20
+#define DL_H      (CHIP_Y + CHIP_H - DL_Y)
+#define DL_PX     (DL_W / 2)                     /* pivot, in the window */
+#define DL_PY     36                             /* (row 56) */
+#define DL_RX     82.0f                          /* the arc's outer edge: an ellipse around the pivot */
+#define DL_RY     36.0f
+#define DL_A0     (-1.414f)                      /* the arc: -81 .. +81 degrees (of the ellipse's angle) */
+#define DL_A1     (1.414f)
+#define DL_F9     0.47f                          /* S0..S9 take this much of the arc, S9+60 the rest */
+#define DL_N0     4.0f                           /* the needle runs from the hub ... */
+#define DL_HUB    4.0f                           /* the hub's radius */
+#define DL_HW     1.6f                           /* the needle's half width (1.2 px solid, a soft edge) */
+#define DL_BAND   6                              /* rows per band of a needle-only redraw */
+#define DL_NLB    8                              /* numbers: S1 3 5 7 9, then 20 40 60 dB over S9 */
+#define DL_NT     8                              /* long ticks, at the numbers */
+#define DL_NM     7                              /* short ticks: S2 S4 S6 S8, +10 +30 +50 */
+static const float DL_TICK[DL_NT]  = { -121, -109, -97, -85, -73, -53, -33, -13 };
+static const float DL_MINOR[DL_NM] = { -115, -103, -91, -79, -63, -43, -23 };
+static const char *const DL_LBL[DL_NLB] = { "1", "3", "5", "7", "9", "20", "40", "60" };
+
+typedef struct {
+    int x0, y0;                                  /* the strip's first column and row, in the window
+                                                  * (gfx_rows counts rows from the strip's top) */
+    float sn, cn, len;                           /* needle direction (a unit vector) and length */
+    float s9a, tick[DL_NT], minor[DL_NM];        /* angles, once per redraw and not per pixel */
+    struct { float x, y, nx, ny; } tk[DL_NT + DL_NM];   /* ticks: the edge point and outward normal */
+    gfx_color_t bg, fg, dim, lo, hi;             /* the theme's, read once */
+    struct { int x, y, w; const char *t; gfx_color_t c; } lb[DL_NLB];
+    const gfx_font_t *f;
+} dial_ctx;
+
+/* The dial reads in S units like an old meter: S0..S9 (6 dB each) take the first 47 % of the
+ * arc, the 60 dB over S9 the rest, so the needle moves by S and not by dBm. */
+static float dl_angle(float dbm)
+{
+    if (dbm < -127.0f) dbm = -127.0f;
+    if (dbm > -13.0f) dbm = -13.0f;
+    const float pos = dbm <= -73.0f ? (dbm + 127.0f) / 54.0f * DL_F9 : DL_F9 + (dbm + 73.0f) / 60.0f * (1.0f - DL_F9);
+    return DL_A0 + pos * (DL_A1 - DL_A0);
+}
+
+/* the outer edge at angle a, from the pivot (pixels) */
+static void dl_edge(float a, float *ex, float *ey) { *ex = DL_RX * sinf(a); *ey = -DL_RY * cosf(a); }
+/* ... and the outward normal there (a unit vector) */
+static void dl_normal(float a, float *nx, float *ny)
+{
+    const float gx = sinf(a) / DL_RX, gy = -cosf(a) / DL_RY, l = sqrtf(gx * gx + gy * gy);
+    *nx = gx / l; *ny = gy / l;
+}
+
+static gfx_color_t dl_mix(gfx_color_t a, gfx_color_t b, int k)       /* k 0..255 of b over a */
+{
+    int r = (int)((a >> 16) & 255) * (255 - k) + (int)((b >> 16) & 255) * k;
+    int g = (int)((a >> 8) & 255) * (255 - k) + (int)((b >> 8) & 255) * k;
+    int bl = (int)(a & 255) * (255 - k) + (int)(b & 255) * k;
+    return RGB(r / 255, g / 255, bl / 255);
+}
+
+static void dial_row(int srow, uint8_t *p, int w, void *vctx)
+{
+    const dial_ctx *d = vctx;
+    const int row = d->y0 + srow;
+    const float ry = (float)(row - DL_PY), v = ry / DL_RY;
+    for (int i = 0; i < w; ++i) {
+        const int x = d->x0 + i;
+        gfx_color_t c = d->bg;
+        const float rx = (float)(x - DL_PX), u = rx / DL_RX, rn2 = u * u + v * v;
+        if (rn2 <= 1.0f && ry <= 0.5f) {                                /* inside the outer edge */
+            /* depth: the distance inside the edge, along its normal (the ellipse's F = u^2 + v^2:
+             * (1 - F) / |grad F| near the edge) */
+            const float gx = rx / (DL_RX * DL_RX), gy = ry / (DL_RY * DL_RY);
+            const float dp = (1.0f - rn2) / (2.0f * sqrtf(gx * gx + gy * gy));
+            if (dp < 10.0f) {
+                const float a = atan2f(u, -v);
+                if (a >= DL_A0 - 0.01f && a <= DL_A1 + 0.01f && dp >= 1.0f && dp < 4.0f)
+                    c = a > d->s9a ? d->hi : d->lo;                                  /* the coloured arc */
+                for (int k = 0; k < DL_NT + DL_NM; ++k) {                        /* ticks, across the arc */
+                    const float qx = rx - d->tk[k].x, qy = ry - d->tk[k].y;
+                    const float in = -(qx * d->tk[k].nx + qy * d->tk[k].ny), along = fabsf(qx * d->tk[k].ny - qy * d->tk[k].nx);
+                    if (along < 0.7f && in >= 0.0f && in < (k < DL_NT ? 9.0f : 6.0f))
+                        c = k < DL_NT ? (k > 4 ? d->hi : d->fg) : d->dim;
+                }
+            }
+        }
+        for (int k = 0; k < DL_NLB; ++k) {                                         /* the numbers */
+            const int lx = x - d->lb[k].x, ly = row - d->lb[k].y;
+            if (lx < 0 || ly < 0 || lx >= d->lb[k].w || ly >= d->f->h) continue;
+            const char *q = strchr(d->f->chars, d->lb[k].t[lx / d->f->w]);
+            if (!q) continue;
+            const uint8_t *g = d->f->data + d->f->offs[q - d->f->chars];
+            const int idx = ly * d->f->w + lx % d->f->w;
+            const int al = (g[idx >> 1] >> ((idx & 1) * 4)) & 0x0f;
+            if (al) c = dl_mix(c, d->lb[k].c, al * 17);
+        }
+        const float t = rx * d->sn - ry * d->cn, pe = fabsf(rx * d->cn + ry * d->sn);   /* along, across */
+        if (t >= DL_N0 && t <= d->len && pe < DL_HW)                              /* the needle */
+            c = dl_mix(c, d->fg, pe < DL_HW - 1.0f ? 255 : (int)((DL_HW - pe) * 255.0f));
+        const float hr = sqrtf(rx * rx + ry * ry);                                 /* the hub */
+        if (hr < DL_HUB + 0.5f) c = dl_mix(c, d->fg, hr < DL_HUB - 0.5f ? 255 : (int)((DL_HUB + 0.5f - hr) * 255.0f));
+        gfx_put(p + i * 3, c);
+    }
+}
+
+/* The needle at angle a: its direction (a unit vector, cn up) and length. */
+static void dl_needle(float a, float *sn, float *cn, float *len)
+{
+    float ex, ey; dl_edge(a, &ex, &ey);
+    const float l = sqrtf(ex * ex + ey * ey);
+    *sn = ex / l; *cn = -ey / l; *len = l - 2.0f;
+}
+
+/* The columns of the needle at angle a in rows y0..y1 (window), with its width and the hub:
+ * false if none. */
+static bool dl_span(float a, int y0, int y1, int *xa, int *xb)
+{
+    float sn, cn, len; dl_needle(a, &sn, &cn, &len);                   /* cn >= 0.07: it points up */
+    /* rows to centre-line lengths, widened by the needle's half width: a flat needle's edge
+     * reaches up to DL_HW rows above and below its centre line */
+    float t0 = ((float)DL_PY - (float)y1 - 1.0f - DL_HW) / cn, t1 = ((float)DL_PY - (float)y0 + 1.0f + DL_HW) / cn;
+    if (t0 < 0.0f) t0 = 0.0f;
+    if (t1 > len) t1 = len;
+    if (t0 > t1) return false;
+    const float u = (float)DL_PX + t0 * sn, v = (float)DL_PX + t1 * sn;
+    *xa = (int)floorf((u < v ? u : v) - DL_HW - 1.0f - (t0 < DL_HUB + 1.0f ? DL_HUB : 0.0f));
+    *xb = (int)ceilf((u < v ? v : u) + DL_HW + 1.0f + (t0 < DL_HUB + 1.0f ? DL_HUB : 0.0f));
+    return true;
+}
+
+/* the S reading (over S9 in amber) at the left and the dBm at the right, rows 2..19: the bar's
+ * and the dial's */
+static void sm_reading(const char *s, const char *over, const char *db)
+{
+    gfx_fill(SM_X - 2, 2, CX1 - SM_X + 2, font_small.h, BG);
+    gfx_text(SM_X, 2, &font_small, s, FG, BG);
+    if (over[0]) gfx_text(SM_X + small_w(s), 2, &font_small, over, AMBER, BG);
+    gfx_text(SM_X + SM_W - small_w(db), 2, &font_small, db, FG, BG);
+}
+
+static float s_needle_dbm;                       /* the needle's own position (a little inertia) */
+static float s_dial_drawn = 99.0f;               /* the needle angle on the screen; 99: none */
+static uint32_t s_needle_ms;
+
+static void draw_dial(bool full)
+{
+    float target = ST->smeter_dbm;
+    if (target < -127.0f) target = -127.0f;
+    if (target > -13.0f) target = -13.0f;
+    /* inertia in time, not per frame: up fast (25 ms), down slower (120 ms); on a full redraw
+     * (start, the swap from the bar) it starts where the signal is, with no run-up from S0 */
+    const uint32_t dt = ST->now_ms - s_needle_ms; s_needle_ms = ST->now_ms;
+    if (full || s_dial_drawn > 9.0f) s_needle_dbm = target;
+    else {
+        const float tau = target > s_needle_dbm ? 25.0f : 120.0f, k = (float)dt / ((float)dt + tau);
+        s_needle_dbm += (target - s_needle_dbm) * k;
+        if (fabsf(target - s_needle_dbm) < 0.4f) s_needle_dbm = target;
+    }
+    const float ang = dl_angle(s_needle_dbm);
+    /* a move of under half a pixel at the tip is not drawn, unless the needle has come to rest
+     * there: at rest it is always where a full redraw would put it */
+    const bool whole = full || s_dial_drawn > 9.0f;
+    if (whole || fabsf(ang - s_dial_drawn) >= 0.5f / DL_RX || (s_needle_dbm == target && ang != s_dial_drawn)) {
+        dial_ctx d;
+        dl_needle(ang, &d.sn, &d.cn, &d.len);
+        d.s9a = dl_angle(-73.0f);
+        for (int k = 0; k < DL_NT; ++k) d.tick[k] = dl_angle(DL_TICK[k]);
+        for (int k = 0; k < DL_NM; ++k) d.minor[k] = dl_angle(DL_MINOR[k]);
+        d.bg = BG; d.fg = FG; d.dim = DIM; d.lo = SMETER_C; d.hi = AMBER;
+        d.f = gfx_font(&font_tiny);
+        for (int k = 0; k < DL_NT + DL_NM; ++k) {
+            const float a = k < DL_NT ? d.tick[k] : d.minor[k - DL_NT];
+            dl_edge(a, &d.tk[k].x, &d.tk[k].y); dl_normal(a, &d.tk[k].nx, &d.tk[k].ny);
+        }
+        for (int k = 0; k < DL_NLB; ++k) {                       /* 13 px inside the edge, on its normal */
+            const float cx = d.tk[k].x - 13.0f * d.tk[k].nx, cy = d.tk[k].y - 13.0f * d.tk[k].ny;
+            d.lb[k].t = DL_LBL[k]; d.lb[k].w = (int)strlen(DL_LBL[k]) * d.f->w;
+            d.lb[k].x = DL_PX + (int)lroundf(cx) - d.lb[k].w / 2;
+            d.lb[k].y = DL_PY + (int)lroundf(cy) - d.f->h / 2;
+            d.lb[k].c = k > 4 ? d.hi : d.fg;
+        }
+        if (whole) {
+            d.x0 = d.y0 = 0; gfx_rows(DL_X, DL_Y, DL_W, DL_H, dial_row, &d);
+        } else
+            for (int y0 = 0; y0 < DL_H; y0 += DL_BAND) {                    /* only near the needle */
+                const int y1 = y0 + DL_BAND - 1 < DL_H - 1 ? y0 + DL_BAND - 1 : DL_H - 1;
+                int a0, b0, a1, b1;
+                const bool o = dl_span(s_dial_drawn, y0, y1, &a0, &b0), n = dl_span(ang, y0, y1, &a1, &b1);
+                if (!o && !n) continue;
+                int xa = o && n ? (a0 < a1 ? a0 : a1) : o ? a0 : a1, xb = o && n ? (b0 > b1 ? b0 : b1) : o ? b0 : b1;
+                if (xa < 0) xa = 0;
+                if (xb > DL_W - 1) xb = DL_W - 1;
+                if (xa > xb) continue;
+                d.x0 = xa; d.y0 = y0;
+                gfx_rows(DL_X + xa, DL_Y + y0, xb - xa + 1, y1 - y0 + 1, dial_row, &d);
+            }
+        s_dial_drawn = ang;
+    }
+    /* the readings where the bar has them: the dial is all below row 20 */
+    const float dbm = ST->smeter_dbm;
+    char b[48], s[16], over[16] = "", db[16];
+    if (dbm >= -76.0f) { snprintf(s, sizeof s, "S9"); int o = (int)floorf(dbm + 73.0f + 0.5f); if (o > 0) snprintf(over, sizeof over, "+%d", o); }
+    else { int su = (int)floorf((dbm + 127.0f) / 6.0f + 0.5f); snprintf(s, sizeof s, "S%d", su < 0 ? 0 : su); }
+    snprintf(db, sizeof db, "%d dBm", (int)(dbm < 0 ? dbm - 0.5f : dbm + 0.5f));
+    snprintf(b, sizeof b, "%s%s|%s", s, over, db);
+    if (changed(E_SLAB, b)) sm_reading(s, over, db);
+}
+
+/* S-meter: the bar or the dial (S->smeter_dial, a tap on it swaps them).
+ * Bar: the S reading (over S9 in amber) and dBm on top, a bar of segments (teal to S9,
+ * amber above), the scale under it; the SNR at the right of the chip row. The dial takes
+ * the whole space, with its readings in the top corners; it shows no SNR. */
+static bool s_sm_redo;                           /* the style was just swapped */
 static void draw_smeter(void)
 {
     char b[48];
-    if (s_full) {
+    const bool redo = s_sm_redo;
+    if (redo) {
+        s_sm_redo = false;
+        gfx_fill(SM_X - 2, 0, CX1 - SM_X + 2, CHIP_Y + CHIP_H, BG); /* the S-meter's space, to the chip row's foot */
+        s_cache[E_SLAB][0] = s_cache[E_SMETER][0] = s_cache[E_SNR][0] = s_cache[E_CHIPS][0] = 0;
+        s_dial_drawn = 99.0f;
+    }
+    if (S->smeter_dial) { draw_dial(s_full || redo); return; }
+    if (s_full || redo) {
         gfx_fill(SM_X - 2, 0, CX1 - SM_X + 2, CHIP_Y - 1, BG);
         static const struct { const char *t; float dbm; } L[] = {
             { "1", -121 }, { "3", -109 }, { "5", -97 }, { "7", -85 }, { "9", -73 }, { "+20", -53 }, { "40", -33 }, { "60", -13 } };
@@ -1988,12 +2224,7 @@ static void draw_smeter(void)
     else { int su = (int)floorf((dbm + 127.0f) / 6.0f + 0.5f); snprintf(s, sizeof s, "S%d", su < 0 ? 0 : su); }
     char db[16]; snprintf(db, sizeof db, "%d dBm", (int)(dbm < 0 ? dbm - 0.5f : dbm + 0.5f));
     snprintf(b, sizeof b, "%s%s|%s", s, over, db);
-    if (changed(E_SLAB, b)) {
-        gfx_fill(SM_X - 2, 2, CX1 - SM_X + 2, font_small.h, BG);
-        gfx_text(SM_X, 2, &font_small, s, FG, BG);
-        if (over[0]) gfx_text(SM_X + small_w(s), 2, &font_small, over, AMBER, BG);
-        gfx_text(SM_X + SM_W - small_w(db), 2, &font_small, db, FG, BG);
-    }
+    if (changed(E_SLAB, b)) sm_reading(s, over, db);
     int lit = (int)(sm_frac(dbm) * SM_SEGS + 0.5f), s9 = (int)(sm_frac(-73) * SM_SEGS + 0.5f);
     snprintf(b, sizeof b, "%d", lit);
     if (changed(E_SMETER, b)) {
@@ -2567,10 +2798,14 @@ static ui_action_t tap(int x, int y)
         if (x >= AZ_X && x < AZ_X + AZ_S && y < AZ_Y + AZ_S) { wm_tap(x - AZ_X, y - AZ_Y, AZ_S, AZ_S); s_map_dirty = true; s_haptic = true; }
         return a;
     }
-    if (y < CHIP_Y - 1) {                                /* frequency -> keypad, S-meter -> MENU > Radio */
+    if (y < CHIP_Y - 1) {                                /* frequency -> keypad, S-meter -> bar / dial */
         s_haptic = true;
         if (x < SM_X - 4) go(V_KEYPAD);
-        else { s_cat[0] = CAT_RADIO; if (s_view != V_SETUP) go(V_SETUP); else { s_sel = -1; s_content_dirty = true; } }
+        else { S->smeter_dial ^= 1; s_sm_redo = true; }  /* MENU > Radio is on the rail */
+        return a;
+    }
+    if (y < CONT_Y && S->smeter_dial && x >= SM_X - 2) {  /* the dial's part of the chip row: bar / dial */
+        s_haptic = true; S->smeter_dial = 0; s_sm_redo = true;
         return a;
     }
     if (y < CONT_Y) return tap_chip(x);

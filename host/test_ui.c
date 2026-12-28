@@ -15,6 +15,7 @@
 
 static uint8_t fb[LCD_H][LCD_W][3];
 static int cx0, cx1, cy0, cy1, px, py, sub;
+static long g_dial_px, g_needle_px;
 static uint8_t cur[3];
 void lcd_bus_reset_pin(bool h) { (void)h; }
 void lcd_bus_delay_ms(uint32_t ms) { (void)ms; }
@@ -33,6 +34,7 @@ void lcd_bus_pixels(const uint8_t *rgb, size_t n)
         if (sub == 3) {
             sub = 0;
             if (py > cy1 || px >= LCD_W || py >= LCD_H) { printf("FAIL: pixel outside window\n"); exit(1); }
+            if (px >= 264 && px < 428 && py >= 20 && py < 62) { g_dial_px++; g_needle_px++; }   /* to the S-meter dial's window (x 264..427, rows 20..61) */
             memcpy(fb[py][px], cur, 3);
             if (++px > cx1) { px = cx0; py++; }
         }
@@ -749,8 +751,126 @@ int main(void)
         ui_wheel_at(126, 30, -1); CHECK(S.freq_hz == 50000u, "wheel clamps at 50 kHz (%lu)", (unsigned long)S.freq_hz);
         S.freq_hz = keep;
     }
-    /* header: the S-meter opens MENU > Radio, the mode chip MODE, the filter chip FILTER */
-    tapxy(340, 20); CHECK(ui_in_menu(), "S-meter opens MENU"); ppm("menu_from_smeter"); NAV(5);
+    /* header: a tap on the S-meter swaps the bar and the dial (after PR2RG, issue #25; MENU > Radio
+     * is on the rail), the mode chip opens MODE, the filter chip FILTER */
+    {
+        #define SPX(x, y) ((uint32_t)fb[y][x][0] << 16 | fb[y][x][1] << 8 | fb[y][x][2])
+        #define NEAR(x, y, c) (abs(fb[y][x][0] - (int)((c) >> 16 & 255)) + abs(fb[y][x][1] - (int)((c) >> 8 & 255)) + abs(fb[y][x][2] - (int)((c) & 255)) < 90)
+        /* the SNR's place on the chip row (x 344..427) and the dial's window (x 264..427, y 0..44) */
+        #define COUNT(x0, x1, y0, y1, cond) ({ int n_ = 0; for (int y_ = (y0); y_ <= (y1); ++y_) for (int x_ = (x0); x_ <= (x1); ++x_) { const int x = x_, y = y_; n_ += (cond); } n_; })
+        const theme_t *th = &THEMES[S.theme];
+        settings_t d0; settings_defaults(&d0);
+        CHECK(d0.smeter_dial == 0 && S.smeter_dial == 0, "S-meter: the bar by default (older records hold 0)");
+        ST.smeter_dbm = -60; ST.snr_db = 12; ui_full_redraw(); ui_draw();
+        const int snr_bar = COUNT(344, 427, 46, 61, SPX(x, y) != th->bg);
+        CHECK(snr_bar > 20, "bar: the SNR is shown (%d pixels)", snr_bar);
+        tapxy(340, 20); CHECK(S.smeter_dial == 1 && !ui_in_menu(), "S-meter tap: the dial (%d)", S.smeter_dial);
+        ppm("smeter_dial");
+        /* the readings where the bar has them (S from x 266, dBm to x 420, y 2..19); the
+         * chip row's SNR place stays empty, also when the SNR changes or after a full redraw */
+        #define CORNERS() (COUNT(264, 311, 2, 19, SPX(x, y) != th->bg) + COUNT(346, 427, 2, 19, SPX(x, y) != th->bg))
+        static uint8_t cor_snap[20][164][3];
+        for (int y = 0; y < 20; ++y) memcpy(cor_snap[y], fb[y][264], sizeof cor_snap[y]);
+        CHECK(COUNT(264, 311, 2, 19, SPX(x, y) != th->bg) > 20 && COUNT(346, 427, 2, 19, SPX(x, y) != th->bg) > 30,
+              "dial: S reading and dBm where the bar has them (%d pixels)", CORNERS());
+        CHECK(COUNT(264, 427, 0, 19, SPX(x, y) == th->smeter || SPX(x, y) == th->amber) <= COUNT(264, 427, 2, 19, SPX(x, y) == th->amber),
+              "dial: the arc stays under the readings (rows 0..19 hold only the amber over-S9 text)");
+        /* the dial reaches into the chip row where the SNR was: a change of SNR changes nothing */
+        static uint8_t snr_snap[16][84][3];
+        for (int y = 0; y < 16; ++y) memcpy(snr_snap[y], fb[46 + y][344], sizeof snr_snap[y]);
+        ST.snr_db = 20; ST.now_ms += 50; ui_draw(); ui_full_redraw(); ui_draw();
+        int snr_same = 1;
+        for (int y = 0; y < 16; ++y) snr_same &= memcmp(snr_snap[y], fb[46 + y][344], sizeof snr_snap[y]) == 0;
+        CHECK(snr_same, "dial: no SNR (a change of it, and a full redraw, change nothing there)");
+        CHECK(CORNERS() > 50, "dial: the readings back after a full redraw (%d)", CORNERS());
+        ST.smeter_dbm = -100; ST.now_ms += 50; ui_draw();
+        int same = 1;
+        for (int y = 0; y < 20; ++y) same &= memcmp(cor_snap[y], fb[y][264], sizeof cor_snap[y]) == 0;
+        CHECK(!same, "dial: the readings follow the signal");
+        ST.smeter_dbm = -60; ST.now_ms += 50; ui_draw();
+        /* the theme's colours: the arc in the bar's colour to S9 and amber above */
+        for (int t = 0; t < UI_NTHEMES; ++t) {
+            const uint8_t keep_t = S.theme; S.theme = (uint8_t)t; ST.now_ms += 50; ui_draw();
+            const theme_t *tt = &THEMES[t];
+            const int lo = COUNT(264, 427, 0, 44, SPX(x, y) == tt->smeter), hi = COUNT(264, 427, 0, 44, SPX(x, y) == tt->amber);
+            const int bg = COUNT(264, 427, 0, 3, SPX(x, y) == tt->bg);
+            CHECK(lo > 40 && hi > 40 && bg > 300, "dial in theme %d: arc %d below S9, %d above, ground %d", t, lo, hi, bg);
+            if (t == 3) ppm("smeter_dial_light");
+            S.theme = keep_t;
+        }
+        ST.now_ms += 50; ui_draw();
+        /* the needle at S6 (-90 dBm): S0..S9 take 47 % of the arc (-81..+81 deg of an ellipse with
+         * Rx 82, Ry 36); pivot (346, 56) */
+        ST.smeter_dbm = -90;
+        for (int k = 0; k < 40; ++k) { ST.now_ms += 50; ui_draw(); }
+        {
+            /* the needle's pixels: those that change when it moves away (S9+50); their middle
+             * on row 40 is where the ellipse puts it */
+            const int y = 40; const float an = -1.414f + (37.0f / 54.0f * 0.47f) * 2.828f;
+            const int xe = 346 + (int)lroundf((56 - y) * (82.0f * sinf(an)) / (36.0f * cosf(an)));
+            static uint8_t at[164][3];
+            memcpy(at, fb[y][264], sizeof at);
+            ST.smeter_dbm = -23; for (int k = 0; k < 40; ++k) { ST.now_ms += 50; ui_draw(); }
+            int n = 0, sx = 0;
+            for (int x = xe - 12; x <= xe + 12; ++x) if (memcmp(at[x - 264], fb[y][x], 3)) { n++; sx += x; }
+            const float mid = n ? (float)sx / (float)n : 0.0f;
+            CHECK(n >= 3 && n <= 16 && fabsf(mid - (float)xe) <= 1.5f, "the dial needle at S6 is at x %d (%d pixels, middle %.1f)", xe, n, (double)mid);
+            ST.smeter_dbm = -90; for (int k = 0; k < 40; ++k) { ST.now_ms += 50; ui_draw(); }
+        }
+        ppm("smeter_dial_90");
+        /* needle-only redraws: from S9+40 down to S2 and back up, then settled: the window is the
+         * same as a full redraw (the old needle fully wiped), and a small move sends few pixels */
+        static uint8_t snap[42][164][3];
+        const float path[] = { -33, -115, -90, -88 };
+        long moved_px = 0; int moved_frames = 0;
+        for (unsigned i = 0; i < sizeof path / sizeof path[0]; ++i) {
+            ST.smeter_dbm = path[i];
+            if (i == 3) g_needle_px = 0;
+            for (int k = 0; k < 60; ++k) {
+                const long before = g_needle_px; ST.now_ms += 50; ui_draw();
+                if (i == 3 && g_needle_px > before) moved_frames++;
+            }
+            if (i == 3) moved_px = g_needle_px;
+        }
+        for (int y = 0; y < 42; ++y) memcpy(snap[y], fb[20 + y][264], sizeof snap[y]);
+        g_dial_px = 0; ui_full_redraw(); ui_draw();
+        const long full_px = g_dial_px;
+        int diff = 0;
+        for (int y = 0; y < 42; ++y) diff += memcmp(snap[y], fb[20 + y][264], sizeof snap[y]) != 0;
+        CHECK(diff == 0, "dial: needle-only redraws leave the same picture as a full one (%d rows differ)", diff);
+        /* a full redraw: the screen's ground fill and the whole dial window (164 x 42, rows 20..61) */
+        printf("dial: a full redraw sends %ld pixels; -90 to -88 dBm: %ld pixels in %d frames\n", full_px, moved_px, moved_frames);
+        CHECK(full_px == 2 * 164 * 42, "dial: a full redraw sends the ground and the window once (%ld)", full_px);
+        CHECK(moved_frames > 0 && moved_px / moved_frames < 164 * 42 / 5, "dial: a small move sends under a fifth of the window a frame (%ld in %d)", moved_px, moved_frames);
+        /* held still: nothing sent */
+        g_dial_px = 0; for (int k = 0; k < 10; ++k) { ST.now_ms += 50; ui_draw(); }
+        CHECK(g_dial_px == 0, "dial: a steady signal sends nothing (%ld)", g_dial_px);
+        /* chips: with the dial they end at x 262 (it reaches into the chip row); with the bar they
+         * go on to x 343. Many chips on to fill the row: x 264..343 of the chip row is the same as
+         * with few chips under the dial, and differs under the bar. */
+        {
+            #define CHIPROW(buf) for (int y = 0; y < 16; ++y) memcpy(buf[y], fb[46 + y][264], sizeof buf[y])
+            #define SAMEROW(buf) ({ int s_ = 1; for (int y = 0; y < 16; ++y) s_ &= memcmp(buf[y], fb[46 + y][264], sizeof buf[y]) == 0; s_; })
+            static uint8_t few[16][80][3];
+            const uint8_t k_nb = S.nb_on, k_pre = S.preamp, k_att = S.att_db, k_notch = S.notch_on;
+            S.nb_on = 0; S.preamp = 0; S.att_db = 0; S.notch_on = 0; ST.now_ms += 50; ui_draw(); CHIPROW(few);
+            S.nb_on = 1; S.preamp = 1; S.att_db = 7; S.notch_on = 1; ST.now_ms += 50; ui_draw();
+            CHECK(SAMEROW(few), "dial: chips end before the dial (x 264..343 as with few chips)");
+            ppm("smeter_dial_chips");
+            /* a tap on the dial's part of the chip row swaps to the bar; the chips come back */
+            tapxy(400, 55); CHECK(S.smeter_dial == 0 && !ui_in_menu(), "a tap on the dial in the chip row: the bar (%d)", S.smeter_dial);
+            S.nb_on = 0; S.preamp = 0; S.att_db = 0; S.notch_on = 0; ST.now_ms += 50; ui_draw(); CHIPROW(few);
+            S.nb_on = 1; S.preamp = 1; S.att_db = 7; S.notch_on = 1; ST.now_ms += 50; ui_draw();
+            CHECK(!SAMEROW(few), "bar: the chips go on past x 262 again");
+            S.nb_on = k_nb; S.preamp = k_pre; S.att_db = k_att; S.notch_on = k_notch; ST.now_ms += 50; ui_draw();
+            tapxy(340, 20); CHECK(S.smeter_dial == 1, "S-meter tap: the dial again (%d)", S.smeter_dial);
+        }
+        tapxy(340, 20); CHECK(S.smeter_dial == 0 && !ui_in_menu(), "S-meter tap again: the bar (%d)", S.smeter_dial);
+        CHECK(COUNT(344, 427, 46, 61, SPX(x, y) != th->bg) > 20, "bar again: the SNR is back");
+        ppm("smeter_bar");
+        ST.smeter_dbm = -90; ST.snr_db = 12;
+    }
+    NAV(5); CHECK(ui_in_menu(), "MENU on the rail"); NAV(5);
     tapxy(60, 54); CHECK(ui_in_menu(), "mode chip opens MODE"); ppm("mode_from_chip"); NAV(1);
     {   /* spectrum / waterfall: tap tunes to the nearest kHz; a 0.8 s hold on the left half
          * makes the view one width narrower, on the right half wider, stopping at 40 and 960

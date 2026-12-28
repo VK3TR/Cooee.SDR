@@ -57,6 +57,12 @@ on air. `docs/ROADMAP.md` has the full status.
 - S-meter in dBm with S units (IARU HF scale, S9 = −73 dBm) and SNR, calibrated against a
   signal generator (tinySA) on 80, 40, 20 and 10 m; the panorama's dBm scale and the
   squelch threshold use the same calibration.
+  A tap on the S-meter swaps the bar for an analogue dial with a needle (S1 to S9+60, the
+  arc in the theme's S-meter colour to S9 and amber above) and back; the choice is kept.
+  On the dial, the S reading and dBm stay where the bar has them, and the dial (a half
+  ellipse with a needle and hub, symmetrical about the middle) is under them, down into the
+  right of the chip row: chips that would reach under it are not shown while it is on. The
+  dial shows no SNR. Dial after a patch by PR2RG.
 - MENU and DSP: categories on the left, their settings on the right. A tap on a switch or
   a choice changes it; a tap on a number selects it for the volume knob, and a second tap
   opens the keypad to type the value. On wide settings such as Freq correction a fast knob
@@ -103,7 +109,7 @@ on air. `docs/ROADMAP.md` has the full status.
   Up to 1024 spots are kept for the last hour and the newest 64 drawn. Countries: Natural
   Earth 1:110m admin-0 (public domain). On the radio: 20 m FT8 stations placed, zoom, azimuth
   and spot selection work.
-- Touch: tap the frequency for the keypad, the S-meter for MENU > Radio, a chip to open
+- Touch: tap the frequency for the keypad, the S-meter to swap bar and dial, a chip to open
   or switch it; tap the spectrum or waterfall to tune there, and
   hold it for 0.8 s to change its width: on the left half one step narrower, on the
   right half one step wider (5 / 10 / 20 / 40 / 80 / 160 / 480 / 960 kHz); two fingers,

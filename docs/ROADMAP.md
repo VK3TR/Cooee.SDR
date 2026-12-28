@@ -37,6 +37,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ S-meter in dBm: gain-compensated passband level (stock's band-dependent LNA GR correction
   −24/−7/−4.5 dB applied), calibrated 2026-12-25 with a tinySA through fixed pads: linear S1 to
   S9+40 on 20 m, S9 the same on 80/40/20 m, 10 m 2 dB low; 🔶 not checked above 30 MHz
+- 🔶 Analogue S-meter dial (a tap on the S-meter swaps it with the bar; after PR2RG, issue #25):
+  host-tested, theme colours; a moving needle redraws only the pixels near it. Not yet on the radio
 
 ## M4 — receiver feature parity
 - ✅ NFM, WFM mono/stereo + RDS (PS on the info strip), SAM/SAM-U/SAM-L, variable filters
