@@ -1,5 +1,6 @@
 /* console.c — see console.h */
 #include "console.h"
+#include "settings.h"                  /* SET_FREQ_MIN_HZ / MAX */
 #include <string.h>
 
 const char CONSOLE_HELP[] =
@@ -12,7 +13,7 @@ const char CONSOLE_HELP[] =
     "  lna on|off|auto  tuner LNA gain reduction (auto: on 1.8-4.5 MHz, against\r\n"
     "                medium-wave mixing on 160/80 m without the HF board)\r\n"
     "  mixer on|off  tuner mixer gain reduction\r\n"
-    "  tune N   tune to N kHz (100..2000000)\r\n"
+    "  tune N   tune to N kHz (10..2000000)\r\n"
     "  tone on|off   1 kHz test tone to the codec instead of the receiver audio\r\n"
     "  spk on|off    speaker amplifier enable (PE1)\r\n"
     "  ar            play the power-off AR prosign on the speaker (no power-off)\r\n"
@@ -189,7 +190,7 @@ static cmd_t parse(cline_t *c)
             for (m = b; *m && *m != ' '; ++m) {}
             if (!*m) return CMD_BADARG;
             *m++ = 0; while (*m == ' ') m++;
-            if (!number(b, &hz) || hz < 50000 || hz > 2000000000) return CMD_BADARG;
+            if (!number(b, &hz) || hz < (int32_t)SET_FREQ_MIN_HZ || hz > (int32_t)SET_FREQ_MAX_HZ) return CMD_BADARG;
             for (int i = 0; i < 7; ++i) if (eq(m, M[i])) mode = i;
             if (mode < 0) return CMD_BADARG;
         }
@@ -228,7 +229,7 @@ static cmd_t parse(cline_t *c)
     static const struct { const char *name; cmd_t cmd; int32_t lo, hi; bool onoff; } T[] = {
         { "gain", CMD_GAIN, 0, 60, false }, { "att", CMD_ATT, 0, 31, false },
         { "lna", CMD_LNA, 0, 2, true }, { "mixer", CMD_MIXER, 0, 1, true },
-        { "tune", CMD_TUNE, 100, 2000000, false },
+        { "tune", CMD_TUNE, SET_FREQ_MIN_HZ / 1000, SET_FREQ_MAX_HZ / 1000, false },
         { "utc", CMD_UTC, 0, 86399999, false },
         { "presel", CMD_PRESEL, 0, 0x1e, false },
         { "tone", CMD_TONE, 0, 1, true }, { "spk", CMD_SPK, 0, 1, true },

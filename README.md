@@ -27,6 +27,8 @@ on air. `docs/ROADMAP.md` has the full status.
 ## Features
 
 ### Receiver
+- Tunes from 10 kHz to 2 GHz. Below about 100 kHz the tuner's sensitivity falls, and it varies
+  from radio to radio. Signals in VLF, such as SAQ Grimeton on 17.2 kHz, need a good antenna.
 - 160 kHz I/Q sample rate, as stock, which gives a 160 kHz span and WFM stereo.
 - Modes: AM, SAM (synchronous AM: both sidebands, or one with SAM-U / SAM-L), LSB, USB,
   CW, NFM, WFM mono/stereo with RDS (station name on screen; the RDS clock time sets an

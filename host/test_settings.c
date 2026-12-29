@@ -105,6 +105,30 @@ int main(void)
     s.mode = 99; s.volume = 200; s.zoom = 3; s.bw_lo[DM_USB] = 3000; s.bw_hi[DM_USB] = 100;
     settings_sanitize(&s);
     CHECK(s.mode == DM_AM && s.volume == 63 && s.zoom == 1 && s.bw_hi[DM_USB] > s.bw_lo[DM_USB], "sanitize");
+    {   /* the dial range: 10 kHz - 2 GHz (issue #26: was 50 kHz), dial and memory cells */
+        settings_t v = s;
+        v.freq_hz = 17200u; settings_mem(&v, 5)->used = 1; settings_mem(&v, 5)->freq_hz = 17200u; settings_mem(&v, 5)->mode = DM_CW;
+        settings_sanitize(&v);
+        CHECK(v.freq_hz == 17200u && settings_mem(&v, 5)->freq_hz == 17200u, "sanitize keeps 17.2 kHz (%lu)", (unsigned long)v.freq_hz);
+        v.freq_hz = 9999u; settings_mem(&v, 5)->freq_hz = 0; settings_sanitize(&v);
+        CHECK(v.freq_hz == 10000u && settings_mem(&v, 5)->freq_hz == 10000u, "sanitize: up to 10 kHz (%lu)", (unsigned long)v.freq_hz);
+        v.freq_hz = 17200u; settings_mem(&v, 5)->freq_hz = 17200u;
+        CHECK(settings_save(&v, wr, rd), "save 17.2 kHz");
+        settings_t w; CHECK(settings_load(&w, rd) == SET_LOADED && w.freq_hz == 17200u && settings_mem(&w, 5)->freq_hz == 17200u,
+                            "17.2 kHz round trip (%lu)", (unsigned long)w.freq_hz);
+        /* the tuner LO: dial - 12 kHz down to a 38 kHz LO; below, the LO above the dial, >= 38 kHz,
+         * and never closer than the shift to the dial (no uint32_t wrap at a 10 kHz dial) */
+        CHECK(tuner_lo_hz(14074000u, 12000u) == 14062000u, "LO: dial - 12 kHz");
+        CHECK(tuner_lo_hz(50000u, 12000u) == 38000u, "LO at a 50 kHz dial: 38 kHz, as before");
+        CHECK(tuner_lo_hz(49999u, 12000u) == 61999u, "LO at 49.999 kHz: above the dial");
+        CHECK(tuner_lo_hz(17200u, 12000u) == 38000u, "LO at 17.2 kHz: 38 kHz (%lu)", (unsigned long)tuner_lo_hz(17200u, 12000u));
+        CHECK(tuner_lo_hz(10000u, 12000u) == 38000u, "LO at 10 kHz: 38 kHz, no wrap");
+        CHECK(tuner_lo_hz(100000000u, 0) == 100000000u && tuner_lo_hz(20000u, 0) == 38000u, "LO with no shift (WFM)");
+        for (uint32_t f = SET_FREQ_MIN_HZ; f < 200000u; f += 100u) {
+            uint32_t lo = tuner_lo_hz(f, 12000u), d = lo > f ? lo - f : f - lo;
+            if (lo < SET_LO_MIN_HZ || d < 12000u || d > 40000u) { CHECK(0, "LO at %lu Hz: %lu", (unsigned long)f, (unsigned long)lo); break; }
+        }
+    }
     s.wtf_auto_off = 3; settings_sanitize(&s); CHECK(s.wtf_auto_off == 1, "sanitize: auto level off stays 1");
     s.wtf_auto_off = 0;
     s.smeter_dial = 3; settings_sanitize(&s); CHECK(s.smeter_dial == 1, "sanitize: S-meter style stays 0 or 1");

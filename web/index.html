@@ -311,7 +311,7 @@
       o.push(meta.dec, meta.nomode ? 1 : 0, n);
       for (const it of g.items) {
         const hz = Math.round(it.hz);
-        if (!(hz >= 50000 && hz <= 2000000000)) throw new Error(`${meta.id}: ${hz / 1000} kHz is outside 50 kHz – 2 GHz`);
+        if (!(hz >= 10000 && hz <= 2000000000)) throw new Error(`${meta.id}: ${hz / 1000} kHz is outside 10 kHz – 2 GHz`);
         o.push(hz & 255, (hz >>> 8) & 255, (hz >>> 16) & 255, (hz >>> 24) & 255);
         if (!meta.nomode) o.push(it.mode);
       }
@@ -336,7 +336,7 @@
     cells.forEach((c, i) => {
       if (c.used) {
         const hz = Math.round(c.hz);
-        if (!(hz >= 50000 && hz <= 2000000000)) throw new Error(`Cell ${i + 1}: ${hz / 1000} kHz is outside 50 kHz – 2 GHz`);
+        if (!(hz >= 10000 && hz <= 2000000000)) throw new Error(`Cell ${i + 1}: ${hz / 1000} kHz is outside 10 kHz – 2 GHz`);
         if (!(c.lo >= -20000 && c.hi <= 20000 && c.lo < c.hi)) throw new Error(`Cell ${i + 1}: the passband needs low < high (within ±20000 Hz)`);
       }
       const hz = c.used ? Math.round(c.hz) : 0, lo = c.used ? c.lo : 0, hi = c.used ? c.hi : 0;
@@ -628,7 +628,7 @@ function renderMems() {
         const t = f.value.trim();
         if (t === '') { c.used = false; row.classList.add('off'); f.classList.remove('bad'); return; }
         const v = parseFloat(t.replace(',', '.')) * 1000;
-        if (!(v >= 50000 && v <= 2e9)) { f.classList.add('bad'); return; }
+        if (!(v >= 10000 && v <= 2e9)) { f.classList.add('bad'); return; }
         if (!c.used) {                              /* a new cell: the mode and passband of the cell above, else USB 300–2700 */
           const p = mems[i - 1] && mems[i - 1].used ? mems[i - 1] : { mode: 2, lo: 300, hi: 2700 };
           c.mode = p.mode; c.lo = p.lo; c.hi = p.hi; m.value = c.mode; lo.value = c.lo; hi.value = c.hi;

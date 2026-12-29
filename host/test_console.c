@@ -76,6 +76,8 @@ int main(void)
     CHECK(feed(&c, "lna maybe\r") == CMD_BADARG, "lna bad value");
     CHECK(feed(&c, "tune 7074\r") == CMD_TUNE && c.arg == 7074, "tune 7074");
     CHECK(feed(&c, "tune 99999999999\r") == CMD_BADARG, "tune overflow");
+    CHECK(feed(&c, "tune 17\r") == CMD_TUNE && c.arg == 17, "tune 17 kHz: VLF (issue #26)");
+    CHECK(feed(&c, "tune 9\r") == CMD_BADARG, "tune 9 kHz: below the 10 kHz floor");
     CHECK(feed(&c, "dfu now\r") == CMD_UNKNOWN, "dfu with junk still refused");
     CHECK(feed(&c, "tone on\r") == CMD_TONE && c.arg == 1, "tone on");
     CHECK(feed(&c, "spk off\r") == CMD_SPK && c.arg == 0, "spk off");
@@ -91,6 +93,8 @@ int main(void)
     CHECK(feed(&c, "mem 31 517000 usb\r") == CMD_MEM && c.arg == (31 | (2 << 8)) && c.arg2 == 517000, "mem N HZ MODE");
     CHECK(feed(&c, "mem 50 19679500 USB\r") == CMD_MEM && (c.arg & 0xff) == 50 && c.arg2 == 19679500, "mem 50, case");
     CHECK(feed(&c, "mem 7 off\r") == CMD_MEM && c.arg == 7, "mem N off");
+    CHECK(feed(&c, "mem 8 17200 cw\r") == CMD_MEM && c.arg2 == 17200, "mem 17.2 kHz: VLF (issue #26)");
+    CHECK(feed(&c, "mem 8 9999 cw\r") == CMD_BADARG, "mem below 10 kHz");
     CHECK(feed(&c, "mem 9 145175000 nfm\r") == CMD_MEM && c.arg2 == 145175000, "mem 9-digit decimal Hz");
     CHECK(feed(&c, "mem 9 1999999999 nfm\r") == CMD_MEM && c.arg2 == 1999999999, "mem 10-digit decimal Hz");
     CHECK(feed(&c, "mem 9 2000000001 nfm\r") == CMD_BADARG, "mem above 2 GHz");

@@ -178,7 +178,7 @@ int band_plan_export(uint8_t *o)
     return w;
 }
 
-static bool hz_ok(uint32_t hz) { return hz >= 50000u && hz <= 2000000000u; }
+static bool hz_ok(uint32_t hz) { return hz >= SET_FREQ_MIN_HZ && hz <= SET_FREQ_MAX_HZ; }
 static uint32_t rd32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 
 /* one list at b[*r] into the copies: g = BPG index (Hz + mode) or BPG_NG + 0/1 (NAVTEX/WEFAX, Hz) */

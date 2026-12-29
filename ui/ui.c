@@ -2672,7 +2672,7 @@ static ui_action_t tap_keypad(int x, int y)
         else if (!strcmp(k, "<")) { if (n) s_keys[n - 1] = 0; }
         else if (!strcmp(k, "MHz") || !strcmp(k, "kHz")) {
             double v = atof(s_keys) * (k[0] == 'M' ? 1e6 : 1e3);
-            if (v >= 50000.0 && v <= 2e9) S->freq_hz = (uint32_t)(v + 0.5);
+            if (v >= SET_FREQ_MIN_HZ && v <= SET_FREQ_MAX_HZ) S->freq_hz = (uint32_t)(v + 0.5);
             go(V_KEYPAD);
             return a;
         } else if (n < 12) { s_keys[n] = k[0]; s_keys[n + 1] = 0; }
@@ -2774,7 +2774,7 @@ static void tune_tap(int col)
         default:     grid = 1000; break;               /* AM, SAM */
         }
     }
-    if (f > 50000) S->freq_hz = (uint32_t)(f / grid + 0.5) * (uint32_t)grid;
+    if (f >= SET_FREQ_MIN_HZ) S->freq_hz = (uint32_t)(f / grid + 0.5) * (uint32_t)grid;
 }
 
 static ui_action_t tap(int x, int y)
@@ -3129,8 +3129,8 @@ static void tune(int dt)
     int64_t st = ui_steps[S->step_i];
     int64_t f = (int64_t)S->freq_hz + (int64_t)dt * mult * st;
     f -= f % st;
-    if (f < 50000) f = 50000;
-    if (f > 2000000000) f = 2000000000;
+    if (f < SET_FREQ_MIN_HZ) f = SET_FREQ_MIN_HZ;
+    if (f > SET_FREQ_MAX_HZ) f = SET_FREQ_MAX_HZ;
     S->freq_hz = (uint32_t)f;
 }
 static void volume(int dv) { int v = S->volume + dv; S->volume = (uint8_t)(v < 0 ? 0 : v > 63 ? 63 : v); }
@@ -3250,8 +3250,8 @@ ui_action_t ui_wheel_at(int x, int y, int detents)
     uint32_t p = az_layout() ? 0 : freq_digit_at(x, y);   /* the azimuth view: no frequency digits there */
     if (!p) return ui_encoders(detents, 0);
     int64_t f = (int64_t)S->freq_hz + (int64_t)detents * p;
-    if (f < 50000) f = 50000;
-    if (f > 2000000000) f = 2000000000;
+    if (f < SET_FREQ_MIN_HZ) f = SET_FREQ_MIN_HZ;
+    if (f > SET_FREQ_MAX_HZ) f = SET_FREQ_MAX_HZ;
     S->freq_hz = (uint32_t)f;
     ui_action_t a = { UIA_NONE, 0 };
     return a;

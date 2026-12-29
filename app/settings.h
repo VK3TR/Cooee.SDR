@@ -48,6 +48,23 @@ enum { OUT_HP = 0, OUT_SPK, OUT_BOTH };
 #define ZOOM_N5    5                     /* 5 kHz */
 #define zoom_narrow(z)    ((z) == ZOOM_N20 || (z) == ZOOM_N10 || (z) == ZOOM_N5)
 
+/* the dial range. 10 kHz (was 50 kHz) for VLF: SAQ Grimeton on 17.2 kHz has been heard on
+ * this hardware (issue #26). The tuner itself goes lower: below 60 MHz drivers/msi001.c mixes
+ * up to a 132 MHz first IF, and the lowest band filter (stock 0x08007eb4) passes all of < 12 MHz. */
+#define SET_FREQ_MIN_HZ 10000u
+#define SET_FREQ_MAX_HZ 2000000000u
+/* the tuner LO for a dial that sits `shift` Hz above it (app/main.c IF_SHIFT_HZ). The LO stays
+ * at or above 38 kHz, the lowest the 50 kHz floor ever set (50 - 12 kHz): no new LO range for
+ * the tuner. Where the dial is too low for that, the LO goes above the dial instead, still at
+ * least `shift` from it, so the station stays clear of the DC notch. The receiver takes the
+ * dial's offset from the LO that was set (rx_set_shift), so either side works. */
+#define SET_LO_MIN_HZ   38000u
+static inline uint32_t tuner_lo_hz(uint32_t dial, uint32_t shift)
+{
+    if (dial >= SET_LO_MIN_HZ + shift) return dial - shift;
+    return dial + shift > SET_LO_MIN_HZ ? dial + shift : SET_LO_MIN_HZ;
+}
+
 typedef struct {
     uint32_t freq_hz;
     uint8_t  mode;

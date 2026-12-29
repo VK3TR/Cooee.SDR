@@ -505,7 +505,7 @@ static void apply_audio(void);
 static void apply_if_gain(void)
 {
     wide_cancel();
-    uint32_t lo = s_set.freq_hz - if_shift();
+    uint32_t lo = tuner_lo_hz(s_set.freq_hz, if_shift());
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
     msi001_gain_t g = { .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
     msi001_tune((uint32_t)((int64_t)lo + corr), &g);
@@ -546,7 +546,7 @@ static void retune(void)
 {
     wide_cancel();
     uint32_t dial = s_set.freq_hz;
-    uint32_t lo = dial - if_shift();
+    uint32_t lo = tuner_lo_hz(dial, if_shift());
     {   /* RF AGC: a jump beyond the I/Q span leaves the signals it remembered */
         static uint32_t agc_lo;
         if ((lo > agc_lo ? lo - agc_lo : agc_lo - lo) > 80000u) rf_agc_retune(&s_rfagc);
@@ -1130,7 +1130,7 @@ static void wide_start(void)
 {
     if (!s_wmem) return;
     const int n = zoom_wide_segs(s_set.zoom);
-    uint32_t lo = s_set.freq_hz - if_shift();
+    uint32_t lo = tuner_lo_hz(s_set.freq_hz, if_shift());
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
     s_wsw_g = (msi001_gain_t){ .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
     s_wsw_home = (uint32_t)((int64_t)lo + corr);
@@ -1200,7 +1200,7 @@ static void hop_test_run(int khz)
 {
     wide_cancel();
     const float fs = (float)HAL_SAI_FS_HZ;
-    uint32_t lo = s_set.freq_hz - if_shift();
+    uint32_t lo = tuner_lo_hz(s_set.freq_hz, if_shift());
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
     msi001_gain_t g = { .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
     const uint32_t home = (uint32_t)((int64_t)lo + corr), away = home + (uint32_t)khz * 1000u;

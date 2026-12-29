@@ -63,7 +63,7 @@ static bool mem_check(const uint8_t *b, mem_cell_t *t)
         m->freq_hz = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
         m->mode = p[4];
         m->bw_lo = (int16_t)(p[6] | p[7] << 8); m->bw_hi = (int16_t)(p[8] | p[9] << 8);
-        if (m->freq_hz < 50000u || m->freq_hz > 2000000000u || m->mode >= DM_COUNT) return false;
+        if (m->freq_hz < SET_FREQ_MIN_HZ || m->freq_hz > SET_FREQ_MAX_HZ || m->mode >= DM_COUNT) return false;
         if (m->bw_lo < -20000 || m->bw_hi > 20000 || m->bw_lo >= m->bw_hi) return false;
     }
     return true;
@@ -156,7 +156,7 @@ uint8_t settings_dim_level(const settings_t *s)
 
 void settings_sanitize(settings_t *s)
 {
-    CLAMP(s->freq_hz, 50000u, 2000000000u);
+    CLAMP(s->freq_hz, SET_FREQ_MIN_HZ, SET_FREQ_MAX_HZ);
     if (s->anf_mode > 2) s->anf_mode = 0;
     if (s->touch_filter > 3) s->touch_filter = 1;
     if (s->man_gain < -60 || s->man_gain > 60) s->man_gain = 20;
@@ -230,7 +230,7 @@ void settings_sanitize(settings_t *s)
         c->used &= 1;
         if (!c->used) { memset(c, 0, sizeof *c); continue; }
         if (c->mode >= DM_COUNT) c->mode = DM_AM;
-        CLAMP(c->freq_hz, 50000u, 2000000000u);
+        CLAMP(c->freq_hz, SET_FREQ_MIN_HZ, SET_FREQ_MAX_HZ);
     }
 }
 

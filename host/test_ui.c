@@ -767,6 +767,16 @@ int main(void)
     for (unsigned i = 0; i < sizeof seq / sizeof seq[0]; ++i) KEY(seq[i]);
     CHECK(S.freq_hz == 14074000u, "keypad 14.074 MHz (%lu)", (unsigned long)S.freq_hz);
     CHECK(!ui_in_menu(), "keypad closes");
+    {   /* VLF by keypad (issue #26): 17.2 kHz (SAQ Grimeton) is taken, 9 kHz is not */
+        int saq[] = { 0, 8, 12, 1, 7 };                  /* "1","7",".","2","kHz" */
+        tapxy(120, 20); for (unsigned i = 0; i < sizeof saq / sizeof saq[0]; ++i) KEY(saq[i]);
+        CHECK(S.freq_hz == 17200u, "keypad 17.2 kHz (%lu)", (unsigned long)S.freq_hz);
+        int nine[] = { 10, 7 };                          /* "9","kHz" */
+        tapxy(120, 20); for (unsigned i = 0; i < sizeof nine / sizeof nine[0]; ++i) KEY(nine[i]);
+        CHECK(S.freq_hz == 17200u, "keypad 9 kHz: below the floor, ignored (%lu)", (unsigned long)S.freq_hz);
+        ui_draw(); ppm("vlf_17k2");
+        S.freq_hz = 14074000u;
+    }
 
     /* encoders on the main screen */
     uint32_t f0 = S.freq_hz; S.step_i = 1;
@@ -784,7 +794,10 @@ int main(void)
         S.freq_hz = 1234567890u;                        /* "1234.567" + ".89": 10 Hz last digit */
         ui_wheel_at(56 + 8 * 20 + 12 + 18, 30, 1); CHECK(S.freq_hz == 1234567900u, "wheel on the last digit above 1 GHz steps 10 Hz (%lu)", (unsigned long)S.freq_hz);
         S.freq_hz = 60000u;                             /* "0.060": the 10 kHz digit at x 116..135 */
-        ui_wheel_at(126, 30, -1); CHECK(S.freq_hz == 50000u, "wheel clamps at 50 kHz (%lu)", (unsigned long)S.freq_hz);
+        ui_wheel_at(126, 30, -1); CHECK(S.freq_hz == 50000u, "wheel goes below 60 kHz (%lu)", (unsigned long)S.freq_hz);
+        ui_wheel_at(126, 30, -5); CHECK(S.freq_hz == 10000u, "wheel clamps at 10 kHz, not 50 (issue #26) (%lu)", (unsigned long)S.freq_hz);
+        S.freq_hz = 17200u; S.step_i = 3;               /* 1 kHz steps */
+        ui_wheel_at(200, 200, -9); CHECK(S.freq_hz == 10000u, "tuning steps clamp at 10 kHz (%lu)", (unsigned long)S.freq_hz);
         S.freq_hz = keep;
     }
     /* header: a tap on the S-meter swaps the bar and the dial (after PR2RG, issue #25; MENU > Radio

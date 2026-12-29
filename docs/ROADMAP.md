@@ -43,6 +43,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   dial 19.5 %, bar 19.5 %; a 30 dB swing of the needle adds about 1 % for a second
 
 ## M4 — receiver feature parity
+- 🔶 VLF (2026-12-29, issue #26): the dial goes down to 10 kHz (was 50 kHz), by the knob,
+  keypad, console `tune`/`mem` and the web memory editor. Below a 50 kHz dial the tuner LO
+  stays at 38 kHz or more, the lowest the 50 kHz floor set, and goes above the dial if needed.
+  Host-tested; not yet checked on the radio or on air below 50 kHz
 - 🔶 NFM voice compressor (2026-12-29, from GALENA SDR 0.5.4): DSP > AGC > Voice comp, Off
   (default) / Low / Mid / High, before the AGC; host test +1.4 / +2.2 / +3.3 dB mean voice level
   at the same peak. Not yet heard on air
