@@ -25,6 +25,10 @@ void  spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, f
 #define SPEC_WIDE_STEP_HZ  120000
 #define spec_fft_wide_seg_hz(k, segs) ((2 * (k) - ((segs) - 1)) * (SPEC_WIDE_STEP_HZ / 2))
 void  spec_fft_columns_wide(const int16_t *iq, int n, int iq_swap, int q_invert, int segs, float centre_hz, float *col_db);
+/* columns that start below min_hz read SPEC_NO_DATA_DB (blank; the auto scale skips them).
+ * Column c's lower edge is centre_hz + (c - SPEC_COLS/2) * hz_per_col, as in every RF view.
+ * Below the dial's floor the I/Q holds only images and the tuner's own low-frequency noise. */
+void  spec_fft_blank_below(float *col_db, double centre_hz, float hz_per_col, double min_hz);
 /* start learning the DC hump again (the view changed) */
 void  spec_fft_dc_relearn(void);
 float spec_fft_hz_per_col(int zoom);   /* zoom 1/2/4: 160/80/40 kHz; 20/10/5: that span in kHz */

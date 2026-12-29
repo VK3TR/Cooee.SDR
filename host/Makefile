@@ -23,7 +23,7 @@ test_input: test_input.c ../drivers/encoder.c
 	$(CC) $(CFLAGS) -I../drivers $^ -o $@
 
 test_display: test_display.c ../drivers/ili9488.c ../drivers/ft6x36.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../ui/mirror.c ../ui/screen_bench.c ../dsp/spec_fft.c
-	$(CC) $(CFLAGS) -I../drivers -I../ui $^ $(FT8)/fft/kiss_fft.c -lm -o $@
+	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app $^ $(FT8)/fft/kiss_fft.c -lm -o $@
 
 test_console: test_console.c ../ui/console.c
 	$(CC) $(CFLAGS) -I../ui -I../app $^ -o $@

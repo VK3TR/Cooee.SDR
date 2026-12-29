@@ -124,6 +124,11 @@ int main(void)
         CHECK(tuner_lo_hz(17200u, 12000u) == 38000u, "LO at 17.2 kHz: 38 kHz (%lu)", (unsigned long)tuner_lo_hz(17200u, 12000u));
         CHECK(tuner_lo_hz(10000u, 12000u) == 38000u, "LO at 10 kHz: 38 kHz, no wrap");
         CHECK(tuner_lo_hz(100000000u, 0) == 100000000u && tuner_lo_hz(20000u, 0) == 38000u, "LO with no shift (WFM)");
+        /* wide-view segments: home + offset, but not below 38 kHz (it wrapped to ~4.29 GHz) */
+        CHECK(tuner_seg_lo_hz(14062000u, -420000) == 13642000u && tuner_seg_lo_hz(14062000u, 420000) == 14482000u, "segment LO: home + offset");
+        CHECK(tuner_seg_lo_hz(38000u, -180000) == 38000u && tuner_seg_lo_hz(38000u, -60000) == 38000u, "segment LO below 38 kHz: 38 kHz, no wrap");
+        CHECK(tuner_seg_lo_hz(418000u, -420000) == 38000u && tuner_seg_lo_hz(458000u, -420000) == 38000u &&
+              tuner_seg_lo_hz(500000u, -420000) == 80000u, "segment LO near the edge");
         for (uint32_t f = SET_FREQ_MIN_HZ; f < 200000u; f += 100u) {
             uint32_t lo = tuner_lo_hz(f, 12000u), d = lo > f ? lo - f : f - lo;
             if (lo < SET_LO_MIN_HZ || d < 12000u || d > 40000u) { CHECK(0, "LO at %lu Hz: %lu", (unsigned long)f, (unsigned long)lo); break; }

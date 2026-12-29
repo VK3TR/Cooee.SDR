@@ -201,6 +201,13 @@ void spec_fft_columns_wide(const int16_t *iq, int n, int iq_swap, int q_invert, 
     }
 }
 
+void spec_fft_blank_below(float *col_db, double centre_hz, float hz_per_col, double min_hz)
+{
+    for (int c = 0; c < SPEC_COLS; ++c)
+        if (centre_hz + (double)(c - SPEC_COLS / 2) * hz_per_col < min_hz) col_db[c] = SPEC_NO_DATA_DB;
+        else break;                                    /* columns rise in frequency */
+}
+
 void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db)
 {
     fft_block(iq, SPEC_FFT_N, iq_swap, q_invert);

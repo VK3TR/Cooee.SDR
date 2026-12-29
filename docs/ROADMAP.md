@@ -46,7 +46,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - 🔶 VLF (2026-12-29, issue #26): the dial goes down to 10 kHz (was 50 kHz), by the knob,
   keypad, console `tune`/`mem` and the web memory editor. Below a 50 kHz dial the tuner LO
   stays at 38 kHz or more, the lowest the 50 kHz floor set, and goes above the dial if needed.
-  Host-tested; not yet checked on the radio or on air below 50 kHz
+  Host-tested; not yet checked on the radio or on air below 50 kHz. The spectrum and
+  waterfall are blank below 10 kHz in every view. The 480/960 kHz views no longer tune
+  segments below a 38 kHz LO: below a ~430 kHz dial they wrapped to ~4.29 GHz and showed
+  the wrong signals there
 - 🔶 NFM voice compressor (2026-12-29, from GALENA SDR 0.5.4): DSP > AGC > Voice comp, Off
   (default) / Low / Mid / High, before the AGC; host test +1.4 / +2.2 / +3.3 dB mean voice level
   at the same peak. Not yet heard on air

@@ -236,6 +236,7 @@ __attribute__((section(".axisram"))) static hop_meas_t s_hop;   /* console "hopt
 enum { WS_IDLE, WS_START, WS_CAP, WS_DONE };
 static volatile int s_wsw_stage, s_wsw_k, s_wsw_n;
 static uint32_t s_wsw_lo[SPEC_WIDE_SEGS_MAX], s_wsw_home;
+static int32_t s_wsw_off[SPEC_WIDE_SEGS_MAX];          /* each segment's LO - home: as planned, or raised (tuner_seg_lo_hz) */
 static msi001_gain_t s_wsw_g;
 static int16_t *s_wseg[SPEC_WIDE_SEGS_MAX] = { s_snap };
 static void *s_wmem;
@@ -1134,7 +1135,10 @@ static void wide_start(void)
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
     s_wsw_g = (msi001_gain_t){ .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, s_set.freq_hz), .mixer_reduce = s_set.mix_gr };
     s_wsw_home = (uint32_t)((int64_t)lo + corr);
-    for (int k = 0; k < n; ++k) s_wsw_lo[k] = s_wsw_home + (uint32_t)(int32_t)spec_fft_wide_seg_hz(k, n);
+    for (int k = 0; k < n; ++k) {
+        s_wsw_lo[k] = tuner_seg_lo_hz(s_wsw_home, spec_fft_wide_seg_hz(k, n));
+        s_wsw_off[k] = (int32_t)((int64_t)s_wsw_lo[k] - s_wsw_home);
+    }
     s_wsw_n = n;
     __asm volatile ("" ::: "memory");                          /* the plan is written before the ISR may see START */
     s_wsw_stage = WS_START;
@@ -1145,7 +1149,7 @@ static void wide_columns(float *cols)
     for (int c = 0; c < SPEC_COLS; ++c) cols[c] = SPEC_NO_DATA_DB;
     const int n = s_wsw_n;
     for (int k = 0; k < n; ++k)
-        spec_fft_columns_wide(s_wseg[k], SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)spec_fft_wide_seg_hz(k, n), cols);
+        spec_fft_columns_wide(s_wseg[k], SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)s_wsw_off[k], cols);
 }
 
 /* console "iqshape": the receiver's response across the I/Q band, from the noise floor: 32 panorama
@@ -2421,7 +2425,7 @@ static void dec_start(uint8_t job)
  * s_pan_cols. The ui task then scales them (gain, audio floor), pushes the waterfall row and takes the
  * SNR, since s_spec and the gains are its own. Below the ui task, so a slow FFT never holds up input. */
 enum { PAN_RF, PAN_NARROW, PAN_AUDIO, PAN_WIDE };
-typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; } pan_job_t;
+typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; uint32_t centre_hz; float hpc; } pan_job_t;
 static pan_job_t s_pan_job;                  /* written by the ui task before it wakes the pan task */
 static volatile bool s_pan_busy;             /* a job posted, its result not yet taken (ui task) */
 static volatile bool s_pan_done;             /* the pan task: s_pan_cols holds the job's columns */
@@ -2462,6 +2466,7 @@ static void pan_task(void *arg)
             } else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;
             s_snap_req = false; s_snap_ready = false;
         }
+        if (j.kind != PAN_AUDIO) spec_fft_blank_below(cols, j.centre_hz, j.hpc, SET_FREQ_MIN_HZ);   /* nothing to see below the floor */
         pan_unlock();
         __atomic_store_n(&s_pan_done, true, __ATOMIC_RELEASE);
     }
@@ -2469,7 +2474,7 @@ static void pan_task(void *arg)
 
 static void pan_post(uint8_t kind)
 {
-    s_pan_job = (pan_job_t){ kind, s_set.zoom, !s_set.dc_show, s_rx.iq_swap, s_rx.q_invert, s_spec_off_hz };
+    s_pan_job = (pan_job_t){ kind, s_set.zoom, !s_set.dc_show, s_rx.iq_swap, s_rx.q_invert, s_spec_off_hz, s_st.centre_hz, s_st.hz_per_col };
     s_pan_done = false;
     s_pan_busy = true;
     xTaskNotifyGive(s_pant);

@@ -11,6 +11,7 @@
 #include "spectrum.h"
 #include "screen_bench.h"
 #include "spec_fft.h"
+#include "settings.h"           /* tuner_lo_hz, SET_FREQ_MIN_HZ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -154,6 +155,56 @@ int main(void)
         bool ok = abs(cx - SPEC_COLS / 2) <= 1 && abs(nodata - want_nd) <= 1;
         printf("%s zoom x%d centred on +15 kHz: tone at column %d (expect %d), %d no-data columns (expect %d)\n",
                ok ? "OK  " : "FAIL", z, cx, SPEC_COLS / 2, nodata, want_nd);
+        fails += !ok;
+    }
+    {   /* below the 10 kHz floor (issue #26): dial 17.2 kHz, LO 38 kHz (tuner_lo_hz). x1 shows
+         * -42..118 kHz: the 17.2 kHz carrier stays, a 5 kHz image and everything under 10 kHz blank */
+        const uint32_t dial = 17200u, lo = tuner_lo_hz(dial, 12000u);
+        for (int k = 0; k < SPEC_FFT_N; ++k) {
+            double I = 0, Q = 0;
+            const double tones[][2] = { { (double)dial - lo, 0.2 }, { 5000.0 - lo, 0.2 } };
+            for (unsigned t = 0; t < 2; ++t) { double ph = 2 * M_PI * tones[t][0] * k / 160000.0; I += tones[t][1] * cos(ph); Q += tones[t][1] * sin(ph); }
+            iq[2 * k] = (int16_t)(Q * 32767); iq[2 * k + 1] = (int16_t)(I * 32767);
+        }
+        float col[SPEC_COLS]; spec_fft_columns(iq, 0, 0, 1, 0.0f, col);
+        const float hpc = spec_fft_hz_per_col(1);
+        spec_fft_blank_below(col, lo, hpc, SET_FREQ_MIN_HZ);
+        int nb = 0; while (nb < SPEC_COLS && col[nb] == SPEC_NO_DATA_DB) nb++;
+        int rest = 0; for (int i = nb; i < SPEC_COLS; ++i) rest += col[i] == SPEC_NO_DATA_DB;
+        const int want_nb = (int)ceil((SET_FREQ_MIN_HZ - ((double)lo - SPEC_COLS / 2 * hpc)) / hpc);
+        const int cs = SPEC_COLS / 2 + (int)floor(((double)dial - lo) / hpc);
+        float pk = -999; for (int i = cs - 1; i <= cs + 1; ++i) if (col[i] > pk) pk = col[i];
+        bool ok = nb == want_nb && rest == 0 && pk > -20.0f;
+        printf("%s x1 at a 17.2 kHz dial: %d blank columns below 10 kHz (expect %d), none above; carrier %.1f dBFS\n",
+               ok ? "OK  " : "FAIL", nb, want_nb, pk);
+        fails += !ok;
+        /* the wide view at a 50 kHz dial (home LO 38 kHz): segments at -180 and -60 kHz would be
+         * LOs of -142 and -22 kHz (uint32_t: ~4.29 GHz); both are tuned at 38 kHz instead and told
+         * so. A 20 kHz carrier lands in its own column and 10 kHz up has data, no gap */
+        const int segs = 4; const uint32_t home = tuner_lo_hz(50000u, 12000u);
+        float w[SPEC_COLS]; for (int i = 0; i < SPEC_COLS; ++i) w[i] = SPEC_NO_DATA_DB;
+        bool lo_ok = true;
+        for (int s = 0; s < segs; ++s) {
+            const uint32_t slo = tuner_seg_lo_hz(home, spec_fft_wide_seg_hz(s, segs));
+            lo_ok &= slo >= SET_LO_MIN_HZ && slo < 1000000u;
+            for (int k = 0; k < SPEC_FFT_N; ++k) {
+                double I = 0, Q = 0, f = 20000.0 - slo;    /* the carrier, seen from this segment's LO */
+                if (fabs(f) < 80000.0) { double ph = 2 * M_PI * f * k / 160000.0; I = 0.2 * cos(ph); Q = 0.2 * sin(ph); }
+                I += 0.0005 * ((rand() % 2001) - 1000) / 1000.0; Q += 0.0005 * ((rand() % 2001) - 1000) / 1000.0;
+                iq[2 * k] = (int16_t)(Q * 32767); iq[2 * k + 1] = (int16_t)(I * 32767);
+            }
+            spec_fft_columns_wide(iq, SPEC_FFT_N, 0, 0, segs, -(float)((int64_t)slo - home), w);
+        }
+        const float whpc = (float)(segs * SPEC_WIDE_STEP_HZ) / SPEC_COLS;
+        spec_fft_blank_below(w, home, whpc, SET_FREQ_MIN_HZ);
+        int wb = 0; while (wb < SPEC_COLS && w[wb] == SPEC_NO_DATA_DB) wb++;
+        int gaps = 0; for (int i = wb; i < SPEC_COLS; ++i) gaps += w[i] == SPEC_NO_DATA_DB;
+        int bx = 0; for (int i = 1; i < SPEC_COLS; ++i) if (w[i] > w[bx]) bx = i;
+        const int want_bx = SPEC_COLS / 2 + (int)floor((20000.0 - home) / whpc);
+        const int want_wb = (int)ceil((SET_FREQ_MIN_HZ - ((double)home - SPEC_COLS / 2 * whpc)) / whpc);
+        ok = lo_ok && wb == want_wb && gaps == 0 && abs(bx - want_bx) <= 1;
+        printf("%s wide 480 kHz at a 50 kHz dial: segment LOs >= 38 kHz %s, %d blank columns (expect %d), %d gaps, 20 kHz carrier at %d (expect %d)\n",
+               ok ? "OK  " : "FAIL", lo_ok ? "yes" : "NO", wb, want_wb, gaps, bx, want_bx);
         fails += !ok;
     }
     {   /* DC reject: a low-frequency noise hump at the LO (as measured: ~15 dB at 0 Hz,

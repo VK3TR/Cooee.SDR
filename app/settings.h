@@ -64,6 +64,15 @@ static inline uint32_t tuner_lo_hz(uint32_t dial, uint32_t shift)
     if (dial >= SET_LO_MIN_HZ + shift) return dial - shift;
     return dial + shift > SET_LO_MIN_HZ ? dial + shift : SET_LO_MIN_HZ;
 }
+/* a wide-spectrum segment's LO: `off` Hz from the home LO (up to -420 kHz), not below
+ * SET_LO_MIN_HZ. Before, home + off wrapped in uint32_t below a ~430 kHz dial and the tuner
+ * went to ~4.29 GHz. A raised segment's columns still land at their own frequencies (the FFT
+ * is told the LO used); what it reads past its own segment the next one overwrites. */
+static inline uint32_t tuner_seg_lo_hz(uint32_t home, int32_t off)
+{
+    const int64_t lo = (int64_t)home + off;
+    return lo < (int64_t)SET_LO_MIN_HZ ? SET_LO_MIN_HZ : (uint32_t)lo;
+}
 
 typedef struct {
     uint32_t freq_hz;
