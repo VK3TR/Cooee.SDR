@@ -264,7 +264,7 @@ int main(void)
     #define SONDEB(i)   tapxy(52 + (i) * 76 + 35, 86 + 22)       /* RS41 iMet-4 C50 HORUS Back */
     #define BANDC(i)    (98 + ((i) / 4) * 50 + 22)
     #define KEY(i)      tapxy(GBX((i) % 4), 90 + ((i) / 4) * 52 + 23)
-    enum { MENU_RADIO, MENU_DISPLAY, MENU_SPECTRUM, MENU_DECODERS, MENU_SYSTEM, MENU_TOUCH, MENU_CREDITS };
+    enum { MENU_RADIO, MENU_DISPLAY, MENU_SPECTRUM, MENU_DECODERS, MENU_SYSTEM, MENU_INPUT, MENU_CREDITS };
     const int SET_X = 382, SET_Y = 114, BACK_Y = 214, F_UP = 112, F_VAL = 164, F_DN = 216;
 
     /* the rail opens and closes screens */
@@ -398,12 +398,12 @@ int main(void)
         CHECK(S.wtf_auto_off == 1, "changing Range turns Auto level off too (%d)", S.wtf_auto_off);
         S.wtf_auto_off = 0; S.fft_scale = 60;
     }
-    {   /* MENU > Touch > Touch filter (row 0): Low (default), Mid, High, Off, Low */
-        CAT(MENU_TOUCH); CHECK(S.touch_filter == 1, "Touch filter default Low (%d)", S.touch_filter);
+    {   /* MENU > Input > Touch filter (row 0): Low (default), Mid, High, Off, Low */
+        CAT(MENU_INPUT); CHECK(S.touch_filter == 1, "Touch filter default Low (%d)", S.touch_filter);
         for (int i = 1; i <= 4; ++i) { ROWT(0); CHECK(S.touch_filter == (1 + i) % 4, "Touch filter tap %d: %d", i, S.touch_filter); }
         ppm("menu_touch");
     }
-    {   /* Touch calibration (MENU > Touch, row 1): a panel that reads x 0.9 x + 30, y 1.1 y - 20 */
+    {   /* Touch calibration (MENU > Input, row 1): a panel that reads x 0.9 x + 30, y 1.1 y - 20 */
         #define RAWX(x) ((x) * 9 / 10 + 30)
         #define RAWY(y) ((y) * 11 / 10 - 20)
         static const int TX[4] = { 40, 440, 440, 40 }, TY[4] = { 40, 40, 280, 280 };
@@ -666,22 +666,35 @@ int main(void)
     CHECK(a.kind == UIA_SET_CLOCK && a.arg == 7 * 3600 + 15 * 60 + 59, "clock set action (%ld)", (long)a.arg);
     CHECK(ui_in_menu() && ui_take_haptic(), "Set returns to MENU (a button: haptic)");
     ROWT(0); a = tapxy(SET_X, BACK_Y); CHECK(a.kind == UIA_NONE && ui_in_menu(), "Back");
-    /* MENU > System > Haptic: a tap steps Off -> Audio -> Flash -> Both -> Off */
+    /* MENU > Input (issue #23): touch filter, calibration, Haptic, both knobs' reverse and
+     * Knob detents, 6 rows: one page, no "More". System keeps 5 */
+    CAT(MENU_INPUT); ui_draw(); ppm("menu_input");
+    /* MENU > Input > Haptic (row 2): a tap steps Off -> Audio -> Flash -> Both -> Off */
     CHECK(S.haptic == HAPTIC_OFF, "Haptic default off");
     static const uint8_t HS[] = { HAPTIC_AUDIO, HAPTIC_FLASH, HAPTIC_BOTH, HAPTIC_OFF };
-    for (int i = 0; i < 4; ++i) { ROWT(6); CHECK(S.haptic == HS[i], "Haptic step %d: %d", i, S.haptic); }
+    for (int i = 0; i < 4; ++i) { ROWT(2); CHECK(S.haptic == HS[i], "Haptic step %d: %d", i, S.haptic); }
+    {   /* the knobs' reverse (default on: the owner's radio) toggles from its new rows */
+        const uint8_t r1 = S.enc1_rev, r2 = S.enc2_rev;
+        ROWT(3); CHECK(S.enc1_rev == !r1 && S.enc2_rev == r2, "Input row 3: Knob 1 reverse"); ROWT(3);
+        ROWT(4); CHECK(S.enc2_rev == !r2 && S.enc1_rev == r1, "Input row 4: Knob 2 reverse"); ROWT(4);
+    }
+    CHECK(S.enc_full == 0, "Knob detents: Half cycle by default");
+    ROWT(5); CHECK(S.enc_full == 1, "Knob detents tap: Full cycle (%d)", S.enc_full);
+    ui_draw(); ppm("menu_input_full");
+    ROWT(5); CHECK(S.enc_full == 0, "Knob detents tap: Half cycle again (%d)", S.enc_full);
+    CAT(MENU_SYSTEM);
     /* MENU > System > Audio output: a tap steps Headphones -> Speaker -> Both -> Headphones */
     {
         uint8_t o0 = S.out;
-        for (int i = 1; i <= 3; ++i) { ROWT(4); CHECK(S.out == (o0 + i) % 3, "Audio output tap %d: %d", i, S.out); }
-        while (S.out != OUT_BOTH) ROWT(4);
+        for (int i = 1; i <= 3; ++i) { ROWT(2); CHECK(S.out == (o0 + i) % 3, "Audio output tap %d: %d", i, S.out); }
+        while (S.out != OUT_BOTH) ROWT(2);
         ui_draw(); ppm("menu_system_out");
-        while (S.out != o0) ROWT(4);
+        while (S.out != o0) ROWT(2);
     }
-    ui_take_haptic(); tapxy(280, 317);                                    /* below the last row (8 rows end at 314) */
+    ui_take_haptic(); tapxy(280, 317);                                    /* below the last row */
     CHECK(!ui_take_haptic(), "no haptic for a tap on nothing");
     ROWT(1); CHECK(ui_take_haptic(), "haptic for a row");
-    ROWT(1);                                                              /* knob 1 reverse back */
+    ROWT(1);                                                              /* Battery back */
     ppm("menu_system");
     /* MENU > Radio > LNA gain reduction: a tap steps Off -> On -> Auto -> Off */
     CAT(MENU_RADIO);
@@ -704,8 +717,8 @@ int main(void)
         for (int c = 0; c < 2; ++c) for (int r = 0; r < UI_HW_ROWS; ++r) snprintf(hw.line[c][r], sizeof hw.line[c][r], "%s", LV[c][r]);
         ui_hw_attach(&hw);
         CHECK(!ui_hw_shown(), "HW status not on show in MENU");
-        ROWT(7);
-        CHECK(ui_hw_shown() && ui_in_menu(), "HW status row opens its screen");
+        ROWT(4);
+        CHECK(ui_hw_shown() && ui_in_menu(), "HW status row (System row 4) opens its screen");
         ui_hw_updated(); ui_draw();
         ppm("hw_status");
         snprintf(hw.line[1][0], sizeof hw.line[1][0], "DSP load 31.0 %%"); ui_hw_updated(); ui_draw();

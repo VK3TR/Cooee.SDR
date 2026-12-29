@@ -32,6 +32,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Backlight TIM4 CH3 (62.5 kHz as stock, 1 kHz since 2026-12-26, issue #18); MENU > Display
   brightness (one setting since 2026-12-28; dims to 40 % of it), dim/sleep timers
 - ✅ Encoders + knob buttons (ADC ladder on PA1, bench-verified), encoder reverse from settings
+- ✅ Knob detents (2026-12-29, issue #23; fix found by vladisslav2011): MENU > Input > Knob
+  detents, Half cycle (2 edges per click, the default) or Full cycle (4). Every radio checked
+  has half-cycle encoders (the owner's and the reporter's); with the old 4 each step took two
+  clicks. The Touch category is now Input, with the knob reverse rows and Haptic moved there
+  from System. On the owner's radio 2 edges per click gives a step per click (tried as the
+  first version's Half step, before 2 became the default)
 - ✅ Power button: short = display off/on, hold = save settings + power off as stock: MCU Standby,
   woken by the button (bench 2026-12-14; releasing PC6 alone left the CPU running on the battery)
 - ✅ S-meter in dBm: gain-compensated passband level (stock's band-dependent LNA GR correction
@@ -70,7 +76,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   idle sleep in the main loop (DSP load 29.5 → 27.7 %), RDS one-bit repair of C/D blocks
   with text confirmed twice, waterfall from the averaged level smoothed 1-2-1
 - ✅ More from GALENA SDR (2026-12-23): DSP > Tone > Auto notch (NLMS, Light 1.7 % /
-  Strong 6.2 % DSP load, 28-34 dB off a tone), MENU > Touch > Touch filter (40/60/80 ms),
+  Strong 6.2 % DSP load, 28-34 dB off a tone), MENU > Input > Touch filter (40/60/80 ms),
   RDS clock time (4A) sets an unset clock, or only the date when the RTC has none
   (bench: Triple M 105.1 Melbourne). FT8: a slot with one decode corrects only beyond
   300 ms. Map paths to the QTH are white

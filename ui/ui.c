@@ -227,9 +227,14 @@ static const row_t R_DISPLAY[] = {
     ROW("Font", T_ENUM, 1, font, 0, GFX_FONT_COUNT - 1, 1, FONTN, NULL, 0),
     ROW("Theme", T_ENUM, 1, theme, 0, UI_NTHEMES - 1, 1, THEMEN, NULL, 0),   /* ui/theme.h */
 };
-static const row_t R_TOUCH[] = {
+static const char *const ENCN[]  = { "Half cycle", "Full cycle" };   /* enc_full: 2 or 4 edges per click (issue #23) */
+static const row_t R_INPUT[] = {
     ROW("Touch filter", T_ENUM, 1, touch_filter, 0, 3, 1, TFN, NULL, 0),   /* ghost touches: a touch counts after 40/60/80 ms */
     ACTN("Touch calibration", ACT_TCAL),
+    ROW("Haptic", T_ENUM, 1, haptic, 0, HAPTIC_COUNT - 1, 1, HAPN, NULL, 0),
+    TOG("Knob 1 reverse", enc1_rev),
+    TOG("Knob 2 reverse", enc2_rev),
+    ROW("Knob detents", T_ENUM, 1, enc_full, 0, 1, 1, ENCN, NULL, 0),
 };
 static const row_t R_SPECTRUM[] = {
     ROW("Averaging", T_INT, 1, fft_ave, 0, 10, 1, NULL, "", 0),
@@ -255,12 +260,9 @@ static const row_t R_DECODERS[] = {
 };
 static const row_t R_SYSTEM[] = {
     ACTN("Set clock", ACT_CLOCK),
-    TOG("Knob 1 reverse", enc1_rev),
-    TOG("Knob 2 reverse", enc2_rev),
     ROW("Battery", T_ENUM, 1, vbat_low, 0, 1, 1, VBAT, NULL, 0),
     ROW("Audio output", T_ENUM, 1, out, 0, 2, 1, OUTN_LONG, NULL, 0),
     TOG("USB audio", usb_audio),
-    ROW("Haptic", T_ENUM, 1, haptic, 0, HAPTIC_COUNT - 1, 1, HAPN, NULL, 0),
     ACTN("HW status", ACT_HW),
 };
 /* DSP */
@@ -295,7 +297,7 @@ static const row_t R_TONE[] = {
 typedef struct { const char *name; const row_t *rows; int n; } cat_t;
 #define CAT(nm, r) { nm, r, (int)(sizeof r / sizeof r[0]) }
 static const cat_t C_SETUP[] = { CAT("Radio", R_RADIO), CAT("Display", R_DISPLAY), CAT("Spectrum", R_SPECTRUM),
-                                 CAT("Decoders", R_DECODERS), CAT("System", R_SYSTEM), CAT("Touch", R_TOUCH), { "Credits", NULL, 0 } };
+                                 CAT("Decoders", R_DECODERS), CAT("System", R_SYSTEM), CAT("Input", R_INPUT), { "Credits", NULL, 0 } };
 static const cat_t C_DSP[] = { CAT("AGC", R_AGC), CAT("Noise", R_NOISE), CAT("Squelch", R_SQUELCH), CAT("Tone", R_TONE) };
 #define NCAT_SETUP ((int)(sizeof C_SETUP / sizeof C_SETUP[0]))
 #define NCAT_DSP   ((int)(sizeof C_DSP / sizeof C_DSP[0]))
@@ -2929,7 +2931,7 @@ static ui_action_t long_press(int x, int y)
 }
 
 /* ---------------------------------------------------------------- touch calibration
- * MENU > Touch > Touch calibration. The FT6336U comes calibrated from the factory, but
+ * MENU > Input > Touch calibration. The FT6336U comes calibrated from the factory, but
  * not every Malahit's panel matches the screen (a report 2026-12-23: the side tiles took a
  * tap only at their left edge, Squelch only at its top edge). Four crosses near the
  * corners, each tapped with a fingertip, give the raw position the panel reports there

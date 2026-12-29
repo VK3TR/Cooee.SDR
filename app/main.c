@@ -2279,6 +2279,10 @@ static void apply_settings(void)
         apply_audio();                                /* squelch threshold follows the S-meter band */
     if (s_hw_valid && CH(usb_audio)) rtt_printf("USB audio %s: takes effect at the next power-on\n", s_set.usb_audio ? "on" : "off");
     if (CH(enc1_rev) || CH(enc2_rev)) { g_enc_tune.reverse = s_set.enc1_rev; g_enc_vol.reverse = s_set.enc2_rev; }
+    if (CH(enc_full)) {                               /* both knobs: one board, one encoder type */
+        const int32_t n = s_set.enc_full ? 4 : 2;
+        __disable_irq(); enc_set_per_detent(&g_enc_tune, n); enc_set_per_detent(&g_enc_vol, n); __enable_irq();
+    }
     if (CH(decoder)) ring_loss_clear();               /* the mode change after it (apply_audio, ~90 ms for ISM's AM) */
     if (s_hw_valid && memcmp(&s_set, &s_hw, sizeof s_set) != 0) s_changed_at = board_millis() | 1u;
     s_hw = s_set;

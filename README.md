@@ -151,9 +151,11 @@ on air. `docs/ROADMAP.md` has the full status.
   makes each click of the tuning knob go to the next station: with Heard, the next heard
   one on the screen, then the next on the schedule. The names need the clock. A schedule is a plan, not what is on the air. The list is
   for one season (B26, to 28 March 2027); after that, the strip shows "(old list)".
-- Haptic feedback (MENU > System): an audio click, a screen flash, or both, for each
-  tap. MENU > Touch: a touch filter against false touches (40, 60 or 80 ms) and touch
-  calibration.
+- MENU > Input: a touch filter against false touches (40, 60 or 80 ms), touch
+  calibration, haptic feedback (an audio click, a screen flash, or both, for each tap),
+  reverse for each knob, and **Knob detents**: Half cycle (the default) or Full cycle. If
+  each click of a knob makes two steps, choose **Full cycle**. The setting applies to both
+  knobs. Before this setting each step took two clicks on the radios checked (issue #23).
 - Backlight brightness (MENU > Display > Brightness), dimming and sleep timers: after
   **Dim after** the backlight goes down to 40 % of the brightness. The backlight dims at 1 kHz (stock:
   62.5 kHz, which put lines and spurs into the receiver on LF and 160 m); at brightness 100

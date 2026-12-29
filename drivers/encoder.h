@@ -3,14 +3,16 @@
  *   idx = prev_state*4 + new_state (2-bit A/B), count += TABLE[idx] (+-1 per edge,
  *   table at stock 0x0803ef24), sign flipped by the HARD-menu "EN reverse" flag.
  * Interrupts on both edges of both pins, so a full electrical cycle = 4 counts.
- * Detent size is a board/encoder property: ENC_COUNTS_PER_DETENT (verify on bench). */
+ * Detent size is a board/encoder property, set at run time with enc_set_per_detent (MENU >
+ * Input > Knob detents). Default ENC_COUNTS_PER_DETENT 2: half a cycle per click, as on every
+ * radio checked (the owner's, 2026-12-29; issue #23). It was 4, which took two clicks per step. */
 #ifndef ENCODER_H
 #define ENCODER_H
 #include <stdint.h>
 #include <stdbool.h>
 
 #ifndef ENC_COUNTS_PER_DETENT
-#define ENC_COUNTS_PER_DETENT 4
+#define ENC_COUNTS_PER_DETENT 2
 #endif
 
 typedef struct {
@@ -18,10 +20,13 @@ typedef struct {
     uint8_t  state;             /* last 2-bit A/B */
     bool     reverse;
     int32_t  residue;           /* counts not yet forming a full detent */
+    int32_t  per_detent;        /* counts per click: 2 (half cycle, the default) or 4 (full cycle) */
 } encoder_t;
 
 void    enc_init(encoder_t *e, uint8_t ab_now, bool reverse);
 void    enc_edge(encoder_t *e, uint8_t ab);          /* ISR: A = bit0, B = bit1 */
+/* counts per click (2 or 4; anything else: ENC_COUNTS_PER_DETENT). A part-turned click is dropped. */
+void    enc_set_per_detent(encoder_t *e, int32_t counts);
 /* Main loop: whole detents since last call (signed). */
 int32_t enc_take_detents(encoder_t *e);
 

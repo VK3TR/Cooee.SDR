@@ -6,6 +6,13 @@ static const int8_t TABLE[16] = { 0,-1, 1, 0,  1, 0, 0,-1,  -1, 0, 0, 1,  0, 1,-
 void enc_init(encoder_t *e, uint8_t ab, bool reverse)
 {
     e->count = 0; e->state = ab & 3u; e->reverse = reverse; e->residue = 0;
+    e->per_detent = ENC_COUNTS_PER_DETENT;
+}
+
+void enc_set_per_detent(encoder_t *e, int32_t counts)
+{
+    e->per_detent = counts == 2 || counts == 4 ? counts : ENC_COUNTS_PER_DETENT;
+    e->residue = 0;
 }
 
 void enc_edge(encoder_t *e, uint8_t ab)
@@ -23,8 +30,9 @@ int32_t enc_take_detents(encoder_t *e)
     int32_t c = e->count;
     e->count -= c;
     e->residue += c;
-    int32_t d = e->residue / ENC_COUNTS_PER_DETENT;
-    e->residue -= d * ENC_COUNTS_PER_DETENT;
+    const int32_t n = e->per_detent > 0 ? e->per_detent : ENC_COUNTS_PER_DETENT;
+    int32_t d = e->residue / n;
+    e->residue -= d * n;
     return d;
 }
 

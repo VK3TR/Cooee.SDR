@@ -141,7 +141,7 @@ typedef struct {
     uint8_t  invert;               /* not used since the themes (theme, below) replaced it; kept for the record's layout, always 0 */
     mem_cell_t mem_b[SET_NMEM - SET_NMEM_A];   /* BAND memories 51..64 (older records: unused) */
     uint8_t  nr_type;              /* NR_TYPE_*: 0 Spectral (spectral / LMS, older records), 1 Neural (Cooee NR networks) */
-    /* MENU > Touch > Touch calibration: screen = raw * k / 4096 + o per axis (k < 0: the
+    /* MENU > Input > Touch calibration: screen = raw * k / 4096 + o per axis (k < 0: the
      * axis is mirrored). Older records hold 0 here (padding, or past their length with the
      * defaults): settings_sanitize makes that 4096 / 0, no correction. */
     int16_t  tc_kx, tc_ox, tc_ky, tc_oy;
@@ -153,7 +153,7 @@ typedef struct {
     /* DSP > Tone > Auto notch: 0 Off, 1 Light (32 taps), 2 Strong (128 taps). Older records hold
      * 0 here (the struct's trailing padding): Off. */
     uint8_t  anf_mode;
-    /* MENU > Touch > Touch filter: 0 Off, 1 Low, 2 Mid, 3 High: a touch reaches the UI only after
+    /* MENU > Input > Touch filter: 0 Off, 1 Low, 2 Mid, 3 High: a touch reaches the UI only after
      * 40 / 60 / 80 ms (ghost touches). Older records stop short: the default, Low. */
     uint8_t  touch_filter;
     /* DSP > AGC > Manual gain: the audio gain with AGC off, dB (-60..+60; it was a fixed +20).
@@ -201,6 +201,12 @@ typedef struct {
     /* DSP > AGC > Voice comp, NFM only: 0 = off (the default; older records hold 0 here),
      * 1 low, 2 mid, 3 high. A compressor before the AGC (dsp ap_voice_comp, from GALENA SDR). */
     uint8_t  voice_comp;
+    /* MENU > Input > Knob detents: 0 = Half cycle, 2 edges per click: the pins rest alternately
+     * both high and both low (the default; older records hold 0 here). 1 = Full cycle, 4 edges
+     * per click. Every radio checked has half-cycle encoders: the owner's (main and freertos-port
+     * builds, 2026-12-29) and an HFDY v3 with encoder board V1.2 (issue #23, fix found by
+     * vladisslav2011); with 4 they took two clicks per step. */
+    uint8_t  enc_full;
 } settings_t;
 #define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };
