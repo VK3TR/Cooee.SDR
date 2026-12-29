@@ -11,12 +11,25 @@
 typedef uint32_t gfx_color_t;                 /* 0xRRGGBB */
 #define RGB(r,g,b) ((gfx_color_t)(((r) << 16) | ((g) << 8) | (b)))
 
+/* A glyph keeps only its ink box (tools/fontpack.py): the rectangle of the cell with any alpha,
+ * at (x, y) in the cell, w x h; its alpha 4 bpp, 2 px/byte, row by row, from data[off]. Outside
+ * the box the alpha is 0. About half the flash of whole cells (63 KB for both font sets). */
+typedef struct { uint16_t off; uint8_t x, y, w, h; } gfx_glyph_t;
 typedef struct {
     uint8_t w, h;                             /* cell size (monospace) */
     const char *chars;                        /* glyphs present, in order */
-    const uint8_t *data;                      /* 4 bpp alpha, 2 px/byte, row-major w*h */
-    const uint32_t *offs;                     /* byte offset of each glyph */
+    const uint8_t *data;                      /* the glyphs' ink boxes */
+    const gfx_glyph_t *glyphs;                /* one per character of chars */
 } gfx_font_t;
+
+/* alpha 0..15 at (x, y) of glyph g's cell */
+static inline int gfx_glyph_alpha(const gfx_font_t *f, const gfx_glyph_t *g, int x, int y)
+{
+    const unsigned bx = (unsigned)(x - g->x), by = (unsigned)(y - g->y);
+    if (bx >= g->w || by >= g->h) return 0;
+    const unsigned i = by * g->w + bx;
+    return f->data[g->off + (i >> 1)] >> ((i & 1) * 4) & 0x0f;
+}
 
 extern const gfx_font_t font_tiny, font_small, font_med, font_big;
 extern const gfx_font_t font_title, font_sub;  /* splash glyphs only */

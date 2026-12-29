@@ -2078,9 +2078,7 @@ static void dial_row(int srow, uint8_t *p, int w, void *vctx)
             if (lx < 0 || ly < 0 || lx >= d->lb[k].w || ly >= d->f->h) continue;
             const char *q = strchr(d->f->chars, d->lb[k].t[lx / d->f->w]);
             if (!q) continue;
-            const uint8_t *g = d->f->data + d->f->offs[q - d->f->chars];
-            const int idx = ly * d->f->w + lx % d->f->w;
-            const int al = (g[idx >> 1] >> ((idx & 1) * 4)) & 0x0f;
+            const int al = gfx_glyph_alpha(d->f, &d->f->glyphs[q - d->f->chars], lx % d->f->w, ly);
             if (al) c = dl_mix(c, d->lb[k].c, al * 17);
         }
         const float t = rx * d->sn - ry * d->cn, pe = fabsf(rx * d->cn + ry * d->sn);   /* along, across */

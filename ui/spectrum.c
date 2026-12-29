@@ -166,12 +166,12 @@ gfx_color_t spec_palette(uint8_t v)
 typedef struct {
     const spec_t *s; int h; uint8_t top[SPEC_W], lo[SPEC_W], hi[SPEC_W];
     const gfx_font_t *f;                                  /* the labels' glyphs (font_tiny of the set) */
-    const uint8_t *g[SPEC_NLAB][SPEC_LAB_LEN];            /* each label character's glyph, NULL none */
+    const gfx_glyph_t *g[SPEC_NLAB][SPEC_LAB_LEN];        /* each label character's glyph, NULL none */
 } trace_ctx;
 
-static const uint8_t *glyph(const gfx_font_t *f, char c)
+static const gfx_glyph_t *glyph(const gfx_font_t *f, char c)
 {
-    for (int i = 0; f->chars[i]; ++i) if (f->chars[i] == c) return f->data + f->offs[i];
+    for (int i = 0; f->chars[i]; ++i) if (f->chars[i] == c) return &f->glyphs[i];
     return NULL;
 }
 
@@ -189,13 +189,12 @@ static void row_labels(const trace_ctx *t, int row, uint8_t *p0, int w)
                 if (x >= 0 && x < w && (x == t->s->lab[i].col || gy == f->h - 2)) gfx_put(p0 + 3 * x, c);
         }
         for (int k = 0; k < SPEC_LAB_LEN && t->s->lab[i].t[k]; ++k) {
-            const uint8_t *g = t->g[i][k];
+            const gfx_glyph_t *g = t->g[i][k];
             if (!g) continue;
             for (int gx = 0; gx < f->w; ++gx) {
                 const int x = t->s->lab[i].x + k * f->w + gx;
                 if (x < 0 || x >= w) continue;
-                const int pos = gy * f->w + gx;
-                const int a = (pos & 1) ? g[pos >> 1] >> 4 : g[pos >> 1] & 15;
+                const int a = gfx_glyph_alpha(f, g, gx, gy);
                 if (!a) continue;
                 uint8_t *q = p0 + 3 * x;
 #ifdef LCD_SWAP_RB

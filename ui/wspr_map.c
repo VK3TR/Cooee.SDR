@@ -354,23 +354,22 @@ static void draw_land(const view_t *v)
 
 /* font_tiny into the buffer: ink above alpha 6; the rows with ink are found once */
 static int s_ink0 = -1, s_ink1, s_ink_set = -1;
-static const uint8_t *glyph(const gfx_font_t *f, char c)
+static const gfx_glyph_t *glyph(const gfx_font_t *f, char c)
 {
     const char *p = strchr(f->chars, c);
     if (!p || !c) p = f->chars;
-    return f->data + f->offs[p - f->chars];
+    return &f->glyphs[p - f->chars];
 }
-static int ink(const gfx_font_t *f, const uint8_t *g, int row, int col)
+static int ink(const gfx_font_t *f, const gfx_glyph_t *g, int row, int col)
 {
-    int idx = row * f->w + col;
-    return ((g[idx >> 1] >> ((idx & 1) * 4)) & 0x0f) >= 6;
+    return gfx_glyph_alpha(f, g, col, row) >= 6;
 }
 static void find_ink(void)
 {
     const gfx_font_t *f = gfx_font(&font_tiny);
     s_ink0 = f->h; s_ink1 = 0; s_ink_set = gfx_font_get();
     for (const char *c = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/"; *c; ++c) {
-        const uint8_t *g = glyph(f, *c);
+        const gfx_glyph_t *g = glyph(f, *c);
         for (int r = 0; r < f->h; ++r) for (int k = 0; k < f->w; ++k)
             if (ink(f, g, r, k)) { if (r < s_ink0) s_ink0 = r; if (r > s_ink1) s_ink1 = r; }
     }
@@ -385,7 +384,7 @@ static int text(const view_t *v, int x, int y, const char *s, uint8_t c, bool ed
     for (int pass = edge ? 0 : 1; pass < 2; ++pass) {
         int cx = x;
         for (const char *q = s; *q; ++q, cx += f->w) {
-            const uint8_t *g = glyph(f, *q);
+            const gfx_glyph_t *g = glyph(f, *q);
             for (int r = s_ink0; r <= s_ink1; ++r) for (int k = 0; k < f->w; ++k) {
                 if (!ink(f, g, r, k)) continue;
                 int X = cx + k, Y = y + r - s_ink0;

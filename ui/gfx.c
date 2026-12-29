@@ -84,11 +84,11 @@ const gfx_font_t *gfx_font(const gfx_font_t *f)
 
 typedef struct { const gfx_font_t *f; const char *s; int n; gfx_color_t fg, bg; uint8_t lut[16][3]; } text_ctx;
 
-static const uint8_t *glyph(const gfx_font_t *f, char c)
+static const gfx_glyph_t *glyph(const gfx_font_t *f, char c)
 {
     const char *p = strchr(f->chars, c);
     if (!p || c == '\0') p = f->chars;                    /* unknown -> first glyph (space) */
-    return f->data + f->offs[p - f->chars];
+    return &f->glyphs[p - f->chars];
 }
 
 static void row_text(int row, uint8_t *p, int w, void *vctx)
@@ -97,10 +97,16 @@ static void row_text(int row, uint8_t *p, int w, void *vctx)
     const int gw = t->f->w;
     int x = 0;
     for (int i = 0; i < t->n && x < w; ++i) {
-        const uint8_t *g = glyph(t->f, t->s[i]);
+        const gfx_glyph_t *g = glyph(t->f, t->s[i]);
+        const unsigned by = (unsigned)(row - g->y);
+        if (by >= g->h) {                                 /* a row of the cell outside the ink */
+            for (int cx = 0; cx < gw && x < w; ++cx, ++x) memcpy(p + x * 3, t->lut[0], 3);
+            continue;
+        }
+        const uint8_t *d = t->f->data + g->off;
         for (int cx = 0; cx < gw && x < w; ++cx, ++x) {
-            int idx = row * gw + cx;
-            uint8_t a = (g[idx >> 1] >> ((idx & 1) * 4)) & 0x0f;
+            const unsigned bx = (unsigned)(cx - g->x), idx = by * g->w + bx;
+            const uint8_t a = bx < g->w ? (d[idx >> 1] >> ((idx & 1) * 4)) & 0x0f : 0;
             memcpy(p + x * 3, t->lut[a], 3);
         }
     }

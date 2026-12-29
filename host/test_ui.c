@@ -97,8 +97,39 @@ static size_t g_malloc_max;
 void *__real_malloc(size_t n);
 void *__wrap_malloc(size_t n) { return g_malloc_max && n > g_malloc_max ? NULL : __real_malloc(n); }
 
+/* Both font sets keep only each glyph's ink box (tools/fontpack.py): read through
+ * gfx_glyph_alpha, every whole cell is what the generator drew (its checksum over whole cells) */
+extern const gfx_font_t font_tiny_cooee, font_small_cooee, font_med_cooee, font_big_cooee, font_title_cooee, font_sub_cooee;
+extern const uint32_t font_tiny_check, font_small_check, font_med_check, font_big_check, font_title_check, font_sub_check,
+    font_tiny_cooee_check, font_small_cooee_check, font_med_cooee_check, font_big_cooee_check, font_title_cooee_check,
+    font_sub_cooee_check;
+static void test_fonts(void)
+{
+    static const struct { const char *nm; const gfx_font_t *f; const uint32_t *check; } F[] = {
+        { "tiny", &font_tiny, &font_tiny_check }, { "small", &font_small, &font_small_check },
+        { "med", &font_med, &font_med_check }, { "big", &font_big, &font_big_check },
+        { "title", &font_title, &font_title_check }, { "sub", &font_sub, &font_sub_check },
+        { "tiny Cooee", &font_tiny_cooee, &font_tiny_cooee_check }, { "small Cooee", &font_small_cooee, &font_small_cooee_check },
+        { "med Cooee", &font_med_cooee, &font_med_cooee_check }, { "big Cooee", &font_big_cooee, &font_big_cooee_check },
+        { "title Cooee", &font_title_cooee, &font_title_cooee_check }, { "sub Cooee", &font_sub_cooee, &font_sub_cooee_check } };
+    for (unsigned k = 0; k < sizeof F / sizeof F[0]; ++k) {
+        const gfx_font_t *f = F[k].f;
+        uint32_t h = 0x811c9dc5;
+        int inside = 1;
+        for (int g = 0; f->chars[g]; ++g) {
+            const gfx_glyph_t *gl = &f->glyphs[g];
+            inside &= gl->x + gl->w <= f->w && gl->y + gl->h <= f->h;
+            for (int y = 0; y < f->h; ++y)
+                for (int x = 0; x < f->w; ++x) h = (h ^ (uint32_t)gfx_glyph_alpha(f, gl, x, y)) * 0x01000193u;
+        }
+        CHECK(inside, "font %s: every ink box inside its cell", F[k].nm);
+        CHECK(h == *F[k].check, "font %s: the glyphs read back as drawn (0x%08x, want 0x%08x)", F[k].nm, h, *F[k].check);
+    }
+}
+
 int main(void)
 {
+    test_fonts();
     settings_defaults(&S);
     S.freq_hz = 7107300; S.mode = DM_LSB; S.decoder = DEC_FT8; S.nr_on = 1; S.agc_mode = AGC_MEDIUM;
     ST.smeter_dbm = -90; ST.snr_db = 12; ST.utc_ms = (4 * 3600 + 15 * 60 + 9) * 1000LL; ST.sync_state = 2;

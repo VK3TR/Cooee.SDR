@@ -211,6 +211,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   points into programme (1,511) and time (1,770) tables, frequencies in their own table, the names
   in one block of text; labels that start their name share its text. B26: 125 KB → 73 KB, the
   image 52 KB smaller. Host test: every entry decodes to what the packer read (a checksum)
+- ✅ (freertos-port) Fonts packed smaller (2026-12-29): each glyph keeps only its ink box
+  (tools/fontpack.py): the glyph data of both font sets 131 KB → 66 KB, the image 65 KB smaller
+  (827 KB). Lossless: every glyph reads back as drawn (a checksum), and all 108 test screens are
+  the same to the pixel
 - ✅ CI: the `NN=1` build had passed 1 MB since the station-name schedule (613089e); `NN=1`
   now leaves the schedule out too (1036 KB)
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
