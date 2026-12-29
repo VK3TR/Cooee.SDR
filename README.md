@@ -202,6 +202,38 @@ HORUS go to their channel, POCSAG to 148.3375 MHz, SONDE to 401.5 MHz (or stays
 if already in 400–406 MHz). NAVTEX, WEFAX and WWV go to the nearest frequency in their
 list. NCDXF goes to the beacon frequency in the amateur band you are on, else the nearest.
 
+### Signal monitor
+**DECODE > MONITOR** lists the signals that the spectrum shows. Use it to see what is on a
+band, and what comes and goes, while you listen. It works in every spectrum width, from 5 kHz
+to WIDE x8 (960 kHz), but not while FT8, FT4 or WSPR show the audio scope.
+
+- Each row shows the frequency, the bandwidth, the best level over the noise floor (dB), the
+  time on, when it was last heard, and a state:
+  - **LIVE**: heard in the last 1.5 s, in at least half of the recent frames (a steady signal).
+  - **BURST**: heard in the last 10 s, but not steady (a signal that comes and goes, or one
+    that just stopped).
+  - **HEARD**: heard earlier.
+- A signal must be at least the threshold over the noise floor, and be seen in 3 frames within
+  2 s, before it is listed. A noise peak seldom comes back at the same place.
+- The bandwidth is measured at the spectrum's resolution (421 Hz a column at the x1 width).
+  "<" means narrower than that: a carrier shows as "<1.3k" at x1.
+- In AM and SAM, a weaker signal within 4.5 kHz of a LIVE carrier, at least 6 dB under it, is
+  taken as that station's sidebands and gets no row of its own. A pinned row still counts it.
+  In the other modes every signal gets a row, so a weak CW signal next to a strong one shows.
+- The frequencies are absolute, so the list stays when you tune or change the width.
+  The table holds 40 signals. When it is full, a new signal replaces the one heard longest ago
+  that is not LIVE or pinned.
+- Tap a row to tune to it, as a tap on the spectrum does: CW puts the tone at the filter's
+  pitch; USB and LSB put the edge of the voice at the filter's low edge; AM goes to the carrier,
+  to the nearest kHz. The screen stays open, so you can try one row after another.
+- Hold a row to pin it. Pinned rows come first, are never replaced, and CLEAR keeps them.
+- Turn the tuning knob for the next page (8 rows a page). **SORT** orders by frequency, level,
+  time on or last heard. **THR** sets the threshold: 10, 15 or 20 dB.
+- **Back** leaves the monitor running. The main screen then shows a **MON** chip with the
+  number of LIVE signals. Tap the chip to open the monitor again. **STOP** ends it.
+- The table is not saved: it starts empty after a power-off. The console command `mon` lists it,
+  and `mon on`, `mon off` and `mon clear` work as the buttons.
+
 BAND memory pages 3 and 4 hold the NAVTEX and radiofax frequencies (defaults, and the
 `mem` console command): page 3 is NAVTEX 490, 518 and 4209.5 kHz, then HF MSI 4210,
 6314, 8416.5, 12579, 16806.5, 19680.5 and 22376 kHz. Page 4 is VMC Charleville 2628,
@@ -213,7 +245,7 @@ Bureau of Meteorology's current schedule.
 
 ### USB
 - **Console:** the serial port shows a log, and you can type commands such as
-  `status`, `tune`, `mode`, `dec`, `mem`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
+  `status`, `tune`, `mode`, `dec`, `mem`, `mon`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
   the full list.
 - **CAT control:** a second serial port emulates a Kenwood TS-480 and replies as stock
   does. It works with logging and digital-mode programs.

@@ -247,6 +247,19 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
 - ✅ (freertos-port) `NN=1` retired: with the FreeRTOS port it reached 1 MB. The neural decoders
   stay host-tested; CI no longer builds an NN image
+- ✅ (freertos-port) Signal monitor (DECODE > MONITOR, ui/sigmon.c): the signals the spectrum
+  shows in any width, with bandwidth, level over the floor, time on, last heard and
+  LIVE/BURST/HEARD; a tap tunes (mode-aware, as tap to tune), a hold pins; sort, threshold
+  10/15/20 dB, runs on in the background with a MON chip; console `mon`. Its 1.5 KB table is in
+  D2 SRAM (not the AXI heap, where it could split FT8's block). An idea from a user's video of
+  a scanner for Cooee; written from screenshots, none of its code. Host-tested
+  (test_sigmon: no false signal in 300 s of noise, carrier within 2 Hz at 421 Hz a column,
+  steady/burst states, a 2.4 kHz voice as one entry, retune and zoom, eviction; test_ui).
+  On air for 6 hours on MW to 10 m at x1 (console only): no resets or underruns, ui task
+  24.4 % with it off, 24.7 % on. That run showed AM sidebands split off as rows about 4 kHz
+  from their carriers; in AM and SAM a signal within 4.5 kHz of a LIVE carrier and 6 dB under
+  it now joins the carrier (host-tested, not yet on air). Taps and pins on the screen not yet
+  tried on the radio. Next, if wanted: scan memories or a range with dwell and hang times
 - ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

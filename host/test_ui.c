@@ -5,6 +5,7 @@
 #include "spectrum.h"
 #include "ui.h"
 #include "stations.h"
+#include "sigmon.h"
 #include "settings.h"
 #include "wspr_map.h"
 #include "theme.h"
@@ -546,6 +547,76 @@ int main(void)
     ppm("sondes_horus");
     ui_encoders(0, 1); CHECK(S.decoder == DEC_SONDE && S.sonde_type == SONDE_RS41, "and on to RS41");
     SONDEB(0); CHECK(S.decoder == DEC_SONDE && S.sonde_type == SONDE_RS41, "RS41 again");
+    {   /* DECODE > MONITOR: opens and starts the monitor, which lists the panorama's signals */
+        #define MONROW(r) tapxy(200, 106 + (r) * 21 + 10)
+        #define MONB(i)   tapxy(52 + (i) * 76 + 35, 280 + 18)         /* SORT THR CLEAR STOP Back */
+        const uint8_t dec0 = S.decoder, mode0 = S.mode; const uint32_t f0 = S.freq_hz;
+        CHECK(ui_mon() == NULL, "the monitor is off at start");
+        DECSCR(); DECB(19);
+        CHECK(ui_in_menu() && ui_mon() != NULL && S.decoder == dec0, "MONITOR opens the monitor screen, starts it, no decoder change");
+        ppm("monitor_empty");
+        /* frames: noise (+-3 dB around -120 dBm) and carriers; x1 view, 421 Hz a column, the LO at the centre */
+        const double ctr = 7100000.0, hpc = 160000.0 / 380;
+        float col[380]; uint32_t rs = 7;
+        #define MONFEED(nf, ...) do { const double fs[] = { __VA_ARGS__ }; \
+            for (int fr = 0; fr < (nf); ++fr) { \
+                for (int c = 0; c < 380; ++c) { rs = rs * 1664525u + 1013904223u; col[c] = -120.0f + 6.0f * ((rs >> 8) / 16777216.0f - 0.5f); } \
+                for (unsigned q = 0; q < sizeof fs / sizeof fs[0]; q += 2) { const int c = (int)((fs[q] - ctr) / hpc + 190); \
+                    if (c > 0 && c < 379) { col[c] = (float)(-120.0 + fs[q + 1]); col[c - 1] = col[c + 1] = (float)(-120.0 + fs[q + 1] - 8.0); } } \
+                ui_mon_frame(col, 380, ctr, hpc, ctr, ST.now_ms); ST.now_ms += 100; } } while (0)
+        MONFEED(20, 7123400.0, 25.0, 7050000.0, 15.0);
+        ui_draw();
+        int live = 0, n = sigmon_count(ui_mon(), ST.now_ms, &live);
+        CHECK(n == 2 && live == 2, "two carriers: %d shown, %d live", n, live);
+        CHECK(S.mode != DM_AM && S.mode != DM_SAM && !ui_mon()->am, "not AM (mode %d): sidebands not merged", S.mode);
+        ppm("monitor");
+        S.mode = DM_CW; S.bw_lo[DM_CW] = 500; S.bw_hi[DM_CW] = 700;      /* the tone at 600 Hz */
+        MONROW(0);                                                      /* by kHz: 7050.0 first */
+        CHECK(abs((int)S.freq_hz - (7050000 + (int)(hpc / 2) - 600)) <= 120 && S.freq_hz % 10 == 0 && ui_in_menu(),
+              "a tap on a row tunes (CW: the tone at the filter's centre) and stays: %lu", (unsigned long)S.freq_hz);
+        S.mode = DM_AM;
+        MONROW(1);
+        CHECK(S.freq_hz == 7123000u || S.freq_hz == 7124000u, "AM: the carrier, nearest kHz (%lu)", (unsigned long)S.freq_hz);
+        MONFEED(1, 7123400.0, 25.0, 7050000.0, 15.0);
+        CHECK(ui_mon()->am, "AM: the monitor merges sidebands into their carrier");
+        S.mode = DM_SAM; MONFEED(1, 7123400.0, 25.0, 7050000.0, 15.0); CHECK(ui_mon()->am, "SAM: sidebands merged too");
+        S.mode = DM_AM;
+        ppm("monitor_tuned");
+        holdxy(200, 106 + 1 * 21 + 10);                                  /* pin 7123.4 */
+        MONB(0);                                                        /* sort by level: pinned first anyway */
+        uint8_t ix[SIGMON_N];
+        n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_N);
+        CHECK(n == 2 && (ui_mon()->e[ix[0]].flags & SIGMON_PIN) && ui_mon()->e[ix[0]].hz > 7123000u, "a row held: pinned, listed first");
+        MONB(1); CHECK(ui_mon()->thr_db == 15.0f, "THR: 15 dB (%.0f)", (double)ui_mon()->thr_db);
+        MONB(1); MONB(1); CHECK(ui_mon()->thr_db == 10.0f, "THR: 20, back to 10");
+        /* 12 more carriers: two pages; the tuning knob pages */
+        MONFEED(10, 7030000.0, 20.0, 7035000.0, 20.0, 7040000.0, 20.0, 7045000.0, 20.0, 7055000.0, 20.0, 7060000.0, 20.0,
+                7065000.0, 20.0, 7070000.0, 20.0, 7075000.0, 20.0, 7080000.0, 20.0, 7085000.0, 20.0, 7090000.0, 20.0);
+        ui_draw();
+        n = sigmon_count(ui_mon(), ST.now_ms, &live);
+        CHECK(n == 14 && live == 12, "14 signals, 12 live (%d, %d)", n, live);
+        ppm("monitor_full");
+        ui_encoders(1, 0); ui_draw(); ppm("monitor_page2");
+        const uint32_t fq = S.freq_hz;
+        MONROW(6);
+        CHECK(S.freq_hz == fq, "page 2 has 6 rows: an empty row does nothing");
+        MONROW(0); CHECK(S.freq_hz != fq, "page 2, row 0 tunes");
+        /* Back: still running, the MON chip on the main screen; a tap on it opens the screen */
+        MONB(4); CHECK(!ui_in_menu() && ui_mon() != NULL, "Back: the main screen, the monitor runs on");
+        ppm("main_mon");
+        bool chip = false;
+        for (int x = 340; x >= 48 && !chip; x -= 4) { tapxy(x, 52); chip = ui_in_menu(); }   /* MON: the last chip */
+        CHECK(chip, "the MON chip opens a screen");
+        MONB(2);
+        CHECK(sigmon_count(ui_mon(), ST.now_ms, NULL) == 1, "CLEAR: only the pinned stays");
+        MONB(3); CHECK(ui_mon() == NULL && ui_in_menu(), "STOP: off, the screen stays");
+        ppm("monitor_stopped");
+        MONB(3); CHECK(ui_mon() != NULL && sigmon_count(ui_mon(), ST.now_ms, NULL) == 0, "START: on again, empty");
+        ui_mon_cmd(UI_MON_OFF);
+        MONB(4);
+        S.decoder = dec0; S.mode = mode0; S.freq_hz = f0;
+        #undef MONFEED
+    }
     {   /* CW button: selects CW as it was; a tap while CW is the decoder swaps CW / CW-DEEP */
         S.cw_deep = 0;
         DECSCR(); DECB(1);

@@ -7,6 +7,7 @@
 #include "wspr_map.h"
 #include "band_plan.h"
 #include "spec_snap.h"
+#include "sigmon.h"
 #include "stations.h"
 #include "ncdxf.h"
 #include "geo.h"
@@ -73,7 +74,7 @@ static const char *const MODE_NAMES[DM_COUNT] = { "AM", "LSB", "USB", "NFM", "WF
 const char *ui_mode_name(int dm) { return dm >= 0 && dm < DM_COUNT ? MODE_NAMES[dm] : "?"; }
 
 /* ---------------------------------------------------------------- state */
-typedef enum { V_MAIN = 0, V_SETUP, V_DSP, V_MODE, V_BAND, V_CLOCK, V_KEYPAD, V_SSTV, V_DECODER, V_SONDE, V_GRID, V_HW, V_FILTER, V_TCAL } view_t;
+typedef enum { V_MAIN = 0, V_SETUP, V_DSP, V_MODE, V_BAND, V_CLOCK, V_KEYPAD, V_SSTV, V_DECODER, V_SONDE, V_GRID, V_HW, V_FILTER, V_TCAL, V_MONITOR } view_t;
 
 static settings_t  *S;
 static const char *ui_am_name(void) { return S->am_bc ? "AM BC" : "AM"; }   /* the two AM presets */
@@ -850,7 +851,8 @@ static void draw_keypad(void)
 
 /* ---------------------------------------------------------------- decoder choice
  * DECODE: one button per decoder, a tap selects and goes back to the main screen;
- * the volume knob steps through. SONDE opens the radiosonde screen (V_SONDE). The CW
+ * the volume knob steps through. SONDE opens the radiosonde screen (V_SONDE), MONITOR the
+ * signal monitor (V_MONITOR, in the last place: not a decoder, the knob skips it). The CW
  * and RTTY buttons toggle (only with COOEE_NN, the retired NN=1 build): a tap on CW while CW is
  * the decoder swaps CW and CW-DEEP (the DeepCW neural decoder), on RTTY while RTTY is
  * the decoder RTTY and RTTY-DEEP (our neural RTTY model); otherwise they select it as
@@ -876,11 +878,15 @@ static void draw_decbtn(int slot)
     int d = DEC_SLOT[slot];
     button(x, y, GB_W, DB_H, &font_small, d == DEC_SONDE ? "SONDE >" : dec_label(d), slot_of(S->decoder) == slot);
 }
+#define MON_SLOT 19                               /* MONITOR: bottom right */
+static bool s_mon_on;
 static void draw_decoders(void)
 {
     gfx_fill(CX, CONT_Y, CW, CONT_H, BG);
     gfx_text(52, CONT_Y + 4, &font_tiny, "DECODER", FG, BG);
     for (int i = 0; i < NSLOT; ++i) draw_decbtn(i);
+    int x, y; dec_rect(MON_SLOT, &x, &y);
+    button(x, y, GB_W, DB_H, &font_small, "MONITOR >", s_mon_on);
 }
 
 /* SONDE screen: the radiosonde types and HORUS (amateur balloons), one button each in
@@ -914,6 +920,160 @@ static void draw_sondes(void)
     for (int i = 0; i <= SONDE_BACK; ++i) draw_sondebtn(i);
     for (int i = 0; i <= SONDE_COUNT; ++i) gfx_text(52, CONT_Y + 84 + i * 20, &font_tiny, D[i], FG, BG);
     gfx_text(52, CONT_Y + 84 + (SONDE_COUNT + 1) * 20 + 8, &font_tiny, "With a fix: a QR code of the position.", FG, BG);
+}
+
+/* MONITOR screen (DECODE > MONITOR >): the signals the panorama has shown (ui/sigmon.c), in
+ * whatever view it is in (x1 to WIDE x8; not while the audio scope shows), each with its
+ * bandwidth, its best level over the noise floor, how long it has been on, when it was last
+ * heard, and LIVE / BURST / HEARD. Opening the screen starts the monitor; Back leaves it
+ * running (the main screen's MON chip: live signals, a tap opens this screen); STOP ends it.
+ * A tap on a row tunes there (where in the signal by the mode, as a tap on the spectrum
+ * does), a long press pins it (kept, listed first, not cleared). Tuning knob: pages. SORT:
+ * frequency, level, time on, last heard. THR: the threshold over the floor, 10/15/20 dB.
+ * CLEAR: all but the pinned. The table is redrawn twice a second. Not saved: it starts empty
+ * after a power-off. */
+__attribute__((section(".d2_ram"))) static sigmon_t s_mon;   /* 1.5 KB; D2: DTCM is full, and on the AXI heap it
+                                                              * could split FT8's 328 KB block (CPU only, so D2 is fine) */
+static const uint8_t MON_THR[] = { 10, 15, 20 };
+static const char *const MON_SORTN[SM_SORTS] = { "BY kHz", "BY dB", "BY ON", "BY LAST" };
+static uint8_t s_mon_sort, s_mon_thr, s_mon_page;
+static int s_mon_sel = -1;                       /* the entry last tuned to */
+static uint8_t s_mon_ix[SIGMON_N];               /* the rows as last drawn (taps use these) */
+static int s_mon_n;
+static uint32_t s_mon_drawn;
+#define MON_ROWS   8
+#define MON_HDR_Y  (CONT_Y + 22)
+#define MON_Y0     (CONT_Y + 42)
+#define MON_DY     21
+#define MON_BY     (MON_Y0 + MON_ROWS * MON_DY + 6)   /* buttons: 280 .. 316 */
+#define MON_BH     36
+#define MON_BW     70
+#define MON_BDX    76
+enum { MB_SORT, MB_THR, MB_CLEAR, MB_STOP, MB_BACK, MB_N };
+static void mon_start(void)
+{
+    if (s_mon_on) return;
+    sigmon_init(&s_mon, MON_THR[s_mon_thr]);
+    s_mon_on = true; s_mon_sel = -1; s_mon_page = 0;
+}
+static void mon_stop(void) { s_mon_on = false; s_mon_n = 0; }
+static void draw_mon_btn(int i)
+{
+    char t[12];
+    switch (i) {
+    case MB_SORT:  snprintf(t, sizeof t, "%s", MON_SORTN[s_mon_sort]); break;
+    case MB_THR:   snprintf(t, sizeof t, "THR %d", MON_THR[s_mon_thr]); break;
+    case MB_CLEAR: snprintf(t, sizeof t, "CLEAR"); break;
+    case MB_STOP:  snprintf(t, sizeof t, s_mon_on ? "STOP" : "START"); break;
+    default:       snprintf(t, sizeof t, "Back"); break;
+    }
+    button(52 + i * MON_BDX, MON_BY, MON_BW, MON_BH, &font_small, t, i == MB_STOP && !s_mon_on);
+}
+static void draw_mon_table(void)
+{
+    const uint32_t now = ST->now_ms;
+    char t[72];
+    int live = 0;
+    s_mon_n = s_mon_on ? sigmon_list(&s_mon, (sigmon_sort_t)s_mon_sort, now, s_mon_ix, SIGMON_N) : 0;
+    if (s_mon_on) sigmon_count(&s_mon, now, &live);
+    const int pages = s_mon_n ? (s_mon_n + MON_ROWS - 1) / MON_ROWS : 1;
+    if (s_mon_page >= pages) s_mon_page = (uint8_t)(pages - 1);
+    if (!s_mon_on) snprintf(t, sizeof t, "MONITOR  stopped");
+    else if (!s_mon.last_ms || now - s_mon.last_ms > 2000u)
+        snprintf(t, sizeof t, "MONITOR  %d signals  paused%s", s_mon_n, ST->audio_scope ? " (audio scope)" : "");
+    else snprintf(t, sizeof t, "MONITOR  %d signals, %d live   floor %.0f dBm", s_mon_n, live, (double)s_mon.floor_db);
+    char pg[24]; snprintf(pg, sizeof pg, "%d/%d", s_mon_page + 1, pages);
+    const int tw = tiny_w(t), pw = tiny_w(pg);                  /* drawn over, not cleared first: no flicker */
+    gfx_text(52, CONT_Y + 4, &font_tiny, t, FG, BG);
+    gfx_fill(52 + tw, CONT_Y + 4, CX1 - 4 - pw - 52 - tw, font_tiny.h, BG);
+    gfx_text(CX1 - 4 - pw, CONT_Y + 4, &font_tiny, pg, DIM, BG);
+    for (int r = 0; r < MON_ROWS; ++r) {
+        const int k = s_mon_page * MON_ROWS + r, y = MON_Y0 + r * MON_DY;
+        if (k >= s_mon_n) {
+            gfx_fill(CX, y, CW, MON_DY, BG);
+            if (k == 0) gfx_text(52, y + 1, &font_small, s_mon_on ? "  (no signals yet)" : "", DIM, BG);
+            continue;
+        }
+        const int i = s_mon_ix[k];
+        sigmon_line(&s_mon, i, now, t, sizeof t);
+        const sigmon_state_t st = sigmon_state(&s_mon.e[i], now);
+        gfx_color_t fg = st == SM_LIVE ? FG : st == SM_BURST ? AMBER : DIM, bg = BG;
+        if (i == s_mon_sel) { fg = ACC; bg = ACC_BG; }
+        gfx_fill(CX, y, 4, MON_DY, bg);
+        gfx_text(52, y + 1, &font_small, t, fg, bg);             /* the line is always SIGMON_LINE wide */
+        gfx_fill(52 + SIGMON_LINE * font_small.w, y, CX1 - 52 - SIGMON_LINE * font_small.w, MON_DY, bg);
+        gfx_fill(52, y + 1 + font_small.h, SIGMON_LINE * font_small.w, MON_DY - 1 - font_small.h, bg);
+        gfx_fill(52, y, SIGMON_LINE * font_small.w, 1, bg);
+    }
+    s_mon_drawn = now;
+}
+static void draw_monitor(void)
+{
+    char h[64];
+    gfx_fill(CX, CONT_Y, CW, CONT_H, BG);
+    sigmon_header(h, sizeof h);
+    gfx_text(52, MON_HDR_Y, &font_small, h, DIM, BG);
+    gfx_fill(52, MON_HDR_Y + font_small.h + 1, SIGMON_LINE * font_small.w, 1, LINE);
+    draw_mon_table();
+    for (int i = 0; i < MB_N; ++i) draw_mon_btn(i);
+}
+/* tune to an entry, where in it by the mode (as tune_tap): CW the tone at the filter's centre
+ * pitch; USB/LSB the voice's edge at the filter's low edge (the edges are within half a column);
+ * NFM the peak, nearest 250 Hz; WFM the middle, AM/SAM the carrier, nearest kHz */
+static void mon_tune(const sigmon_ent_t *e)
+{
+    const int m = S->mode;
+    const double half = 0.5 * s_mon.hpc, low = S->bw_lo[m] > 300 ? S->bw_lo[m] : 300;
+    double f = e->hz, grid = 1000;
+    switch (m) {
+    case DM_CW:  f -= 0.5 * (S->bw_lo[m] + S->bw_hi[m]); grid = 10; break;
+    case DM_USB: f = e->lo_hz + half - low; grid = 50; break;
+    case DM_LSB: f = e->hi_hz - half + low; grid = 50; break;
+    case DM_NFM: grid = 250; break;
+    case DM_WFM: f = 0.5 * ((double)e->lo_hz + e->hi_hz); break;
+    default: break;
+    }
+    if (f >= SET_FREQ_MIN_HZ && f <= SET_FREQ_MAX_HZ) S->freq_hz = (uint32_t)(f / grid + 0.5) * (uint32_t)grid;
+}
+static int mon_row_at(int x, int y)              /* the entry at a point of the table, -1 none */
+{
+    if (x < CX || x >= CX1 || y < MON_Y0 || y >= MON_Y0 + MON_ROWS * MON_DY) return -1;
+    const int k = s_mon_page * MON_ROWS + (y - MON_Y0) / MON_DY;
+    return k < s_mon_n ? s_mon_ix[k] : -1;
+}
+static void tap_monitor(int x, int y)
+{
+    const int i = mon_row_at(x, y);
+    if (i >= 0) { s_haptic = true; mon_tune(&s_mon.e[i]); s_mon_sel = i; draw_mon_table(); return; }
+    for (int b = 0; b < MB_N; ++b) {
+        if (!in(x, y, 52 + b * MON_BDX, MON_BY, MON_BW, MON_BH)) continue;
+        s_haptic = true;
+        switch (b) {
+        case MB_SORT:  s_mon_sort = (uint8_t)((s_mon_sort + 1) % SM_SORTS); s_mon_page = 0; break;
+        case MB_THR:   s_mon_thr = (uint8_t)((s_mon_thr + 1) % sizeof MON_THR); s_mon.thr_db = MON_THR[s_mon_thr]; break;
+        case MB_CLEAR: sigmon_clear(&s_mon); s_mon_sel = -1; s_mon_page = 0; break;
+        case MB_STOP:  if (s_mon_on) mon_stop(); else mon_start(); break;
+        default:       to_main(); return;
+        }
+        draw_mon_btn(b);
+        draw_mon_table();
+        return;
+    }
+}
+
+void ui_mon_frame(const float *db, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms)
+{
+    if (!s_mon_on) return;
+    sigmon_set_am(&s_mon, S->mode == DM_AM || S->mode == DM_SAM);   /* AM sidebands join their carrier */
+    sigmon_push(&s_mon, db, n, centre_hz, hz_per_col, lo_hz, now_ms);
+}
+const sigmon_t *ui_mon(void) { return s_mon_on ? &s_mon : NULL; }
+void ui_mon_cmd(int op)
+{
+    if (op == UI_MON_ON) mon_start();
+    else if (op == UI_MON_OFF) mon_stop();
+    else if (op == UI_MON_CLEAR && s_mon_on) { sigmon_clear(&s_mon); s_mon_sel = -1; }
+    if (s_view == V_MONITOR || s_view == V_DECODER) s_content_dirty = true;
 }
 
 /* ---------------------------------------------------------------- CLOCK and GRID screens
@@ -1926,7 +2086,7 @@ static void draw_freq(void)
 
 /* NR has no chip: the rail's NR box shows and steps it. TOUCH OFF and the output (when not
  * the speaker) come early, so that they always find room. */
-enum { CH_MODE, CH_FLT, CH_AGC, CH_TOUCH, CH_OUT, CH_NB, CH_SQL, CH_NOTCH, CH_PRE, CH_ANT, CH_ATT, CH_N };
+enum { CH_MODE, CH_FLT, CH_AGC, CH_TOUCH, CH_OUT, CH_NB, CH_SQL, CH_NOTCH, CH_PRE, CH_ANT, CH_ATT, CH_MON, CH_N };
 static int s_chip_x[CH_N], s_chip_w[CH_N];        /* hit boxes, w 0 = not shown */
 
 static void draw_chips(void)
@@ -1941,10 +2101,14 @@ static void draw_chips(void)
     snprintf(t[CH_NOTCH], 16, "NOTCH"); snprintf(t[CH_PRE], 16, "PRE"); snprintf(t[CH_ANT], 16, "HI-Z");
     snprintf(t[CH_ATT], 16, "ATT %d", S->att_db);
     snprintf(t[CH_TOUCH], 16, "TOUCH OFF"); snprintf(t[CH_OUT], 16, "%s", S->out == OUT_HP ? "HP" : "SPK+HP");
+    int mon_live = 0;
+    if (s_mon_on) sigmon_count(&s_mon, ST->now_ms, &mon_live);
+    snprintf(t[CH_MON], 16, "MON %d", mon_live);
     show[CH_MODE] = show[CH_FLT] = show[CH_AGC] = true;
     show[CH_TOUCH] = s_touch_off; show[CH_OUT] = S->out != OUT_SPK;
     show[CH_NB] = S->nb_on; show[CH_SQL] = S->sql_on; show[CH_NOTCH] = S->notch_on;
     show[CH_PRE] = S->preamp; show[CH_ANT] = S->ant_hiz; show[CH_ATT] = S->att_db > 0;
+    show[CH_MON] = s_mon_on;
     char key[96]; int k = 0;
     for (int i = 0; i < CH_N; ++i) if (show[i]) k += snprintf(key + k, sizeof key - (size_t)k, "%s,", t[i]);
     k += snprintf(key + k, sizeof key - (size_t)k, "%d,%d", S->sql_on && !ST->squelch_open, S->smeter_dial);
@@ -2277,7 +2441,7 @@ static int nav_active(void)
     case V_MODE: return 1;
     case V_FILTER: return 2;
     case V_DSP: return 3;
-    case V_DECODER: case V_SONDE: return 4;
+    case V_DECODER: case V_SONDE: case V_MONITOR: return 4;
     case V_SETUP: case V_CLOCK: case V_GRID: case V_HW: return 5;
     default: return -1;
     }
@@ -2339,6 +2503,9 @@ static void knob_jobs(char *l1, char *v1, char *p1, char *l2, char *v2, char *p2
         break;
     case V_DECODER: case V_SONDE:
         snprintf(l2, 16, "SELECT"); snprintf(v2, 16, "decoder"); snprintf(p1, 16, "back"); snprintf(p2, 16, "back");
+        break;
+    case V_MONITOR:
+        snprintf(l1, 16, "PAGE"); snprintf(v1, 16, "rows"); snprintf(p1, 16, "back"); snprintf(p2, 16, "back");
         break;
     case V_CLOCK: case V_GRID:
         snprintf(l1, 16, "FIELD"); snprintf(v1, 16, "<- ->"); snprintf(p1, 16, "back");
@@ -2417,6 +2584,7 @@ static void draw_content(void)
     if (s_view == V_MAIN) { draw_main_content(s_content_dirty); s_content_dirty = false; return; }
     if (s_view == V_HW && s_hw_dirty && !s_content_dirty) { draw_hw_lines(); return; }
     if (s_view == V_FILTER && !s_content_dirty) { filter_changed(); return; }
+    if (s_view == V_MONITOR && !s_content_dirty) { if (ST->now_ms - s_mon_drawn >= 500u) draw_mon_table(); return; }
     if (!s_content_dirty) return;
     s_content_dirty = false;
     switch (s_view) {
@@ -2430,6 +2598,7 @@ static void draw_content(void)
     case V_KEYPAD:  draw_keypad(); return;
     case V_DECODER: draw_decoders(); return;
     case V_SONDE:   draw_sondes(); return;
+    case V_MONITOR: draw_monitor(); return;
     default: return;
     }
 }
@@ -2702,6 +2871,7 @@ static ui_action_t tap_chip(int x)
         case CH_PRE:  S->preamp = 0; break;
         case CH_ANT:  S->ant_hiz = 0; break;
         case CH_ATT:  S->att_db = 0; break;
+        case CH_MON:  s_view = V_MONITOR; s_sel = -1; s_content_dirty = true; break;
         default: break;
         }
         return a;
@@ -2787,7 +2957,7 @@ static ui_action_t tap(int x, int y)
         static const view_t NV[6] = { V_BAND, V_MODE, V_FILTER, V_DSP, V_DECODER, V_SETUP };
         int i = 0; while (i < 5 && y >= nav_y(i + 1)) ++i;
         s_haptic = true;
-        if (i == 4 && s_view == V_SONDE) { to_main(); return a; }
+        if (i == 4 && (s_view == V_SONDE || s_view == V_MONITOR)) { to_main(); return a; }
         if (i == 5 && (s_view == V_CLOCK || s_view == V_GRID || s_view == V_HW)) { to_main(); return a; }
         go(NV[i]);
         return a;
@@ -2838,7 +3008,9 @@ static ui_action_t tap(int x, int y)
     case V_GRID:   return tap_grid(x, y);
     case V_FILTER: return tap_filter(x, y);
     case V_HW:     s_haptic = true; s_view = V_SETUP; s_sel = -1; s_content_dirty = true; return a;
-    case V_DECODER:
+    case V_DECODER: {
+        int mx, my; dec_rect(MON_SLOT, &mx, &my);
+        if (in(x, y, mx, my, GB_W, DB_H)) { s_haptic = true; mon_start(); s_view = V_MONITOR; s_content_dirty = true; return a; }
         for (int k = 0; k < NSLOT; ++k) {
             int bx, by; dec_rect(k, &bx, &by);
             if (!in(x, y, bx, by, GB_W, DB_H)) continue;
@@ -2853,7 +3025,8 @@ static ui_action_t tap(int x, int y)
             to_main();
             break;
         }
-        return a;
+        return a; }
+    case V_MONITOR: tap_monitor(x, y); return a;
     case V_SONDE:
         for (int i = 0; i <= SONDE_BACK; ++i) {
             int bx, by; sonde_rect(i, &bx, &by);
@@ -2897,6 +3070,11 @@ static ui_action_t long_press(int x, int y)
     if (x < NAV_W) {
         if (y >= nav_y(5)) { S->theme = (uint8_t)((S->theme + 1) % UI_NTHEMES); s_haptic = true; }   /* MENU held: the next theme */
         else if (y >= nav_y(3) && y < nav_y(4)) { S->nr_on ^= 1; s_haptic = true; }   /* DSP held: noise reduction */
+        return a;
+    }
+    if (s_view == V_MONITOR) {                                                /* a row held: pin / unpin */
+        const int i = mon_row_at(x, y);
+        if (i >= 0) { sigmon_pin(&s_mon, i, !(s_mon.e[i].flags & SIGMON_PIN)); s_haptic = true; draw_mon_table(); }
         return a;
     }
     if (s_view == V_BAND && s_band_tab == 2) {                               /* a memory held: store */
@@ -3200,6 +3378,14 @@ ui_action_t ui_encoders(int dt, int dv)
             draw_decbtn(now);
         }
         if (dt) tune(dt);
+        return a;
+    case V_MONITOR:                                    /* tuning: pages, volume: volume */
+        if (dt) {
+            const int pages = s_mon_n ? (s_mon_n + MON_ROWS - 1) / MON_ROWS : 1;
+            s_mon_page = (uint8_t)(((s_mon_page + (dt > 0 ? 1 : -1)) % pages + pages) % pages);
+            draw_mon_table();
+        }
+        if (dv) volume(dv);
         return a;
     case V_SONDE:                                      /* step through the types and HORUS (selects it) */
         if (dv) {

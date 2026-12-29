@@ -53,6 +53,8 @@ const char CONSOLE_HELP[] =
     "  save          save the settings to FRAM now\r\n"
     "  fram ADDR     hex dump of 32 FRAM bytes (read only)\r\n"
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
+    "  mon [on|off|clear]  signal monitor (DECODE > MONITOR): list its table, or\r\n"
+    "                start, stop or clear it\r\n"
     "  usbaudio      restart once with USB audio (16 kHz audio + 160 kHz I/Q);\r\n"
     "                any reset returns to the normal USB layout\r\n";
 
@@ -204,6 +206,11 @@ static cmd_t parse(cline_t *c)
         else if (eq(argp, "sam")) c->arg = 6; else return CMD_BADARG;
         return CMD_MODE;
     }
+    if (argp && eq(w, "mon")) {           /* arg: 1 on, 2 off, 3 clear (ui.h UI_MON_*) */
+        if (eq(argp, "on")) c->arg = 1; else if (eq(argp, "off")) c->arg = 2;
+        else if (eq(argp, "clear")) c->arg = 3; else return CMD_BADARG;
+        return CMD_MON;
+    }
     if (argp && eq(w, "out")) {
         if (eq(argp, "hp")) c->arg = 0; else if (eq(argp, "spk")) c->arg = 1;
         else if (eq(argp, "both")) c->arg = 2; else return CMD_BADARG;
@@ -224,6 +231,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "iqshape")) return CMD_IQSHAPE;
         if (eq(w, "save")) return CMD_SAVE;
         if (eq(w, "framscan")) return CMD_FRAMSCAN;
+        if (eq(w, "mon")) { c->arg = 0; return CMD_MON; }
         if (eq(w, "usbaudio")) return CMD_USBAUDIO;
     }
     static const struct { const char *name; cmd_t cmd; int32_t lo, hi; bool onoff; } T[] = {

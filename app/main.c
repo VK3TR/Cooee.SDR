@@ -71,6 +71,7 @@
 #include "console.h"
 #include "settings.h"
 #include "ui.h"
+#include "sigmon.h"
 #include "mirror.h"
 #include <stdio.h>
 #include <math.h>
@@ -2429,7 +2430,7 @@ static void dec_start(uint8_t job)
  * s_pan_cols. The ui task then scales them (gain, audio floor), pushes the waterfall row and takes the
  * SNR, since s_spec and the gains are its own. Below the ui task, so a slow FFT never holds up input. */
 enum { PAN_RF, PAN_NARROW, PAN_AUDIO, PAN_WIDE };
-typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; uint32_t centre_hz; float hpc; } pan_job_t;
+typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; uint32_t centre_hz; float hpc; uint32_t lo_hz; } pan_job_t;
 static pan_job_t s_pan_job;                  /* written by the ui task before it wakes the pan task */
 static volatile bool s_pan_busy;             /* a job posted, its result not yet taken (ui task) */
 static volatile bool s_pan_done;             /* the pan task: s_pan_cols holds the job's columns */
@@ -2478,7 +2479,7 @@ static void pan_task(void *arg)
 
 static void pan_post(uint8_t kind)
 {
-    s_pan_job = (pan_job_t){ kind, s_set.zoom, !s_set.dc_show, s_rx.iq_swap, s_rx.q_invert, s_spec_off_hz, s_st.centre_hz, s_st.hz_per_col };
+    s_pan_job = (pan_job_t){ kind, s_set.zoom, !s_set.dc_show, s_rx.iq_swap, s_rx.q_invert, s_spec_off_hz, s_st.centre_hz, s_st.hz_per_col, s_real_lo };
     s_pan_done = false;
     s_pan_busy = true;
     xTaskNotifyGive(s_pant);
@@ -2788,6 +2789,23 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("bank 2: WPSN 0x%08lx (nWRP bits 0x%02lx: 0 = sector protected), PRAR 0x%08lx, SCAR 0x%08lx, SR 0x%08lx, CR 0x%08lx\n",
                    (unsigned long)FLASH->WPSN_CUR2, (unsigned long)(FLASH->WPSN_CUR2 & 0xFF), (unsigned long)FLASH->PRAR_CUR2,
                    (unsigned long)FLASH->SCAR_CUR2, (unsigned long)FLASH->SR2, (unsigned long)FLASH->CR2);
+        rtt_printf("> ");
+        return; }
+    case CMD_MON: {                            /* the signal monitor (ui/sigmon.c) */
+        if (ra) ui_mon_cmd((int)ra);
+        const sigmon_t *mon = ui_mon();
+        if (!mon) { rtt_printf("monitor: off (mon on, or DECODE > MONITOR)\n> "); return; }
+        const uint32_t now = board_millis();
+        static uint8_t ix[SIGMON_N];
+        char line[SIGMON_LINE + 8];
+        int live = 0;
+        const int n = sigmon_list(mon, SM_BY_FREQ, now, ix, SIGMON_N);
+        sigmon_count(mon, now, &live);
+        rtt_printf("monitor: %d signals, %d live; floor %.1f dBm, threshold %.0f dB; %lu frames, %lu evicted, %lu dropped\n",
+                   n, live, (double)mon->floor_db, (double)mon->thr_db, (unsigned long)mon->frames,
+                   (unsigned long)mon->evicted, (unsigned long)mon->dropped);
+        if (n) { sigmon_header(line, sizeof line); rtt_printf("%s\n", line); }
+        for (int k = 0; k < n; ++k) { sigmon_line(mon, ix[k], now, line, sizeof line); rtt_printf("%s\n", line); }
         rtt_printf("> ");
         return; }
     case CMD_FRAMSCAN:
@@ -3292,6 +3310,7 @@ static void ui_task(void *arg)
             if (same) {
                 s_spec.au_c0 = s_spec.au_c1 = 0;      /* all columns; audio_to_scale narrows it */
                 if (j->kind == PAN_AUDIO) audio_to_scale(cols); else spec_to_dbm(cols);
+                if (j->kind != PAN_AUDIO) ui_mon_frame(cols, SPEC_COLS, j->centre_hz, j->hpc, j->lo_hz, board_millis());   /* DECODE > MONITOR */
                 if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
                 if (j->kind != PAN_WIDE) s_st.snr_db = snr_from_columns(cols);   /* wide: the SNR is held, like the S-meter */
             }

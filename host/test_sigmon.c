@@ -1,0 +1,248 @@
+/* sigmon: the signal monitor (ui/sigmon.c) on synthetic panorama frames. The noise is
+ * shaped as the firmware's columns are: each column the strongest of 5 FFT bins of
+ * exponential power, around -120 dBm. */
+#include "sigmon.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+#define N    380
+#define X1   (160000.0 / N)                    /* 421 Hz a column (160 kHz) */
+#define NF   (-120.0)
+static uint32_t rnd_s = 1;
+static double urand(void) { rnd_s = rnd_s * 1664525u + 1013904223u; return ((rnd_s >> 8) + 0.5) / 16777216.0; }
+static double noise_pw(void) { double m = 0; for (int i = 0; i < 5; ++i) { double p = -log(urand()); if (p > m) m = p; } return m; }
+
+typedef struct { double hz, snr_db, bw_hz; } sig_t;   /* bw 0: a carrier (one column's worth) */
+/* a frame: noise, then each signal's power added in the columns it covers */
+static void frame(float *db, double centre, double hpc, const sig_t *s, int ns)
+{
+    const double x0 = centre - (N / 2) * hpc;
+    for (int c = 0; c < N; ++c) {
+        double p = noise_pw();
+        const double f0 = x0 + c * hpc, f1 = f0 + hpc;
+        for (int k = 0; k < ns; ++k) {
+            const double a = pow(10.0, s[k].snr_db / 10.0) * 1.9;   /* over the floor, as the floor is the noise's 30th percentile */
+            if (s[k].bw_hz <= 0) {                                 /* a carrier: a bin-wide peak, its neighbours a little */
+                const double d = (s[k].hz - (f0 + 0.5 * hpc)) / hpc;
+                if (fabs(d) < 1.5) p += a * exp(-d * d * 2.0);
+            } else if (f1 > s[k].hz - s[k].bw_hz / 2 && f0 < s[k].hz + s[k].bw_hz / 2) {
+                p += a * (0.3 + 0.7 * urand());                    /* a voice: uneven across its width */
+            }
+        }
+        db[c] = (float)(NF + 10.0 * log10(p));
+    }
+}
+
+int main(void)
+{
+    static sigmon_t m;
+    float db[N];
+    uint32_t t = 1000;
+    const double lo = 7000000.0;               /* x1: the spectrum centre is the LO */
+
+    /* noise only: nothing shows */
+    sigmon_init(&m, 0);
+    CHECK(m.thr_db == SIGMON_THR_DB, "default threshold %.1f", m.thr_db);
+    for (int i = 0; i < 3000; ++i, t += 100) { frame(db, lo, X1, NULL, 0); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    int live; int shown = sigmon_count(&m, t, &live);
+    CHECK(shown == 0, "noise only, 300 s: %d signals shown", shown);
+    CHECK(fabs(m.floor_db - (NF + 1.9)) < 1.5, "floor %.1f dBm (expect about %.1f)", m.floor_db, NF + 1.9);
+    printf("noise only, 3000 frames: %d shown, floor %.1f dBm\n", shown, m.floor_db);
+
+    /* a steady carrier, 25 dB: LIVE within a few frames, its frequency within a quarter column */
+    sigmon_init(&m, 0);
+    const sig_t c1 = { lo + 23437.0, 25, 0 };
+    for (int i = 0; i < 5; ++i, t += 100) { frame(db, lo, X1, &c1, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    uint8_t ix[SIGMON_N];
+    int n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    CHECK(n == 1, "one carrier: %d entries", n);
+    if (n == 1) {
+        const sigmon_ent_t *e = &m.e[ix[0]];
+        CHECK(sigmon_state(e, t) == SM_LIVE, "carrier LIVE (%s)", sigmon_state_name(sigmon_state(e, t)));
+        CHECK(fabs((double)e->hz - c1.hz) < X1 / 4, "carrier at %lu Hz (true %.0f, error %.0f Hz)", (unsigned long)e->hz, c1.hz, (double)e->hz - c1.hz);
+        CHECK(e->hi_hz - e->lo_hz <= (uint32_t)(4 * X1), "carrier bandwidth %lu Hz", (unsigned long)(e->hi_hz - e->lo_hz));
+        CHECK(e->best10 > 200 && e->best10 < 300, "carrier level %+.1f dB", e->best10 / 10.0);
+        printf("carrier 25 dB: %lu Hz (error %+.0f Hz), bandwidth %lu Hz, %+.1f dB\n", (unsigned long)e->hz, (double)e->hz - c1.hz,
+               (unsigned long)(e->hi_hz - e->lo_hz), e->best10 / 10.0);
+    }
+    /* a new signal is hidden for its first two frames */
+    sigmon_init(&m, 0);
+    for (int i = 0; i < 2; ++i, t += 100) { frame(db, lo, X1, &c1, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    CHECK(sigmon_count(&m, t, NULL) == 0, "hidden for %d frames", SIGMON_CONFIRM - 1);
+
+    /* it stops: BURST after 1.5 s, HEARD after 10 s; its time on stays */
+    sigmon_init(&m, 0);
+    for (int i = 0; i < 50; ++i, t += 100) { frame(db, lo, X1, &c1, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    const uint32_t on5 = n ? m.e[ix[0]].on_ms : 0;
+    CHECK(n == 1 && on5 >= 4800 && on5 <= 5100, "5 s on: on_ms %lu", (unsigned long)on5);
+    for (int i = 0; i < 20; ++i, t += 100) { frame(db, lo, X1, NULL, 0); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    CHECK(n == 1 && sigmon_state(&m.e[ix[0]], t) == SM_BURST, "stopped 2 s: BURST (%s)", sigmon_state_name(sigmon_state(&m.e[ix[0]], t)));
+    for (int i = 0; i < 90; ++i, t += 100) { frame(db, lo, X1, NULL, 0); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    CHECK(n == 1 && sigmon_state(&m.e[ix[0]], t) == SM_HEARD, "stopped 11 s: HEARD (%s)", sigmon_state_name(sigmon_state(&m.e[ix[0]], t)));
+    CHECK(n == 1 && m.e[ix[0]].on_ms == on5, "time on kept (%lu)", (unsigned long)m.e[ix[0]].on_ms);
+
+    /* a burst, 1 frame in 8: BURST, not LIVE, and one entry */
+    sigmon_init(&m, 0);
+    const sig_t b1 = { lo - 41000.0, 20, 0 };
+    for (int i = 0; i < 80; ++i, t += 100) { frame(db, lo, X1, &b1, i % 8 == 0); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    CHECK(n == 1 && sigmon_state(&m.e[ix[0]], t) == SM_BURST && m.e[ix[0]].hits == 10,
+          "burst 1 in 8: %d entries, %s, %d hits", n, n ? sigmon_state_name(sigmon_state(&m.e[ix[0]], t)) : "-", n ? m.e[ix[0]].hits : 0);
+
+    /* a voice 2.4 kHz wide, uneven: one entry, its bandwidth about right */
+    sigmon_init(&m, 0);
+    const sig_t v1 = { lo + 52000.0, 18, 2400 };
+    for (int i = 0; i < 60; ++i, t += 100) { frame(db, lo, X1, &v1, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    CHECK(n == 1, "voice: %d entries", n);
+    if (n == 1) {
+        const sigmon_ent_t *e = &m.e[ix[0]];
+        const double bw = (double)(e->hi_hz - e->lo_hz);
+        CHECK(bw > 1500 && bw < 3800, "voice bandwidth %.0f Hz (2400)", bw);
+        CHECK(e->lo_hz > v1.hz - 1200 - 2 * X1 && e->hi_hz < v1.hz + 1200 + 2 * X1, "voice edges %lu..%lu", (unsigned long)e->lo_hz, (unsigned long)e->hi_hz);
+        printf("voice 2.4 kHz: one entry, %lu..%lu Hz (bandwidth %.0f)\n", (unsigned long)e->lo_hz, (unsigned long)e->hi_hz, bw);
+    }
+
+    /* an AM station: a 40 dB carrier, its sidebands 2.5-4 kHz either side (speech, there in
+     * 7 frames of 10) with the floor between, and a weaker station 6 kHz up (beyond SIGMON_SB_HZ). Off AM each
+     * sideband is a row (the split seen overnight on 49 m); in AM they join the carrier and
+     * the neighbour stays */
+    {
+        const double fc = lo + 31000.0;
+        const sig_t am[4] = { { fc, 40, 0 }, { fc - 3250.0, 20, 1500 }, { fc + 3250.0, 20, 1500 }, { fc + 6000.0, 20, 0 } };
+        for (int pass = 0; pass < 2; ++pass) {
+            sigmon_init(&m, 0);
+            sigmon_set_am(&m, pass == 1);
+            for (int i = 0; i < 100; ++i, t += 100) {
+                const sig_t s[4] = { am[0], am[1], am[2], am[3] };
+                const bool talk = urand() < 0.7;
+                sig_t only[2] = { am[0], am[3] };
+                if (talk) frame(db, lo, X1, s, 4); else frame(db, lo, X1, only, 2);
+                sigmon_push(&m, db, N, lo, X1, lo, t);
+            }
+            n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+            int car = 0, nb = 0;
+            for (int k = 0; k < n; ++k) {
+                if (fabs((double)m.e[ix[k]].hz - fc) < X1) car++;
+                if (fabs((double)m.e[ix[k]].hz - (fc + 6000.0)) < X1) nb++;
+            }
+            if (pass == 0) CHECK(n >= 4, "AM off: %d entries (carrier, 2 sidebands, neighbour)", n);
+            else CHECK(n == 2 && car == 1 && nb == 1, "AM: %d entries (carrier %d, neighbour %d; expect 2: 1, 1)", n, car, nb);
+            printf("AM station, sidebands 2.5-4 kHz, neighbour 6 kHz up, AM %s: %d entries\n", pass ? "on" : "off", n);
+        }
+        /* in AM a pinned entry on a sideband still takes it */
+        sigmon_init(&m, 0);
+        for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, &am[1], 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+        n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+        CHECK(n == 1, "sideband alone: %d entries", n);
+        if (n == 1) {
+            const int pi = ix[0];
+            sigmon_pin(&m, pi, true);
+            sigmon_set_am(&m, true);
+            const uint16_t h0 = m.e[pi].hits;
+            for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, am, 3); sigmon_push(&m, db, N, lo, X1, lo, t); }
+            CHECK(m.e[pi].hits > h0 + 5, "pinned sideband in AM: hits %u -> %u", h0, m.e[pi].hits);
+        }
+    }
+
+    /* at the LO (its DC offset) and in blank columns: nothing */
+    sigmon_init(&m, 0);
+    const sig_t at_lo = { lo + 400.0, 30, 0 };
+    for (int i = 0; i < 20; ++i, t += 100) { frame(db, lo, X1, &at_lo, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    CHECK(sigmon_count(&m, t, NULL) == 0, "a carrier 400 Hz from the LO: ignored");
+    sigmon_init(&m, 0);
+    const sig_t c2 = { lo - 60000.0, 25, 0 };
+    for (int i = 0; i < 20; ++i, t += 100) {
+        frame(db, lo, X1, &c2, 1);
+        for (int c = 0; c < N / 3; ++c) db[c] = -140.0f;       /* below the 10 kHz floor: blank */
+        sigmon_push(&m, db, N, lo, X1, lo, t);
+    }
+    CHECK(sigmon_count(&m, t, NULL) == 0 && fabs(m.floor_db - (NF + 1.9)) < 1.5, "blank columns: no signal, floor %.1f", m.floor_db);
+
+    /* retuned 30 kHz, and then zoomed to 40 kHz on the dial: still the same entry */
+    sigmon_init(&m, 0);
+    for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, &c1, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    const double lo2 = lo + 30000.0;
+    for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo2, X1, &c1, 1); sigmon_push(&m, db, N, lo2, X1, lo2, t); }
+    const double x4 = 40000.0 / N, dial = c1.hz - 5000.0;
+    for (int i = 0; i < 10; ++i, t += 100) { frame(db, dial, x4, &c1, 1); sigmon_push(&m, db, N, dial, x4, dial - 12000.0, t); }
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    CHECK(n == 1 && m.e[ix[0]].hits == 30, "retune and zoom: %d entries, %d hits", n, n ? m.e[ix[0]].hits : 0);
+    CHECK(n == 1 && fabs((double)m.e[ix[0]].hz - c1.hz) < x4, "after the zoom: %lu Hz (true %.0f)", n ? (unsigned long)m.e[ix[0]].hz : 0ul, c1.hz);
+    /* out of the span: left alone (still LIVE-able later, its duty not run down) */
+    const uint8_t duty0 = n ? m.e[ix[0]].duty : 0;
+    for (int i = 0; i < 20; ++i, t += 100) { frame(db, lo + 500000.0, X1, NULL, 0); sigmon_push(&m, db, N, lo + 500000.0, X1, lo + 500000.0, t); }
+    CHECK(n == 1 && m.e[ix[0]].duty == duty0, "out of the span: duty kept (%d -> %d)", duty0, n ? m.e[ix[0]].duty : 0);
+
+    /* the threshold: a 13 dB carrier with the threshold at 10 dB, not at 15 */
+    sigmon_init(&m, 15);
+    const sig_t w13 = { lo + 61000.0, 13, 0 };
+    for (int i = 0; i < 30; ++i, t += 100) { frame(db, lo, X1, &w13, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    CHECK(sigmon_count(&m, t, NULL) == 0, "13 dB, threshold 15: not shown");
+    sigmon_init(&m, 10);
+    for (int i = 0; i < 30; ++i, t += 100) { frame(db, lo, X1, &w13, 1); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    shown = sigmon_count(&m, t, NULL);
+    CHECK(shown == 1, "13 dB, threshold 10: shown (%d)", shown);
+
+    /* 50 steady carriers for 40 entries: 40 kept, the rest dropped, none evicted (all live) */
+    sigmon_init(&m, 0);
+    sig_t many[50];
+    for (int k = 0; k < 50; ++k)   /* -75..-15 kHz and +5..+65 kHz, 2.5 kHz apart */
+        many[k] = (sig_t){ k < 25 ? lo - 75000.0 + k * 2500.0 : lo + 5000.0 + (k - 25) * 2500.0, 20.0 + k % 7, 0 };
+    for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, many, 50); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    shown = sigmon_count(&m, t, &live);
+    CHECK(shown == SIGMON_N && m.dropped > 0 && m.evicted == 0, "50 carriers: %d shown, %lu dropped, %lu evicted", shown,
+          (unsigned long)m.dropped, (unsigned long)m.evicted);
+    /* pin one, they all stop; 5 new ones come in 15 s later: they replace old ones, not the pinned */
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    const int pinned = ix[3];
+    sigmon_pin(&m, pinned, true);
+    for (int i = 0; i < 150; ++i, t += 100) { frame(db, lo, X1, NULL, 0); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    sig_t fresh[5];
+    for (int k = 0; k < 5; ++k) fresh[k] = (sig_t){ lo + 68000.0 + k * 2500.0, 22, 0 };   /* where none was */
+    for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, fresh, 5); sigmon_push(&m, db, N, lo, X1, lo, t); }
+    shown = sigmon_count(&m, t, &live);
+    CHECK(live == 5 && m.evicted >= 4 && (m.e[pinned].flags & SIGMON_PIN), "5 new for old: %d live, %lu evicted, the pinned kept",
+          live, (unsigned long)m.evicted);
+    n = sigmon_list(&m, SM_BY_RECENT, t, ix, SIGMON_N);
+    CHECK(n > 0 && ix[0] == pinned, "pinned first in the list");
+    CHECK(n > 5 && sigmon_state(&m.e[ix[1]], t) == SM_LIVE, "then the most recent (LIVE)");
+    n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_N);
+    bool lv = true; for (int k = 2; k < n; ++k) lv &= m.e[ix[k - 1]].best10 >= m.e[ix[k]].best10;
+    CHECK(lv, "by level: strongest first");
+    n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_N);
+    bool fq = true; for (int k = 2; k < n; ++k) fq &= m.e[ix[k - 1]].hz < m.e[ix[k]].hz;
+    CHECK(fq, "by frequency: rising");
+    sigmon_clear(&m);
+    CHECK(sigmon_count(&m, t, NULL) == 1 && (m.e[pinned].flags & SIGMON_PIN), "clear keeps only the pinned");
+    sigmon_pin(&m, pinned, false);
+    sigmon_clear(&m);
+    CHECK(sigmon_count(&m, t, NULL) == 0, "unpinned, then clear: empty");
+
+    /* the table line */
+    sigmon_init(&m, 0);
+    m.hpc = X1;
+    m.e[0] = (sigmon_ent_t){ 14074000u, 14072700u, 14075100u, 0, t - 3000, 125000, 230, 312, 900, 200, SIGMON_USED | SIGMON_PIN };
+    char line[64], hdr[64];
+    sigmon_line(&m, 0, t, line, sizeof line);
+    sigmon_header(hdr, sizeof hdr);
+    CHECK(!strcmp(line, "*   14074.0  2.4k  +31   2m   3s BURST"), "line \"%s\"", line);
+    CHECK((int)strlen(line) == SIGMON_LINE && (int)strlen(hdr) == SIGMON_LINE, "line %d and header %d characters", (int)strlen(line), (int)strlen(hdr));
+    m.hpc = 40000.0 / N / 4;                                    /* a narrow view: 10 Hz */
+    m.e[0].last_ms = t; m.e[0].duty = 200; m.e[0].flags = SIGMON_USED; m.e[0].lo_hz = 14073980u; m.e[0].hi_hz = 14074060u;
+    sigmon_line(&m, 0, t, line, sizeof line);
+    CHECK(!strcmp(line, "   14074.00  < 80  +31   2m  now LIVE "), "narrow line (3 columns of 26 Hz) \"%s\"", line);
+    m.e[0].lo_hz = 14074000u - 600u; m.e[0].hi_hz = 14074000u + 663u; m.hpc = X1;      /* 3 columns: "<" */
+    sigmon_line(&m, 0, t, line, sizeof line);
+    CHECK(!strcmp(line, "    14074.0 <1.3k  +31   2m  now LIVE "), "3 columns \"%s\"", line);
+    printf("%s\n%s\n", hdr, line);
+
+    printf("sigmon: %s\n", fails ? "FAILED" : "OK");
+    return fails != 0;
+}

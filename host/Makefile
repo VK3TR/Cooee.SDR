@@ -29,10 +29,10 @@ test_console: test_console.c ../ui/console.c
 	$(CC) $(CFLAGS) -I../ui -I../app $^ -o $@
 
 WM_SRC = ../ui/wspr_map.c ../ui/world_map_gen.c ../decoders/geo.c ../ui/spec_snap.c ../ui/stations.c ../ui/stations_gen.c ../decoders/ncdxf.c
-test_ui: test_ui.c ../ui/ui.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../ui/mirror.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
+test_ui: test_ui.c ../ui/ui.c ../ui/sigmon.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../ui/mirror.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
 	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app $^ -lm -Wl,--wrap=malloc -o $@  # a short heap, on demand
 
-test_mirror: test_mirror.c ../ui/mirror.c ../ui/ui.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
+test_mirror: test_mirror.c ../ui/mirror.c ../ui/ui.c ../ui/sigmon.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c
 	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app $^ -lm -o $@
 
 test_cat: test_cat.c ../app/cat.c
@@ -100,6 +100,8 @@ test_cw_beep: test_cw_beep.c ../dsp/cw_beep.c ../dsp/cw_beep.h
 test_spec_narrow: test_spec_narrow.c ../dsp/spec_fft.c ../dsp/sonde_iq.c ../dsp/spec_fft.h
 	$(CC) $(CFLAGS) -I../dsp test_spec_narrow.c ../dsp/spec_fft.c ../dsp/sonde_iq.c $(FT8)/fft/kiss_fft.c -lm -o $@
 
+test_sigmon: test_sigmon.c ../ui/sigmon.c ../ui/sigmon.h
+	$(CC) $(CFLAGS) -I../ui test_sigmon.c ../ui/sigmon.c -lm -o $@
 test_stations: test_stations.c ../ui/stations.c ../ui/stations_gen.c ../ui/stations.h
 	$(CC) $(CFLAGS) -I../ui test_stations.c ../ui/stations.c ../ui/stations_gen.c -o $@
 
@@ -257,7 +259,7 @@ test_mesh: test_mesh.c $(MESH_SRC) $(MESH_H)
 test_mesh_asan: test_mesh.c $(MESH_SRC) $(MESH_H)
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) test_mesh.c $(MESH_SRC) -lm -o $@
-test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_msg_ring test_msg_ring_tsan test_stations test_sigmon test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
 	./test_band_plan
 	./test_battery
 	./test_cat
@@ -295,6 +297,7 @@ test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_ba
 	./test_msg_ring
 	./test_msg_ring_tsan
 	./test_stations
+	./test_sigmon
 	./test_spec_narrow
 	./test_cw_beep
 	./test_wefax

@@ -90,6 +90,11 @@ int main(void)
     CHECK(feed(&c, "dccal 5\r") == CMD_DCCAL && c.arg == 5, "dccal continuous");
     CHECK(feed(&c, "dccal 12\r") == CMD_DCCAL && c.arg == 12, "dccal one-shot + speed-up");
     CHECK(feed(&c, "dccal 16\r") == CMD_BADARG, "dccal range");
+    CHECK(feed(&c, "mon\r") == CMD_MON && c.arg == 0, "mon: list");
+    CHECK(feed(&c, "mon on\r") == CMD_MON && c.arg == 1, "mon on");
+    CHECK(feed(&c, "mon off\r") == CMD_MON && c.arg == 2, "mon off");
+    CHECK(feed(&c, "mon clear\r") == CMD_MON && c.arg == 3, "mon clear");
+    CHECK(feed(&c, "mon x\r") == CMD_BADARG, "mon: bad word");
     CHECK(feed(&c, "mem 31 517000 usb\r") == CMD_MEM && c.arg == (31 | (2 << 8)) && c.arg2 == 517000, "mem N HZ MODE");
     CHECK(feed(&c, "mem 50 19679500 USB\r") == CMD_MEM && (c.arg & 0xff) == 50 && c.arg2 == 19679500, "mem 50, case");
     CHECK(feed(&c, "mem 7 off\r") == CMD_MEM && c.arg == 7, "mem N off");

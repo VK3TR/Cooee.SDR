@@ -56,6 +56,15 @@ typedef struct {                   /* live values the UI shows (owned by the app
 #define UI_HW_CHARS 25
 typedef struct { char line[2][UI_HW_ROWS][UI_HW_CHARS + 1]; } ui_hw_t;   /* [0] hardware, [1] usage */
 void ui_hw_attach(const ui_hw_t *hw);      /* app-owned, kept */
+
+/* DECODE > MONITOR (ui/sigmon.c): the application gives it every panorama frame of the RF
+ * (not the audio scope), in dBm, as the spectrum shows it; it does nothing while the monitor
+ * is off. The console reads it (ui_mon: NULL while off) and starts, stops or clears it. */
+struct sigmon;
+void ui_mon_frame(const float *db, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms);
+const struct sigmon *ui_mon(void);
+enum { UI_MON_ON = 1, UI_MON_OFF, UI_MON_CLEAR };
+void ui_mon_cmd(int op);
 bool ui_hw_shown(void);
 void ui_hw_updated(void);
 
