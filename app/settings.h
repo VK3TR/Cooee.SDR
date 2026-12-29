@@ -172,6 +172,9 @@ typedef struct {
     /* The S-meter style, swapped by a tap on the S-meter: 0 = the bar of segments (the default;
      * older records hold 0 here), 1 = the analogue dial with a needle (after PR2RG, issue #25). */
     uint8_t  smeter_dial;
+    /* DSP > AGC > Voice comp, NFM only: 0 = off (the default; older records hold 0 here),
+     * 1 low, 2 mid, 3 high. A compressor before the AGC (dsp ap_voice_comp, from GALENA SDR). */
+    uint8_t  voice_comp;
 } settings_t;
 #define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };

@@ -195,6 +195,7 @@ typedef struct {
     float agc_lim_db;               /* AGC LIM: output peak, dBFS (-40..0) */
     float agc_gain_db;              /* AGC GAIN: max gain, dB (0..100) */
     float manual_gain_db;           /* MANUAL GAIN (AGC OFF), dB (-60..80) */
+    int   voice_comp;               /* voice compressor before the AGC: 0 off, 1 low, 2 mid, 3 high (the caller: NFM only) */
     /* EQ (caller sets AP_EQ_OFF outside WFM) */
     ap_eq_preset_t eq;
     /* squelch */
@@ -213,6 +214,7 @@ typedef struct {
     ap_sq_t  sq;
     ap_nr_kind_t nr_kind;
     ap_anf_t anf;                   /* auto notch, before the NR */
+    float    vc_env, vc_gain;       /* voice compressor: level follower and the gain it applied */
     int      nr_active;
     ap_hn_t *hn;                    /* neural NR: heap, only while it is on (audio_proc_attach_hn); NULL = none */
     int      open;                  /* combined gate state after the last block */
@@ -234,6 +236,11 @@ void audio_proc_attach_hn(audio_proc_t *ap, ap_hn_t *hn);
 /* Apply a new configuration. Cheap (EQ redesign only on preset change); call it from
  * the context that runs audio_proc_run, or between blocks. */
 void audio_proc_config(audio_proc_t *ap, const ap_config_t *cfg);
+
+/* Voice compressor (one block in place, 16 kHz): lowers the loud syllables, so the AGC, which
+ * sets the PEAK, brings the whole voice up. amount 0 = off (the audio untouched), 1..3 = low /
+ * mid / high. env and gain: state kept between blocks. */
+void ap_voice_comp(float *env, float *gain, int amount, float *x, size_t n);
 /* Process one block in place: NR -> AGC -> EQ -> squelch gate -> clamp to +-1.
  * level_db: signal level for the threshold squelch (e.g. rx_take_level_db or S-meter dBm). */
 void audio_proc_run(audio_proc_t *ap, float *x, size_t n, float level_db);

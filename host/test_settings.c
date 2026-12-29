@@ -88,6 +88,7 @@ int main(void)
     CHECK(memcmp(&d, &t, sizeof d) == 0, "defaults survive sanitize");
     CHECK(d.wtf_auto_off == 0, "auto level on by default");
     CHECK(d.smeter_dial == 0, "S-meter: the bar by default (older records hold 0)");
+    CHECK(d.voice_comp == 0, "voice compressor: off by default (older records hold 0)");
 
     s.freq_hz = 14074000u; s.mode = DM_USB; settings_mem(&s, 3)->used = 1; settings_mem(&s, 3)->freq_hz = 7074000u;
     strcpy(s.mycall, "VK3TR");
@@ -108,6 +109,9 @@ int main(void)
     s.wtf_auto_off = 0;
     s.smeter_dial = 3; settings_sanitize(&s); CHECK(s.smeter_dial == 1, "sanitize: S-meter style stays 0 or 1");
     s.smeter_dial = 0;
+    s.voice_comp = 2; settings_sanitize(&s); CHECK(s.voice_comp == 2, "sanitize: voice comp 2 stays");
+    s.voice_comp = 9; settings_sanitize(&s); CHECK(s.voice_comp == 0, "sanitize: voice comp out of range is off");
+    s.voice_comp = 0;
     for (int z = 0; z < 3; ++z) {                     /* the narrow widths are kept */
         static const uint8_t ZN[3] = { ZOOM_N20, ZOOM_N10, ZOOM_N5 };
         s.zoom = ZN[z]; settings_sanitize(&s);

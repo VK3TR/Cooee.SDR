@@ -38,6 +38,11 @@ on air. `docs/ROADMAP.md` has the full status.
 - AGC (off, fast, medium, slow, long), noise blanker on the I/Q, noise reduction
   (spectral, or neural: the Cooee NR voice and CW networks), squelch and adaptive
   squelch, EQ presets, manual notch and auto notch.
+- Voice compressor for NFM (DSP > AGC > Voice comp: Off, Low, Mid, High; Off by default).
+  The AGC holds the voice's peaks, so a walkie-talkie voice can sound quiet on a strong
+  signal. The compressor lowers the loud syllables before the AGC, so the average voice
+  level rises: +1.4, +2.2 and +3.3 dB at the same peak in a host test with synthetic speech.
+  Higher settings distort a little more. From GALENA SDR. Host-tested.
 - Gain controls: RF/IF gain, LNA and mixer gain reduction, preamplifier, attenuator,
   frequency correction (ppm; see the wiki for how to calibrate it). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
   (160 and 80 m). Without the optional HF board's band filters, strong medium-wave

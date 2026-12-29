@@ -298,7 +298,12 @@ int main(void)
         CHECK(S.man_gain == 20, "Manual gain default +20 dB (%d)", S.man_gain);
         ROWT(3); ui_encoders(0, -100); CHECK(S.man_gain == -60, "Manual gain stops at -60 dB (%d)", S.man_gain);
         ui_encoders(0, 80); CHECK(S.man_gain == 20, "Manual gain back to +20 dB (%d)", S.man_gain);
-        ppm("dsp_agc");
+        /* Voice comp (row 4): Off by default; a tap steps Low, Mid, High, Off */
+        CHECK(S.voice_comp == 0, "Voice comp: Off by default (%d)", S.voice_comp);
+        for (int i = 1; i <= 4; ++i) { ROWT(4); CHECK(S.voice_comp == i % 4, "Voice comp tap %d: %d", i, S.voice_comp); }
+        ROWT(4); ROWT(4); ppm("dsp_agc");                  /* shows "Mid" */
+        CHECK(S.voice_comp == 2, "Voice comp: Mid for the picture (%d)", S.voice_comp);
+        S.voice_comp = 0; ui_draw();
         CAT(1);
     }
     NAV(3);

@@ -353,6 +353,7 @@ int audio_proc_init(audio_proc_t *ap)
     ap_agc_init(&ap->agc);
     ap_anf_init(&ap->anf);
     ap_sq_init(&ap->sq);
+    ap->vc_gain = 1.0f;                             /* the compressor starts at unity, not silent */
     ap_config_default(&ap->cfg);
     ap->cfg.eq = AP_EQ_NPRESETS;                    /* force the first design */
     ap_config_t c;
@@ -406,6 +407,36 @@ void audio_proc_config(audio_proc_t *ap, const ap_config_t *cfg)
     ap->cfg = *cfg;
 }
 
+/* Voice compressor (from GALENA SDR by Selenium2106, 0.5.4). The AGC holds the PEAK, and speech
+ * peaks 12 to 15 dB above its mean, so an NFM voice comes out quiet however good the carrier.
+ * Two steps before the AGC:
+ *   1. a follower of the mean |x| (4 ms up, 150 ms down), and a gain that takes the loud
+ *      syllables down (ratio 2, 3 or 5 above the knee);
+ *   2. a soft clipper (tanh) that trims the pitch peaks to a few times that mean level.
+ * The AGC then raises the whole voice. Below the knee the gain stays 1; the clipper's level
+ * never falls below CLIP x knee, so quiet speech and the noise between words are bent at most
+ * a little at their peaks. Levels: 1.0 = 5 kHz deviation (rx_chain NFM_SCALE). */
+void ap_voice_comp(float *env, float *gain, int amount, float *x, size_t n)
+{
+    if (amount <= 0) { *env = 0.0f; *gain = 1.0f; return; }
+    if (amount > 3) amount = 3;
+    static const float THR[4]  = { 1.0f, 0.050f, 0.030f, 0.015f };   /* knee, on the mean |x| */
+    static const float EXPO[4] = { 0.0f, -0.50f, -0.67f, -0.80f };   /* gain = (env/thr)^EXPO: ratio 2, 3, 5 */
+    static const float CLIP[4] = { 0.0f, 2.0f, 1.5f, 1.1f };         /* soft-clip level, times the compressed mean */
+    const float thr = THR[amount], ex = EXPO[amount], kc = CLIP[amount];
+    const float atk = 1.0f - expf(-1.0f / (0.004f * AP_FS)), rel = 1.0f - expf(-1.0f / (0.150f * AP_FS));
+    float e = *env, g = *gain;
+    for (size_t i = 0; i < n; ++i) {
+        const float a = fabsf(x[i]);
+        e += (a > e ? atk : rel) * (a - e);
+        const float want = e > thr ? powf(e / thr, ex) : 1.0f;
+        g += (want < g ? 0.02f : 0.002f) * (want - g);               /* falls in 3 ms, comes back in 31 ms */
+        const float eg = e * g, lim = kc * (eg > thr ? eg : thr);
+        x[i] = lim * tanhf(x[i] * g / lim);
+    }
+    *env = e; *gain = g;
+}
+
 void audio_proc_run(audio_proc_t *ap, float *x, size_t n, float level_db)
 {
     const ap_config_t *c = &ap->cfg;
@@ -420,6 +451,7 @@ void audio_proc_run(audio_proc_t *ap, float *x, size_t n, float level_db)
         else if (ap->nr_kind == AP_NR_CW) ap_nr_cw(&ap->nr, x, n);
         else                         ap_nr_speech(&ap->nr, x, n);
     }
+    ap_voice_comp(&ap->vc_env, &ap->vc_gain, c->voice_comp, x, n);
     ap_agc_process(&ap->agc, x, n);
     ap_eq_process(&ap->eq, x, n);
     ap_sq_gate(&ap->sq, ap->open, x, n);

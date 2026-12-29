@@ -902,6 +902,57 @@ static void test_anf(void)
     CHECK(ap.anf.mode == 0, "chain: auto notch off for a CW bandwidth (%d)", ap.anf.mode);
 }
 
+/* Voice compressor (from GALENA SDR): a peaky voice in loud and weak syllables comes out
+ * louder on average at the same AGC peak; more compression, more level; off is a bypass. */
+static void test_voice_comp(void)
+{
+    printf("Voice compressor (NFM voice level)\n");
+    double rms[4] = {0}, pk[4] = {0};
+    for (int amount = 0; amount <= 3; ++amount) {
+        static audio_proc_t ap;
+        CHECK(audio_proc_init(&ap) == 0, "audio_proc_init");
+        ap_config_t c; ap_config_default(&c);
+        c.bw_hz = 2800; c.agc_mode = AP_AGC_MEDIUM; c.agc_lim_db = -3; c.agc_gain_db = 60; c.voice_comp = amount;
+        audio_proc_config(&ap, &c);
+        enum { N = 6 * AP_FS };
+        static float x[N];
+        /* voiced speech: 20 harmonics of 120 Hz in phase (peaky, crest about 10 dB), in
+         * syllables of 250 ms loud (mean level 0.10) and 150 ms weak (0.012), repeated */
+        for (int i = 0; i < N; ++i) {
+            const double a = i % (AP_FS * 4 / 10) < AP_FS / 4 ? 0.10 : 0.012;
+            double v = 0;
+            for (int h = 1; h <= 20; ++h) v += cos(2.0 * M_PI * 120.0 * h * i / AP_FS) / h;
+            x[i] = (float)(a * v);
+        }
+        for (int i = 0; i < N; i += 205) audio_proc_run(&ap, x + i, (size_t)(N - i < 205 ? N - i : 205), -60.0f);
+        double e = 0, m = 0;
+        for (int i = N - 2 * AP_FS; i < N; ++i) { e += x[i] * x[i]; if (fabsf(x[i]) > m) m = fabsf(x[i]); }
+        rms[amount] = sqrt(e / (2 * AP_FS)); pk[amount] = m;
+        printf("  amount %d: peak %.3f, rms %.3f (%.1f dBFS)\n", amount, pk[amount], rms[amount], 20 * log10(rms[amount]));
+        CHECK(pk[amount] <= 1.0, "voice comp %d: no clipping (%.3f)", amount, pk[amount]);
+    }
+    CHECK(rms[2] > 1.25 * rms[0], "voice comp Mid: the mean voice level up by 2 dB or more (%.3f vs %.3f)", rms[2], rms[0]);
+    CHECK(rms[3] >= rms[2] && rms[2] >= rms[1] && rms[1] >= rms[0], "voice comp: more compression, more level");
+    /* off: the audio untouched, and the state reset to unity */
+    float env = 0.3f, gain = 0.5f, y[4] = { 0.1f, -0.2f, 0.3f, -0.4f };
+    ap_voice_comp(&env, &gain, 0, y, 4);
+    CHECK(y[0] == 0.1f && y[3] == -0.4f && gain == 1.0f, "voice comp off: the audio untouched");
+    /* on from the start (a saved setting at power-on): the first block is not muted */
+    static audio_proc_t ap;
+    audio_proc_init(&ap);
+    float z[64];
+    for (int i = 0; i < 64; ++i) z[i] = 0.01f * (float)sin(2.0 * M_PI * 400.0 * i / AP_FS);
+    ap_voice_comp(&ap.vc_env, &ap.vc_gain, 2, z, 64);
+    CHECK(fabsf(z[20]) > 0.5f * 0.01f * fabsf((float)sin(2.0 * M_PI * 400.0 * 20 / AP_FS)), "voice comp: starts at unity, not silent (%.5f)", z[20]);
+    /* cost on the host: informative */
+    static float w[AP_FS];
+    for (int i = 0; i < AP_FS; ++i) w[i] = 0.2f * (float)gauss();
+    float ve = 0, vg = 1;
+    clock_t t0 = clock();
+    for (int r = 0; r < 20; ++r) ap_voice_comp(&ve, &vg, 2, w, AP_FS);
+    printf("  host cost %.1f ns/sample\n", (double)(clock() - t0) / CLOCKS_PER_SEC * 1e9 / (20.0 * AP_FS));
+}
+
 int main(void)
 {
     test_agc();
@@ -911,6 +962,7 @@ int main(void)
     test_squelch();
     test_eq();
     test_chain();
+    test_voice_comp();
     test_stereo();
     test_anf();
     report_cost();

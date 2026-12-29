@@ -41,6 +41,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   host-tested, theme colours; a moving needle redraws only the pixels near it. Not yet on the radio
 
 ## M4 — receiver feature parity
+- 🔶 NFM voice compressor (2026-12-29, from GALENA SDR 0.5.4): DSP > AGC > Voice comp, Off
+  (default) / Low / Mid / High, before the AGC; host test +1.4 / +2.2 / +3.3 dB mean voice level
+  at the same peak. Not yet heard on air
 - ✅ NFM, WFM mono/stereo + RDS (PS on the info strip), SAM/SAM-U/SAM-L, variable filters
   (FILTER screen + knobs), manual notch: host-tested (`host/test_rx_modes`), in the firmware;
   🔶 bench: WFM/NFM need an FM antenna (WFM stereo now reaches the speaker/headphones: L/R slot order unverified)

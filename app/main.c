@@ -449,6 +449,7 @@ static void apply_audio(void)
     c.agc_lim_db = 20.0f * log10f(s_set.agc_lim / 100.0f);
     c.agc_gain_db = s_set.agc_gain;
     c.manual_gain_db = s_set.man_gain;
+    c.voice_comp = s_set.mode == DM_NFM ? s_set.voice_comp : 0;      /* walkie-talkie voices: NFM only */
     c.eq = s_set.mode == DM_WFM ? (ap_eq_preset_t)s_set.eq_type : AP_EQ_OFF;
     c.sql_on = s_set.sql_on;
     /* SQL threshold 0..100 on the S-meter scale (-127..-33 dBm) -> passband dBFS */
@@ -2265,7 +2266,7 @@ static void apply_settings(void)
         rx_set_notch(&s_rx, s_set.notch_on, (float)s_set.notch_hz, 80.0f);
         NVIC_EnableIRQ(DMA2_Stream5_IRQn);
     }
-    if (CH(nr_on) || CH(nr_thresh) || CH(nr_type) || CH(anf_mode) || CH(man_gain) || CH(agc_mode) || CH(agc_lim) || CH(agc_gain) || CH(eq_type) || CH(sql_on) ||
+    if (CH(nr_on) || CH(nr_thresh) || CH(nr_type) || CH(anf_mode) || CH(man_gain) || CH(voice_comp) || CH(agc_mode) || CH(agc_lim) || CH(agc_gain) || CH(eq_type) || CH(sql_on) ||
         CH(sql_thresh) || CH(asql_on) || CH(nb_on) || CH(nb_thresh) || CH(nb_config) || CH(mode) || CH(bw_lo) || CH(bw_hi) ||
         CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(preamp))
         apply_audio();

@@ -212,6 +212,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->wtf_gamma, 5, 20);
     s->wtf_auto_off &= 1;
     s->smeter_dial &= 1;
+    if (s->voice_comp > 3) s->voice_comp = 0;
     if (!zoom_wide(s->zoom) && !zoom_narrow(s->zoom) && s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
     if (s->decoder >= DEC_COUNT) s->decoder = DEC_OFF;
     CLAMP(s->rtc_trim_dppm, -2000, 2000);

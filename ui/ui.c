@@ -183,6 +183,7 @@ typedef struct {
 static const char *const ANT[]   = { "50 Ohm", "Hi-Z" };
 static const char *const VBAT[]  = { "Standard", "Low" };
 static const char *const AGCN[]  = { "Off", "Fast", "Medium", "Slow", "Long" };
+static const char *const VCN[]   = { "Off", "Low", "Mid", "High" };
 static const char *const EQN[]   = { "Off", "Soft", "Live", "Club", "Rock", "Bass", "Jazz", "Pop", "Voice" };
 static const char *const FONTN[] = { "Default", "Cooee" };   /* settings font, GFX_FONT_* */
 static const char *const COLN[]  = { "Inferno", "Turbo", "Rainbow", "Magma", "Okabe-Ito" };
@@ -268,6 +269,7 @@ static const row_t R_AGC[] = {
     ROW("AGC limit", T_INT, 1, agc_lim, 10, 100, 1, NULL, "%", 0),
     ROW("AGC max gain", T_INT, 1, agc_gain, 0, 100, 1, NULL, "dB", 0),
     ROW("Manual gain", T_INT, 2, man_gain, -60, 60, 1, NULL, "dB", 0),   /* the audio gain with AGC off */
+    ROW("Voice comp", T_ENUM, 1, voice_comp, 0, 3, 1, VCN, NULL, 0),     /* NFM: louder walkie-talkie voices */
 };
 static const row_t R_NOISE[] = {
     TOG("Noise reduction", nr_on),
