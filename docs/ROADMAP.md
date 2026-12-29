@@ -207,6 +207,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   506 MHz; calibration in the wiki
 - ✅ CI: the image size against the 1 MB ROM DFU limit in each run's summary, a warning past
   950 KB (895 KB on 2026-12-26)
+- ✅ (freertos-port) Station schedule packed smaller (2026-12-29): each entry a 32-bit word that
+  points into programme (1,511) and time (1,770) tables, frequencies in their own table, the names
+  in one block of text; labels that start their name share its text. B26: 125 KB → 73 KB, the
+  image 52 KB smaller. Host test: every entry decodes to what the packer read (a checksum)
 - ✅ CI: the `NN=1` build had passed 1 MB since the station-name schedule (613089e); `NN=1`
   now leaves the schedule out too (1036 KB)
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine

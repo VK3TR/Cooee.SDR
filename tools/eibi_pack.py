@@ -16,11 +16,19 @@ special is no help as a hint). Days of the week (Mo-Fr, Tu,Th, SaSu, 1245) becom
 "irr", "test", "tent", "USB" and "LSB" count as every day. Entries valid for part of the
 season (persistence 6, start and stop as DDMM) keep their dates.
 
-Entry (3 x uint32), sorted by frequency:
-  w0: frequency in 100 Hz units (bits 0-18) | name index (19-28)
-  w1: start minute of the UTC day (0-10) | end minute (11-21, 1440 = 24:00) | day mask (22-28,
-      bit 0 Monday; 0 = every day) | 1 if it has dates (29)
-  w2: language index (0-8) | ITU country index (9-15) | target index (16-22) | date index (23-31)
+Layout (ui/stations.h), entries sorted by frequency and start time:
+  stn_fq_hz[f]   frequency f in 100 Hz units; stn_fq_first[f] its first entry (and a last
+                 one, stn_count, after the end)
+  stn_ent[i]     programme index (bits 0-10) | time index (11-21) | date range (22-28: 0 none,
+                 else stn_dates[n - 1])
+  stn_prog[p]    name (0-9) | language (10-17) | ITU country (18-24) | target (25-31)
+  stn_time[t]    start minute of the UTC day (0-10) | end minute (11-21, 1440 = 24:00) | day
+                 mask (22-28, bit 0 Monday; 0 = every day)
+  Strings: each in one block of text with 16-bit offsets (stn_text for the names and labels;
+  the languages, countries and targets in their own, which the linker drops while nothing
+  shows them). A label that is the start of its name is that name's offset and a length.
+  stn_check: FNV-1a over every entry as the CSV gave it (host/test_stations.c decodes the
+  tables and compares).
 """
 import csv, datetime, re, sys, unicodedata
 
@@ -171,43 +179,115 @@ def main():
         ii = idx(itus, itu.strip())
         ti = idx(tgts, tgt.strip())
         ent.append((f100, t0, t1, ni, mask, has_d, li, ii, ti, di))
-    assert len(names) < 1024 and len(lcodes) < 512 and len(itus) < 128 and len(tgts) < 128 and len(dates) < 512
-    assert max(e[0] for e in ent) < (1 << 19)
     ent.sort(key=lambda e: (e[0], e[1]))
 
-    o = sys.stdout
+    shorts = [short(k) for k in sorted(names, key=names.get)]
+    lnames = [langs.get(k, k) for k in sorted(lcodes, key=lcodes.get)]
+    emit(sys.stdout, season, ends, skipped, ent, sorted(names, key=names.get), shorts, lnames,
+         sorted(itus, key=itus.get), sorted(tgts, key=tgts.get), sorted(dates, key=dates.get))
+
+
+def ascii_(s):
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+
+
+def fnv(h, b):
+    for c in b:
+        h = ((h ^ c) * 0x01000193) & 0xffffffff
+    return h
+
+
+def emit(o, season, ends, skipped, ent, names, shorts, lnames, itus, tgts, dates):
+    """ent: (f100, t0, t1, name, mask, has_dates, lang, itu, target, date) index tuples, sorted
+    by (f100, t0); the rest: the tables those indexes point into, in order"""
+    names = [ascii_(x) for x in names]
+    shorts = [ascii_(x) for x in shorts]
+    lnames, itus, tgts = ([ascii_(x) for x in t] for t in (lnames, itus, tgts))
+    assert len(names) < 1024 and len(lnames) < 256 and len(itus) < 128 and len(tgts) < 128 and len(dates) < 127
+
+    def block(strs):
+        """one block of NUL-terminated text, each string once; offsets"""
+        text, at = "", {}
+        for x in strs:
+            if x not in at:
+                at[x] = len(text)
+                text += x + "\0"
+        assert len(text) < 65536
+        return text, [at[x] for x in strs]
+    text, name_off = block(names)
+    extra = [x for x, n in zip(shorts, names) if not n.startswith(x)]
+    text2, extra_off = block(extra)
+    text += text2
+    short_off, short_len, k = [], [], 0
+    for x, n, no in zip(shorts, names, name_off):
+        if n.startswith(x):
+            short_off.append(no)
+        else:
+            short_off.append(len(text) - len(text2) + extra_off[k])
+            k += 1
+        short_len.append(len(x))
+    assert len(text) < 65536 and max(short_len) < 256
+    ltext, loff = block(lnames)
+    itext, ioff = block(itus)
+    ttext, toff = block(tgts)
+
+    progs, times, fq = {}, {}, []
+    words, check = [], 0x811c9dc5
+    for i, (f100, t0, t1, ni, mask, has_d, li, ii, ti, di) in enumerate(ent):
+        if not fq or fq[-1][0] != f100:
+            fq.append((f100, i))
+        p = progs.setdefault((ni, li, ii, ti), len(progs))
+        t = times.setdefault((t0, t1, mask), len(times))
+        words.append(p | t << 11 | ((di + 1) if has_d else 0) << 22)
+        a, b = dates[di] if has_d else (0, 0)
+        check = fnv(check, f100.to_bytes(4, "little") + t0.to_bytes(2, "little") + t1.to_bytes(2, "little") +
+                    bytes([mask]) + a.to_bytes(2, "little") + b.to_bytes(2, "little"))
+        for x in (names[ni], shorts[ni], lnames[li], itus[ii], tgts[ti]):
+            check = fnv(check, x.encode() + b"\0")
+    assert len(progs) < 2048 and len(times) < 2048 and len(ent) < 65536
+
+    def cblock(nm, t):
+        o.write("const char %s[%d] =\n" % (nm, len(t)))      # the last NUL is the literal's own
+        parts = t.split("\0")[:-1]
+        lits = ['"%s%s"' % (x.replace("\\", "\\\\").replace('"', '\\"'), "\\0" if j < len(parts) - 1 else "")
+                for j, x in enumerate(parts)]
+        for j in range(0, len(lits), 6):
+            o.write("    " + " ".join(lits[j:j + 6]) + "\n")
+        o.write(";\n")
+
+    def nums(typ, nm, xs, fmt="%d", per=12):
+        o.write("const %s %s[%d] = {\n" % (typ, nm, max(1, len(xs))))
+        for j in range(0, len(xs), per):
+            o.write("    " + ", ".join(fmt % x for x in xs[j:j + per]) + ",\n")
+        o.write("};\n")
+
     o.write("/* stations_gen.c - GENERATED by tools/eibi_pack.py from the EiBi schedule %s\n" % season)
     o.write(" * (www.eibispace.de/dx: \"free to download, use, copy, or distribute ... within third-party\n")
     o.write(" * software\"). %d entries, %d left out (see the tool). Do not edit. */\n" % (len(ent), skipped))
     o.write('#include "stations.h"\n\n')
-    o.write('const char stn_season[] = %s;\n' % cstr(season))
+    o.write('const char stn_season[] = "%s";\n' % ascii_(season))
     y, mo, d = (int(x) for x in ends.split("-"))
     o.write("const int32_t stn_ends_day = %d;   /* %s: days since 1970-01-01 */\n" %
             ((datetime.date(y, mo, d) - datetime.date(1970, 1, 1)).days, ends))
-    def table(nm, d, conv=lambda k: cstr(k)):
-        ks = sorted(d, key=d.get)
-        o.write("const char *const %s[%d] = {\n" % (nm, len(ks)))
-        for i in range(0, len(ks), 6):
-            o.write("    " + ", ".join(conv(k) for k in ks[i:i + 6]) + ",\n")
-        o.write("};\n")
-    table("stn_names", names)
-    table("stn_short", names, lambda k: cstr(short(k)))
-    table("stn_lang", lcodes, lambda k: cstr(langs.get(k, k)))
-    table("stn_itu", itus)
-    table("stn_target", tgts)
+    o.write("const int stn_count = %d, stn_nfq = %d;\n" % (len(ent), len(fq)))
+    o.write("const uint32_t stn_check = 0x%08x;\n" % check)
+    cblock("stn_text", text)
+    nums("uint16_t", "stn_name_off", name_off)
+    nums("uint16_t", "stn_short_off", short_off)
+    nums("uint8_t", "stn_short_len", short_len, per=24)
+    cblock("stn_text_lang", ltext); nums("uint16_t", "stn_lang_off", loff)
+    cblock("stn_text_itu", itext); nums("uint16_t", "stn_itu_off", ioff)
+    cblock("stn_text_target", ttext); nums("uint16_t", "stn_target_off", toff)
     o.write("const uint16_t stn_dates[%d][2] = {" % max(1, len(dates)))
-    o.write(", ".join("{%d, %d}" % k for k in sorted(dates, key=dates.get)) or "{0, 0}")
+    o.write(", ".join("{%d, %d}" % k for k in dates) or "{0, 0}")
     o.write("};\n")
-    o.write("const int stn_count = %d;\n" % len(ent))
-    o.write("const stn_entry_t stn_entries[%d] = {\n" % len(ent))
-    for (f100, t0, t1, ni, mask, has_d, li, ii, ti, di) in ent:
-        w0 = f100 | ni << 19
-        w1 = t0 | t1 << 11 | mask << 22 | has_d << 29
-        w2 = li | ii << 9 | ti << 16 | di << 23
-        o.write("    {0x%x, 0x%x, 0x%x},\n" % (w0, w1, w2))
-    o.write("};\n")
-    print("packed %d entries, %d names, %d languages, %d left out" % (len(ent), len(names), len(lcodes), skipped),
-          file=sys.stderr)
+    nums("uint32_t", "stn_prog", [ni | li << 10 | ii << 18 | ti << 25 for (ni, li, ii, ti) in progs], "0x%x", 8)
+    nums("uint32_t", "stn_time", [t0 | t1 << 11 | mask << 22 for (t0, t1, mask) in times], "0x%x", 8)
+    nums("uint32_t", "stn_fq_hz", [f for f, _ in fq], per=10)
+    nums("uint16_t", "stn_fq_first", [i for _, i in fq] + [len(ent)])
+    nums("uint32_t", "stn_ent", words, "0x%x", 8)
+    print("packed %d entries (%d frequencies, %d programmes, %d times), %d names, %d left out" %
+          (len(ent), len(fq), len(progs), len(times), len(names), skipped), file=sys.stderr)
 
 
 if __name__ == "__main__":

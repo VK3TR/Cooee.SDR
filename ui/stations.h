@@ -12,23 +12,36 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef struct { uint32_t w0, w1, w2; } stn_entry_t;    /* the packing: tools/eibi_pack.py */
-extern const stn_entry_t stn_entries[];
-extern const int stn_count;
-extern const char *const stn_names[], *const stn_short[], *const stn_lang[], *const stn_itu[], *const stn_target[];
+/* The tables (tools/eibi_pack.py has the layout): about 70 KB for 8,400 entries. Entries are
+ * numbered 0 .. stn_count - 1, by frequency and start time. */
+extern const int stn_count, stn_nfq;
+extern const uint32_t stn_fq_hz[], stn_ent[], stn_prog[], stn_time[], stn_check;
+extern const uint16_t stn_fq_first[], stn_name_off[], stn_short_off[], stn_lang_off[], stn_itu_off[], stn_target_off[];
+extern const uint8_t stn_short_len[];
+extern const char stn_text[], stn_text_lang[], stn_text_itu[], stn_text_target[];
 extern const uint16_t stn_dates[][2];
 extern const char stn_season[];
 extern const int32_t stn_ends_day;
 
-static inline uint32_t stn_hz(const stn_entry_t *e) { return (e->w0 & 0x7ffffu) * 100u; }
-static inline const char *stn_name(const stn_entry_t *e) { return stn_names[e->w0 >> 19 & 0x3ffu]; }
-static inline const char *stn_label(const stn_entry_t *e) { return stn_short[e->w0 >> 19 & 0x3ffu]; }   /* <= 14 chars */
-static inline const char *stn_language(const stn_entry_t *e) { return stn_lang[e->w2 & 0x1ffu]; }
-static inline const char *stn_country(const stn_entry_t *e) { return stn_itu[e->w2 >> 9 & 0x7fu]; }
-static inline const char *stn_to(const stn_entry_t *e) { return stn_target[e->w2 >> 16 & 0x7fu]; }
+/* entry i: its frequency (Hz), its name, its label for the spectrum (*s, not NUL-terminated:
+ * the length is returned, <= 14), language, ITU country and target area */
+uint32_t stn_hz(int i);
+static inline uint32_t stn_prog_of(int i) { return stn_prog[stn_ent[i] & 0x7ffu]; }
+static inline const char *stn_name(int i) { return stn_text + stn_name_off[stn_prog_of(i) & 0x3ffu]; }
+static inline int stn_label(int i, const char **s)
+{
+    const unsigned n = stn_prog_of(i) & 0x3ffu;
+    *s = stn_text + stn_short_off[n];
+    return stn_short_len[n];
+}
+static inline const char *stn_language(int i) { return stn_text_lang + stn_lang_off[stn_prog_of(i) >> 10 & 0xffu]; }
+static inline const char *stn_country(int i) { return stn_text_itu + stn_itu_off[stn_prog_of(i) >> 18 & 0x7fu]; }
+static inline const char *stn_to(int i) { return stn_text_target + stn_target_off[stn_prog_of(i) >> 25]; }
 
 /* on the air at UTC utc_ms (scheduled: time of day, day of the week, dates) */
-bool stn_on_air(const stn_entry_t *e, int64_t utc_ms);
+bool stn_on_air(int i, int64_t utc_ms);
+/* the same for a time word (stn_time's layout) and a date range (0 none, else stn_dates[dr - 1]) */
+bool stn_slot_on_air(uint32_t tm, unsigned dr, int64_t utc_ms);
 /* the first entry at or above hz (stn_count if none) */
 int  stn_lower_bound(uint32_t hz);
 /* entries on the air in [lo_hz, hi_hz], up to max into out[] (indexes); the count */

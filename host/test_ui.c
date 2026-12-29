@@ -1019,7 +1019,7 @@ int main(void)
         for (int i = 0; i < SPEC_W; ++i) SP.avg_db[i] = -120.0f;
         int ix[16]; int n = stn_find(9500000, 9660000, t, ix, 16);
         CHECK(n > 0, "the schedule has stations at 31 m then (%d)", n);
-        const uint32_t f1 = n ? stn_hz(&stn_entries[ix[0]]) : 0;
+        const uint32_t f1 = n ? stn_hz(ix[0]) : 0;
         const int col = n ? (int)lrintf(((float)f1 - 9580000.0f) / ST.hz_per_col) + SPEC_W / 2 : 0;
         #define SIG(db) do { if (n) SP.avg_db[col] = (db); } while (0)
         #define REDRAW() do { ui_full_redraw(); ui_draw(); } while (0)
@@ -1065,10 +1065,10 @@ int main(void)
         {   /* a name that appears does not push one already there out of its row (bench
              * 2026-12-26: two names near 15.33 MHz swapped rows) */
             uint32_t f2 = 0;                                   /* the next one up whose name would overlap */
-            const int w1 = (int)strlen(stn_label(&stn_entries[ix[0]])) * 7;
+            const char *lb; const int w1 = stn_label(ix[0], &lb) * 7;
             for (int i = 1; i < n && !f2; ++i) {
-                const uint32_t f = stn_hz(&stn_entries[ix[i]]);
-                const int w2 = (int)strlen(stn_label(&stn_entries[ix[i]])) * 7;
+                const uint32_t f = stn_hz(ix[i]);
+                const int w2 = stn_label(ix[i], &lb) * 7;
                 if (f != f1 && (f - f1) / ST.hz_per_col < (w1 + w2) / 2 + 6) f2 = f;
             }
             CHECK(f2 != 0, "two stations whose names overlap, for the test");

@@ -1666,19 +1666,19 @@ static bool stn_shown(void)
 
 /* the station scheduled where the dial listens: AM and SAM the carrier at the dial, the
  * others within the passband (DRM, a broadcaster's USB); NULL none */
-static const stn_entry_t *stn_tuned(void)
+static int stn_tuned(void)
 {
-    if (!stn_shown()) return NULL;
+    if (!stn_shown()) return -1;
     uint32_t lo = S->freq_hz - 600, hi = S->freq_hz + 600;
     if (S->mode == DM_USB) { lo = S->freq_hz - 600; hi = S->freq_hz + 3000; }
     if (S->mode == DM_LSB) { lo = S->freq_hz - 3000; hi = S->freq_hz + 600; }
     int ix[4], n = stn_find(lo, hi, ST->utc_ms, ix, 4), best = -1;
     uint32_t bd = UINT32_MAX;
     for (int i = 0; i < n; ++i) {
-        uint32_t f = stn_hz(&stn_entries[ix[i]]), d = f > S->freq_hz ? f - S->freq_hz : S->freq_hz - f;
+        uint32_t f = stn_hz(ix[i]), d = f > S->freq_hz ? f - S->freq_hz : S->freq_hz - f;
         if (d < bd) { bd = d; best = ix[i]; }
     }
-    return best >= 0 ? &stn_entries[best] : NULL;
+    return best;
 }
 
 /* The names over the spectrum: each frequency with a station on the air now (by the
@@ -1693,7 +1693,7 @@ static const stn_entry_t *stn_tuned(void)
 #define STN_RAM
 #endif
 enum { STN_NC = 48 };
-typedef struct { uint32_t hz, heard_ms; int16_t col; uint8_t heard, row; float lift; const char *name; } stn_lab_t;
+typedef struct { uint32_t hz, heard_ms; int16_t col; uint8_t heard, row; float lift; const char *name; int len; } stn_lab_t;
 STN_RAM static stn_lab_t s_lc[STN_NC];                  /* the last frame's, for the hysteresis and rows */
 static int s_nlc;
 
@@ -1707,16 +1707,18 @@ static void stn_labels(void)
     stn_lab_t c[STN_NC];
     int m = 0;
     for (int i = 0; i < n; ++i) {
-        const stn_entry_t *e = &stn_entries[ix[i]];
-        if (m && c[m - 1].hz == stn_hz(e)) continue;          /* one name a frequency */
-        int col = (int)lrintf(((float)stn_hz(e) - ST->centre_hz) / ST->hz_per_col) + SPEC_W / 2;
+        const int e = ix[i];
+        const uint32_t hz = stn_hz(e);
+        if (m && c[m - 1].hz == hz) continue;                  /* one name a frequency */
+        int col = (int)lrintf(((float)hz - ST->centre_hz) / ST->hz_per_col) + SPEC_W / 2;
         if (col < 0 || col >= SPEC_W) continue;
         float pk = SP->avg_db[col];
         for (int k = col - 2; k <= col + 2; ++k) if (k >= 0 && k < SPEC_W && SP->avg_db[k] > pk) pk = SP->avg_db[k];
         int a = col - 15 < 0 ? 0 : col - 15, b = col + 15 >= SPEC_W ? SPEC_W - 1 : col + 15;
         const float fl = SP->avg_db[a] < SP->avg_db[b] ? SP->avg_db[a] : SP->avg_db[b];   /* the quieter side, 15 columns out */
         stn_lab_t *l = &c[m++];
-        *l = (stn_lab_t){ stn_hz(e), 0, (int16_t)col, 0, 0xff, pk - fl, stn_label(e) };
+        *l = (stn_lab_t){ hz, 0, (int16_t)col, 0, 0xff, pk - fl, NULL, 0 };
+        l->len = stn_label(e, &l->name);
         const stn_lab_t *p = NULL;
         for (int k = 0; k < s_nlc && !p; ++k) if (s_lc[k].hz == l->hz) p = &s_lc[k];
         if (p) { l->row = p->row; l->heard_ms = p->heard_ms; }
@@ -1736,7 +1738,7 @@ static void stn_labels(void)
             stn_lab_t *l = &c[ord[q]];
             if (placed[q] || (pass == 0 && l->row >= 3)) continue;
             char t[SPEC_LAB_LEN + 1];
-            snprintf(t, sizeof t, "%s", l->name);
+            snprintf(t, sizeof t, "%.*s", l->len, l->name);
             for (int k = (int)strlen(t) - 1; k > 0 && t[k] == ' '; --k) t[k] = 0;
             const int w = (int)strlen(t) * 7;
             int x = l->col - w / 2;
@@ -1795,9 +1797,9 @@ static void draw_info(void)
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
-    const stn_entry_t *se = stn_tuned();
+    const int se = stn_tuned();
     char sn[40] = "";
-    if (se) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
+    if (se >= 0) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
     snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, sn);
     if (!changed(E_INFO, b)) return;
     gfx_fill(CX, CONT_Y, CW, INFO_H, BG);
