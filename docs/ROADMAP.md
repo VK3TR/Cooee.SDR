@@ -94,6 +94,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   (bench: Q stuck at 1090 and 1300 MHz, IF gain 30-40, and at 145 MHz). Now I about -3000,
   Q +700..+1000 at 145-1300 MHz, gain 20-40 (radio, also after a power-off/on). It leaves a
   dip of about +-150 Hz at the LO. AM at 774 kHz and WFM listened to: no change heard
+- ✅ Scope DC reject fills that dip (2026-12-29): a bin below the floor near the LO is lifted
+  to it (at most 20 dB), judged from its own average so a signal in the dip still shows;
+  host test: dip -8.1 dB raw, +0.3 dB filled, a tone in it lifted -0.1 dB. Radio: the WFM
+  line is gone at 4x (40 kHz)
+- ⬜ The 20/10/5 kHz views (the 32 kHz tap) have no DC reject: in WFM they show the dip as
+  a thin dark line at the dial (before: the noise hump as a bright one). Cosmetic
 - 🔶 ATT/preselector and the SW antenna relay (50 Ω / Hi-Z, Hi-Z only up to 50 MHz): driven as
   stock; they need the optional HF board, not fitted on the owner's radio. A tester with the
   board confirmed reception (issue #7); the attenuator, preselector and Hi-Z path are unchecked

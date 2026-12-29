@@ -45,7 +45,11 @@ int   spec_fft_narrow_need(int span_khz);
  * hump (slow average, ~1.6 s at 10 frames/s) within +-SPEC_DC_BINS of the LO and
  * removes its excess over the floor at 2.6-4.4 kHz, at most SPEC_DC_MAX_DB, so the
  * floor is level. The hump is symmetric, so each offset takes the lower of the two
- * mirror bins: a signal on one side is not learned as hump and still shows. Off: raw. */
+ * mirror bins: a signal on one side is not learned as hump and still shows. With the
+ * tuner's continuous DC calibration (drivers/msi001.h) the hump is gone and a dip of
+ * about +-150 Hz is left instead (-23 dB below 30 Hz, -3.5 dB at 100-300 Hz, bench
+ * 2026-12-29): a bin below the floor is lifted to it, at most SPEC_DC_MAX_DB, judged from
+ * its own average so a signal in the dip is not lifted. Off: raw. */
 #define SPEC_DC_BINS   32                 /* +-2.5 kHz */
 #define SPEC_DC_MAX_DB 20.0f
 void  spec_fft_dc_reject(int on);

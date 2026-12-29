@@ -46,6 +46,10 @@ static void dc_learn(void)
          * side only, so the lower of the mirror pair is the hump there */
         float a1 = s_dc_avg[j + R], a2 = s_dc_avg[-j + R], avg = a1 < a2 ? a1 : a2;
         float g = avg > floor_p ? floor_p / avg : 1.0f;
+        /* a dip instead (the tuner's continuous DC calibration notches about +-150 Hz,
+         * bench 2026-12-29): filled from the bin's own average, so a signal in the dip
+         * raises that average and is not lifted further */
+        if (g >= 1.0f && a1 < floor_p) g = a1 > floor_p * gmin ? floor_p / a1 : 1.0f / gmin;
         s_dc_gain[j + DC_K] = g < gmin ? gmin : g;
     }
 }

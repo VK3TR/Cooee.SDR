@@ -196,6 +196,47 @@ int main(void)
         fails += !dc_ok;
         if (getenv("DCDBG")) for (int c = MID - 40; c <= MID + 40; c += 2) printf("  col %d (%+.0f Hz): raw %.1f rej %.1f\n", c, (c - MID) * hz, cols[1][c] - floor_db, cols[0][c] - floor_db);
     }
+    {   /* DC reject, the other way: the tuner's continuous DC calibration leaves a dip at the
+         * LO instead of a hump (first-order high-pass, ~150 Hz corner, as measured 2026-12-29);
+         * filled to the floor, while a tone in the dip at -230 Hz is not lifted */
+        static int16_t dq[SPEC_FFT_N * 2];
+        float cols[2][SPEC_COLS], one[SPEC_COLS];
+        memset(cols, 0, sizeof cols);
+        for (int pass = 0; pass < 2; ++pass) {
+            spec_fft_dc_reject(pass == 0);
+            srand(12);
+            double lpI = 0, lpQ = 0;
+            for (int fr = 0; fr < 40; ++fr) {
+                for (int k = 0; k < SPEC_FFT_N; ++k) {
+                    double nI = ((rand() % 2001) - 1000) / 1000.0, nQ = ((rand() % 2001) - 1000) / 1000.0;
+                    lpI += 0.0059 * (nI - lpI); lpQ += 0.0059 * (nQ - lpQ);       /* 150 Hz: 2 pi 150 / 160000 */
+                    double ph = -2 * M_PI * 230.0 * (k + fr * SPEC_FFT_N) / 160000.0;
+                    double I = 0.004 * (nI - lpI) + 0.0006 * cos(ph), Q = 0.004 * (nQ - lpQ) + 0.0006 * sin(ph);
+                    dq[2 * k] = (int16_t)lround(Q * 32767); dq[2 * k + 1] = (int16_t)lround(I * 32767);
+                }
+                spec_fft_columns(dq, 0, 0, 4, 0.0f, one);
+                if (fr >= 20) for (int c = 0; c < SPEC_COLS; ++c) cols[pass][c] += one[c] / 20.0f;
+            }
+        }
+        spec_fft_dc_reject(1);
+        const int MID = SPEC_COLS / 2;
+        float hz = spec_fft_hz_per_col(4), fl[SPEC_COLS]; int nf = 0;
+        for (int c = 0; c < SPEC_COLS; ++c) if (abs(c - MID) > 60) fl[nf++] = cols[1][c];
+        for (int i = 1; i < nf; ++i) for (int j = i; j > 0 && fl[j - 1] > fl[j]; --j) { float t = fl[j]; fl[j] = fl[j - 1]; fl[j - 1] = t; }
+        float floor_db = fl[nf / 2];
+        int tc = MID - (int)lroundf(230.0f / hz);
+        float raw_dip = 99, rej_dip = 99;
+        for (int c = MID - (int)(150 / hz); c <= MID + (int)(150 / hz); ++c) {
+            if (cols[1][c] - floor_db < raw_dip) raw_dip = cols[1][c] - floor_db;
+            if (abs(c - tc) > 2 && cols[0][c] - floor_db < rej_dip) rej_dip = cols[0][c] - floor_db;
+        }
+        float lift = cols[0][tc] - cols[1][tc];
+        int ok = raw_dip < -6 && rej_dip > -3 && lift < 2;
+        printf("%s DC reject, dip: lowest within 150 Hz of the LO %.1f dB raw, %.1f dB with reject; "
+               "tone at -230 Hz lifted %.1f dB\n", ok ? "OK  " : "FAIL", raw_dip, rej_dip, lift);
+        fails += !ok;
+        if (getenv("DCDBG")) for (int c = MID - 20; c <= MID + 20; ++c) printf("  col %d (%+.0f Hz): raw %.1f rej %.1f\n", c, (c - MID) * hz, cols[1][c] - floor_db, cols[0][c] - floor_db);
+    }
     {   /* audio scope (FT8/FT4): tones at 1000 Hz (-20 dBFS) and 1506.25 Hz (-40 dBFS) in a
          * ring that wraps, a 5 kHz tone that must not alias in; columns are 3000/SPEC_COLS Hz */
         static float ring[8192];
