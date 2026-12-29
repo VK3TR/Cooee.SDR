@@ -39,7 +39,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   S9+40 on 20 m, S9 the same on 80/40/20 m, 10 m 2 dB low; 🔶 not checked above 30 MHz
 - ✅ Analogue S-meter dial (a tap on the S-meter swaps it with the bar; after PR2RG, issue #25):
   theme colours; a moving needle redraws only the pixels near it. On the radio 2026-12-29, also
-  after a power-on with the battery disconnected. 🔶 UI CPU with the dial not yet measured
+  after a power-on with the battery disconnected. UI CPU on an NFM signal at -83 dBm, 40 s each:
+  dial 19.5 %, bar 19.5 %; a 30 dB swing of the needle adds about 1 % for a second
 
 ## M4 — receiver feature parity
 - 🔶 NFM voice compressor (2026-12-29, from GALENA SDR 0.5.4): DSP > AGC > Voice comp, Off
