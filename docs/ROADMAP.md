@@ -88,6 +88,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   15-17/s I/Q, 59-71/s audio); 0 under / 0 over on the bench (2026-12-24)
 - ✅ MENU > Radio / System: LNA/MIX GR, RF gain, preamp, ATT, antenna, F-correct, encoder reverse, Vbat
 - ✅ Overload protection (ours): IF gain backs off while the codec clips (bench: local AM)
+- ✅ Tuner DC offset (2026-12-29): the tuner now runs its continuous DC calibration (stock's
+  tune-struct byte 11). Before, the offset was frozen at the boot calibration: away from the
+  boot frequency and gain one I/Q channel could sit at the codec's rail and read exact zeros
+  (bench: Q stuck at 1090 and 1300 MHz, IF gain 30-40, and at 145 MHz). Now I about -3000,
+  Q +700..+1000 at 145-1300 MHz, gain 20-40 (radio, also after a power-off/on). It leaves a
+  dip of about +-150 Hz at the LO. AM at 774 kHz and WFM listened to: no change heard
 - 🔶 ATT/preselector and the SW antenna relay (50 Ω / Hi-Z, Hi-Z only up to 50 MHz): driven as
   stock; they need the optional HF board, not fitted on the owner's radio. A tester with the
   board confirmed reception (issue #7); the attenuator, preselector and Hi-Z path are unchecked

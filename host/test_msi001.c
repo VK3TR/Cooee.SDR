@@ -3,7 +3,8 @@
 #include "msi001.h"
 #include <stdio.h>
 #include <stdlib.h>
-void msi001_write24(uint32_t w) { (void)w; }
+static uint32_t s_wr[16]; static int s_nwr;
+void msi001_write24(uint32_t w) { if (s_nwr < 16) s_wr[s_nwr++] = w; }
 static const struct { uint32_t f; uint32_t w[5]; } V[] = {
     {     153000, { 0x023e10, 0x000131, 0x280865, 0x180032, 0x00ba43 } },
     {    1000000, { 0x023e10, 0x000131, 0x280865, 0x180182, 0x005d13 } },
@@ -42,6 +43,25 @@ int main(void)
         if (bad) { printf("  got"); for (int k = 0; k < 5; ++k) printf(" %06x", w[k]); }
         printf("\n"); fails += bad;
         if (abs((int)(r - V[i].f)) > 40) { printf("     realized error too large\n"); fails++; }
+    }
+    /* DC offset calibration: continuous (mode 5, stock's tune-struct byte 11 bits 0x14000) from
+     * the first tune, in every reg1 write; back to 0 restores the stock words. */
+    {
+        msi001_gain_t gc = { 30, false, false };
+        s_nwr = 0; msi001_tune(145000000u, &gc);
+        int r1 = 0; for (int k = 0; k < s_nwr; ++k) if ((s_wr[k] & 0xf) == 1) r1 = s_wr[k] == (0x0001d1u | 0x14000u);
+        if (!r1) { printf("FAIL first tune: reg1 without continuous DC calibration\n"); fails++; }
+        msi001_set_dccal(0, false); msi001_tune(145000000u, &gc);
+        msi001_set_dccal(5, false);
+        s_nwr = 0; msi001_tune(145000000u, &gc);
+        if (s_nwr != 1 || s_wr[0] != (0x0001d1u | 0x14000u)) { printf("FAIL dccal 5: %d writes, %06x\n", s_nwr, s_nwr ? s_wr[0] : 0); fails++; }
+        msi001_set_dccal(4, true);
+        s_nwr = 0; msi001_tune(1090000000u, &gc);
+        int seen = 0; for (int k = 0; k < s_nwr; ++k) if ((s_wr[k] & 0xf) == 1) seen = s_wr[k] == (0x0001d1u | 0x30000u);
+        if (!seen) { printf("FAIL dccal 4 + speed-up not in reg1 after a band change\n"); fails++; }
+        msi001_set_dccal(0, false);
+        s_nwr = 0; msi001_tune(1090000000u, &gc);
+        if (s_nwr != 1 || s_wr[0] != 0x0001d1u) { printf("FAIL dccal 0: %d writes, %06x\n", s_nwr, s_nwr ? s_wr[0] : 0); fails++; }
     }
     printf(fails ? "FAILED\n" : "PASSED (matches stock 1.10d bit-for-bit)\n");
     return fails;

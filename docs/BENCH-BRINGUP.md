@@ -173,6 +173,7 @@ output = unsaved, green flash = saved) and at power-off.
 `help`, `ver`, `status` (boot report, last reset cause, stack use), `save`,
 `tune kHz`, `mode am|usb|lsb|nfm|wfm|cw|sam`, `dec off|cw|rtty|ft8|ft4|wspr|…|ism`, `mycall CALL`,
 `gain`, `lna`, `mixer`, `preamp`, `att`, `out`, `tone`, `spk`, `ar` (the power-off prosign, no power-off), `codec`, `presel`,
+`dccal N` (tuner DC offset calibration until a restart: 0 static, 4 one-shot, 5 continuous, the default; +8 speed-up),
 `utc MS [DAY]` (`make settime` sends both: ms since midnight, days since 1970), `fram ADDR`, `framscan` (read only), `usbaudio`
 (one boot with USB audio), `dfu`.
 

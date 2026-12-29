@@ -2690,6 +2690,11 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     case CMD_TONE:  s_tone = ra != 0; rtt_printf("tone %s (1 kHz, -6 dBFS)\n", ra ? "on" : "off"); break;
     case CMD_SPK:   board_speaker(ra != 0); rtt_printf("PE1 speaker enable %s\n", ra ? "high" : "low"); break;
     case CMD_CODEC: codec_write((uint8_t)ra, (uint16_t)ra2); rtt_printf("codec R%ld = 0x%03lx\n", (long)ra, (long)ra2); break;
+    case CMD_DCCAL:                            /* sent with the next reg1 write: rewrite it now */
+        msi001_set_dccal((uint8_t)(ra & 7), (ra & 8) != 0);
+        apply_if_gain();
+        rtt_printf("dccal mode %ld%s (reg1 bits 0x%05lx)\n", (long)(ra & 7), (ra & 8) ? " speed-up" : "", (unsigned long)msi001_dccal_bits());
+        break;
     case CMD_UTC: {                            /* ra: ms since midnight; ra2: days since 1970, or -1 (keep the date) */
         const int64_t DAY = 86400000;
         int64_t now = utc_now_ms(), t = now - now % DAY + ra;
@@ -2842,7 +2847,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     }
     apply_settings();
     if (rc == CMD_CAT_FREQ || rc == CMD_CAT_MODE || rc == CMD_CAT_AF) return;     /* CAT: no console echo */
-    if (rc == CMD_TONE || rc == CMD_SPK || rc == CMD_CODEC || rc == CMD_UTC || rc == CMD_PRESEL) rtt_printf("> ");
+    if (rc == CMD_TONE || rc == CMD_SPK || rc == CMD_CODEC || rc == CMD_DCCAL || rc == CMD_UTC || rc == CMD_PRESEL) rtt_printf("> ");
     else rtt_printf("set: dial %lu Hz %s, IF gain %d dB%s, LNA/MIX1 GR %s, MIX/MIX2 GR %s, preamp %s, att %u dB\n> ",
                     (unsigned long)s_set.freq_hz, ui_mode_name(s_set.mode), eff_gain(), rf_agc_on() ? " (AGC)" : "", s_set.lna_gr == 2 ? (lna_on(&s_set, s_set.freq_hz) ? "auto (on)" : "auto (off)") : s_set.lna_gr ? "on" : "off",
                     s_set.mix_gr ? "on" : "off", s_set.preamp ? "on" : "off", s_set.att_db);

@@ -53,6 +53,19 @@ uint32_t msi001_realized_hz(uint32_t f)
 
 static uint32_t s_shadow[5];
 static bool s_valid;
+/* reg1 bits 14-17, see msi001_set_dccal(). Default continuous (5): in static mode (0) the
+ * offset is frozen at the boot calibration (init reg1 0x014001), and away from that frequency
+ * and gain it grew until a channel sat at the codec's rail (Q +32682 at 1300 MHz, IF gain
+ * 40), which the codec's high-pass turned into exact zeros. Continuous held I -3000, Q
+ * +700..+1000 at 145-1300 MHz, gain 20-40 (bench 2026-12-29). The speed-up bit (13) notched
+ * +-2 kHz of the I/Q at the LO; 5 notches about +-150 Hz. */
+static uint32_t s_dccal = 5u << 14;
+
+void msi001_set_dccal(uint8_t mode, bool speedup)
+{
+    s_dccal = (uint32_t)(mode & 7u) << 14 | (speedup ? 1u << 17 : 0u);
+}
+uint32_t msi001_dccal_bits(void) { return s_dccal; }
 
 void msi001_init(void)
 {
@@ -66,6 +79,7 @@ uint32_t msi001_tune(uint32_t f, const msi001_gain_t *g)
 {
     uint32_t w[5];
     msi001_words(f, g, w);
+    w[1] |= s_dccal;
     for (int i = 0; i < 5; ++i)
         if (!s_valid || w[i] != s_shadow[i]) { msi001_write24(w[i]); s_shadow[i] = w[i]; }
     s_valid = true;

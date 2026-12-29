@@ -43,6 +43,7 @@ typedef enum {
     CMD_AR,                                     /* play the power-off AR prosign (no power-off) */
     CMD_EMI,                                    /* display/touch noise sources on or off (bench): arg = bits */
     CMD_HANGTEST,                               /* test the watchdog: 1 = the main task hangs, 2 = with interrupts off */
+    CMD_DCCAL,                                  /* tuner DC offset calibration: arg = mode (0..7) | 8 speed-up */
 } cmd_t;
 
 typedef struct {

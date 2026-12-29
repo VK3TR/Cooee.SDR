@@ -377,8 +377,19 @@ host/test_msi001.c):
   (signal at 0 Hz in the I/Q). Not checked: indirect writes (e.g. a settings copy). The
   open firmware keeps its fixed 12 kHz shift (0 for WFM), which keeps the wanted signal
   off the DC spike.
-- byte 9 "MIX/MIX2 GR": reg1 |= 0x1000 (S-meter -19 dB). byte 11: reg1 |= 0x14000
-  (purpose unknown, not used).
+- byte 9 "MIX/MIX2 GR": reg1 |= 0x1000 (S-meter -19 dB). byte 11: reg1 |= 0x14000:
+  bits 14-16 = 5, the tuner's continuous DC offset calibration (field names DCCAL0-2 from a
+  community MSi001 header, teensySDR `msi001.h`: 0 static, 1-3 periodic, 4 one-shot,
+  5 continuous; bit 17 speed-up). Stock's init writes reg1 = 0x014001, also mode 5; a tune
+  without byte 11 drops to static. Whether stock sets byte 11 in use was not checked.
+  Bench 2026-12-29 (open firmware, codec HPF off, `codec 14 0x008`): in static mode the
+  offset stays as calibrated at boot and grows away from that frequency and gain, until a
+  channel sits at the codec's rail (Q +32682, I -27734 at 1300 MHz, IF gain 40); the codec's
+  high-pass then gives exact zeros on that channel. Continuous holds I about -3000 and Q
+  +700..+1000 at 145-1300 MHz, gain 20-40. It notches about +-150 Hz at the LO (-23 dB below
+  30 Hz, -3.5 dB at 100-300 Hz); with the speed-up bit about +-2 kHz (-10 dB at 0.3-1 kHz).
+  One-shot left Q at +12288 once in five retunes. Reg6 0x1F4286 (stock) or 0x3FFFF6 (Linux)
+  made no difference. The open firmware uses mode 5 from the first tune.
 - byte 14 -> PE0 (GPIOE ODR bit 0): the "PREAMP" / "built-in UHF" switch (Russian УВЧ =
   RF amplifier).
 - The PD shift-register byte is touched only by the LF preselector (0x080076f0) and the

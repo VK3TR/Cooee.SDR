@@ -85,6 +85,9 @@ int main(void)
     CHECK(feed(&c, "codec 52\r") == CMD_BADARG, "codec one arg");
     CHECK(feed(&c, "codec 80 1\r") == CMD_BADARG, "codec reg range");
     CHECK(feed(&c, "codec 1 0x200\r") == CMD_BADARG, "codec value range");
+    CHECK(feed(&c, "dccal 5\r") == CMD_DCCAL && c.arg == 5, "dccal continuous");
+    CHECK(feed(&c, "dccal 12\r") == CMD_DCCAL && c.arg == 12, "dccal one-shot + speed-up");
+    CHECK(feed(&c, "dccal 16\r") == CMD_BADARG, "dccal range");
     CHECK(feed(&c, "mem 31 517000 usb\r") == CMD_MEM && c.arg == (31 | (2 << 8)) && c.arg2 == 517000, "mem N HZ MODE");
     CHECK(feed(&c, "mem 50 19679500 USB\r") == CMD_MEM && (c.arg & 0xff) == 50 && c.arg2 == 19679500, "mem 50, case");
     CHECK(feed(&c, "mem 7 off\r") == CMD_MEM && c.arg == 7, "mem N off");
