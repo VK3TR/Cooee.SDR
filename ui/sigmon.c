@@ -23,9 +23,12 @@ void sigmon_init(sigmon_t *m, float thr_db)
     sigmon_ent_t *const e = m->e;
     const int cap = m->cap;
     const uint32_t look = m->look_ms;
+    const sigmon_spur_t *const spur = m->spur;
+    const int nspur = m->nspur;
     memset(m, 0, sizeof *m);
     sigmon_attach(m, e, cap);
     m->look_ms = look;
+    m->spur = spur; m->nspur = nspur;
     m->thr_db = thr_db > 0 ? thr_db : SIGMON_THR_DB;
 }
 
@@ -56,6 +59,50 @@ static uint32_t burst_ms(const sigmon_t *m) { return at_least(SIGMON_BURST_MS, m
 static uint32_t evict_ms(const sigmon_t *m) { return at_least(500, m->look_ms, 20); }
 
 void sigmon_set_am(sigmon_t *m, bool on) { m->am = on; }
+
+static sigmon_state_t state_of(const sigmon_t *m, const sigmon_ent_t *e, uint32_t now);
+
+void sigmon_set_spurs(sigmon_t *m, const sigmon_spur_t *s, int n)
+{
+    m->spur = n > 0 ? s : NULL;
+    m->nspur = m->spur ? n : 0;
+}
+
+static bool near_spur(const sigmon_spur_t *s, int n, double hz, double tol)
+{
+    for (int k = 0; k < n; ++k)
+        if (hz >= (double)s[k].hz - s[k].half_hz - tol && hz <= (double)s[k].hz + s[k].half_hz + tol) return true;
+    return false;
+}
+static double spur_tol(double hpc) { return 2.0 * hpc > SIGMON_SPUR_TOL_HZ ? 2.0 * hpc : SIGMON_SPUR_TOL_HZ; }
+
+bool sigmon_is_spur(const sigmon_t *m, double hz, double hpc)
+{
+    return m->nspur > 0 && near_spur(m->spur, m->nspur, hz, spur_tol(hpc));
+}
+
+int sigmon_spurs_add(const sigmon_t *m, uint32_t now, sigmon_spur_t *s, int *n, int cap)
+{
+    int added = 0;
+    for (int i = 0; i < m->cap && *n < cap; ++i) {
+        const sigmon_ent_t *e = &m->e[i];
+        const sigmon_state_t st = state_of(m, e, now);
+        if (st == SM_NONE || st == SM_PENDING || (e->flags & SIGMON_PIN)) continue;
+        if (near_spur(s, *n, e->hz, 0.0)) continue;             /* already covered */
+        const uint32_t lo = e->hz - (e->lo_hz < e->hz ? e->lo_hz : e->hz);
+        const uint32_t hi = (e->hi_hz > e->hz ? e->hi_hz : e->hz) - e->hz;
+        const uint32_t half = lo > hi ? lo : hi;
+        s[*n] = (sigmon_spur_t){ e->hz, (uint16_t)(half < 65535u ? half : 65535u), 0 };
+        ++*n; ++added;
+    }
+    for (int i = 1; i < *n; ++i) {                              /* by frequency (the console lists them so) */
+        const sigmon_spur_t v = s[i];
+        int j = i;
+        for (; j > 0 && s[j - 1].hz > v.hz; --j) s[j] = s[j - 1];
+        s[j] = v;
+    }
+    return added;
+}
 
 /* the MW broadcast band, and its channels (9 kHz, 10 kHz in the Americas): within tol Hz of one */
 static bool in_mw(uint32_t hz) { return hz >= SIGMON_MW_LO_HZ && hz <= SIGMON_MW_HI_HZ; }
@@ -175,6 +222,7 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
             if (pl > 0 && ph > 0) skew = (float)(10.0 * log10(pl / ph));
         }
         const det_t s = { (float)((double)p + 0.5 + fr), (float)a, (float)(z + 1), db[p] - m->floor_db, skew };
+        if (sigmon_is_spur(m, x0 + s.c * hpc, hpc)) { m->spur_hidden++; continue; }   /* the radio's own (SPUR) */
         if (nd < SIGMON_DET_MAX) d[nd++] = s;
         else {                                                  /* keep the strongest */
             int w = 0; for (int k = 1; k < nd; ++k) if (d[k].snr < d[w].snr) w = k;

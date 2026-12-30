@@ -39,6 +39,7 @@
 #include "wspr_rx.h"
 #include "geo.h"
 #include "band_plan.h"
+#include "spurs.h"
 #include "battery.h"
 #include "sonde_iq.h"
 #include "rs41_rx.h"
@@ -167,6 +168,7 @@ static volatile bool s_iq_log = true;
 /* settings: what the UI edits, what the hardware has, what FRAM has */
 static settings_t s_set, s_hw, s_saved;
 static bool s_hw_valid, s_save_ok, s_plan_save_ok;
+static bool s_plan_stored, s_spur_save_ok;      /* a band plan record is in the FRAM; the spur area is ours */
 _Static_assert(BP_BLOB_MAX <= MIRROR_PLAN_MAX && SET_MEM_BLOB_LEN <= MIRROR_PLAN_MAX, "the browser page's blobs must fit a mirror frame");
 static uint32_t s_changed_at;
 static ui_status_t s_st = { .smeter_dbm = -127.0f };   /* the floor until measured (a wide view at boot holds it) */
@@ -2681,6 +2683,18 @@ static void dec_quiesce(void)
     while (xQueueReceive(s_decq, &m, 0) == pdTRUE) {}
 }
 
+/* MONITOR > SPUR: the list to the FRAM (app/spurs.h). With no band plan record yet the defaults
+ * go first, so that firmware without spurs, which wants the whole 1 KB blank or a band plan,
+ * still takes the area as ours. */
+static void spurs_store(void)
+{
+    const sigmon_spur_t *s;
+    const int n = ui_spurs(&s);
+    if (!s_spur_save_ok) { rtt_printf("spurs: %d, not saved (FRAM area not ours or no FRAM)\n", n); return; }
+    if (!s_plan_stored && s_plan_save_ok && band_plan_save(fram_wr)) s_plan_stored = true;
+    rtt_printf("spurs: %d, %s\n", n, spurs_save(fram_wr, s, n) ? "saved" : "not saved (FRAM error)");
+}
+
 static void do_action(ui_action_t a)
 {
     switch (a.kind) {
@@ -2723,6 +2737,7 @@ static void do_action(ui_action_t a)
     case UIA_TOUCH_CAL:
         rtt_printf("touch calibration: x %d/4096 %+d, y %d/4096 %+d\n", s_set.tc_kx, s_set.tc_ox, s_set.tc_ky, s_set.tc_oy);
         save_settings("touch calibration"); break;
+    case UIA_SAVE_SPURS: spurs_store(); break;
     default: break;
     }
 }
@@ -3000,7 +3015,15 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("> ");
         return; }
     case CMD_MON: {                            /* the signal monitor (ui/sigmon.c) */
-        if (ra) ui_mon_cmd((int)ra);
+        if (ra == 6) {                         /* the spurs (MONITOR > SPUR) */
+            const sigmon_spur_t *sp;
+            const int ns = ui_spurs(&sp);
+            rtt_printf("monitor spurs: %d of %d (SPUR, with a 50 ohm load; mon unspur forgets them)\n", ns, SIGMON_SPUR_CAP);
+            for (int k = 0; k < ns; ++k) rtt_printf("  %10.2f kHz  +-%u Hz\n", sp[k].hz / 1000.0, (unsigned)sp[k].half_hz);
+            rtt_printf("> ");
+            return;
+        }
+        if (ra && ui_mon_cmd((int)ra)) spurs_store();
         const sigmon_t *mon = ui_mon();
         if (!mon) { rtt_printf("monitor: off (mon on, or DECODE > MONITOR)\n> "); return; }
         const uint32_t now = ui_mon_now(board_millis());          /* LISTEN: the table as held */
@@ -3269,9 +3292,17 @@ int main(void)
     if (fram) {                       /* the decoder frequency lists (browser page) */
         set_load_t pl = band_plan_load(fram_rd);
         s_plan_save_ok = pl == SET_LOADED || pl == SET_BLANK || pl == SET_BAD_CRC;
+        s_plan_stored = pl == SET_LOADED;
         if (pl == SET_BAD_CRC) band_plan_reset();
         rtt_printf("band plan: %s\n", pl == SET_LOADED ? "from the FRAM" : pl == SET_BLANK ? "defaults (none stored)" :
                    pl == SET_BAD_CRC ? "record damaged, defaults" : "not available");
+        sigmon_spur_t sp[SIGMON_SPUR_CAP];          /* 480 bytes of the boot stack: ui.c keeps its own copy */
+        int nsp = 0;
+        const set_load_t sl = s_plan_save_ok ? spurs_load(fram_rd, sp, &nsp) : SET_FOREIGN;   /* inside the band plan's area */
+        s_spur_save_ok = sl == SET_LOADED || sl == SET_BLANK || sl == SET_BAD_CRC;
+        ui_spurs_set(sp, nsp);
+        rtt_printf("monitor spurs: %d, %s\n", nsp, sl == SET_LOADED ? "from the FRAM" : sl == SET_BLANK ? "none stored" :
+                   sl == SET_BAD_CRC ? "record damaged" : "not available");
     }
     usb_audio_boot_check();
     bool usba_test = g_usb_audio;

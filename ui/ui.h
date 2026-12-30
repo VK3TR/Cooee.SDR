@@ -24,6 +24,7 @@
 #include <stdbool.h>
 #include "settings.h"
 #include "spectrum.h"
+#include "sigmon.h"                         /* sigmon_spur_t (MONITOR > SPUR) */
 
 typedef struct {                   /* live values the UI shows (owned by the application) */
     float    smeter_dbm;           /* calibrated signal level */
@@ -66,8 +67,12 @@ struct sigmon;
 void ui_mon_frame(const float *db, const int8_t *pos, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms);
 const struct sigmon *ui_mon(void);
 uint32_t ui_mon_now(uint32_t now_ms);   /* the time to read the table at: held during a scan's LISTEN */
-enum { UI_MON_ON = 1, UI_MON_OFF, UI_MON_CLEAR };
-void ui_mon_cmd(int op);
+enum { UI_MON_ON = 1, UI_MON_OFF, UI_MON_CLEAR, UI_MON_SPUR, UI_MON_UNSPUR };
+bool ui_mon_cmd(int op);                 /* true: the spur list changed (save it: ui_spurs) */
+/* MONITOR > SPUR: the radio's own signals, not listed (ui/sigmon.h); the application loads and
+ * saves them (app/spurs.h) */
+void ui_spurs_set(const sigmon_spur_t *s, int n);
+int  ui_spurs(const sigmon_spur_t **s);
 /* the monitor's rows: the application gives them (heap, only while ui_mon_on(): the decoders
  * are off then) and takes them back; returns the rows it had (NULL: none) */
 bool ui_mon_on(void);
@@ -91,6 +96,7 @@ typedef enum {
     UIA_CLEAR_DECODES,
     UIA_SAVE_NOW,
     UIA_TOUCH_CAL,                 /* MENU > Input > Touch calibration done: save the settings */
+    UIA_SAVE_SPURS,                /* MONITOR > SPUR: the spur list changed (ui_spurs): save it */
 } ui_action_kind_t;
 typedef struct { ui_action_kind_t kind; int32_t arg; } ui_action_t;
 

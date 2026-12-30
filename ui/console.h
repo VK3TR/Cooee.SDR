@@ -44,7 +44,7 @@ typedef enum {
     CMD_EMI,                                    /* display/touch noise sources on or off (bench): arg = bits */
     CMD_HANGTEST,                               /* test the watchdog: 1 = the main task hangs, 2 = with interrupts off */
     CMD_DCCAL,                                  /* tuner DC offset calibration: arg = mode (0..7) | 8 speed-up */
-    CMD_MON,                                    /* signal monitor: arg 0 list, then UI_MON_ON / _OFF / _CLEAR (1..3) */
+    CMD_MON,                                    /* signal monitor: arg 0 list, then UI_MON_ON / _OFF / _CLEAR / _SPUR / _UNSPUR (1..5), 6 the spurs */
     CMD_SCAN,                                   /* monitor scan: arg 0 state, 1 off, 2 listen, 3 resume; >= 10: from kHz, arg2 to kHz */
     CMD_HEAP,                                   /* the heap's blocks, in address order (FT8 needs ~328 KB in one piece) */
 } cmd_t;

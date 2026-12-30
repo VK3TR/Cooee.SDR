@@ -52,6 +52,7 @@ const uint32_t *band_plan_list(int dec, int *n);
 #define BP_BLOB_MAX   576                    /* format 2 at the most: 2 + 15 x 3 + 6 x 12 x 5 + 7 x 5 + 2 x 10 x 4 = 522 */
 #define BP_FRAM_ADDR  0x4400u                /* the settings record is at 0x4000, 1 KB */
 #define BP_FRAM_SIZE  0x0400u
+#define BP_SPUR_OFF   0x0280u                /* the area from here on holds the monitor's spur list (app/spurs.h) */
 int  band_plan_export(uint8_t *out);         /* the blob, at most BP_BLOB_MAX bytes; returns its length */
 bool band_plan_import(const uint8_t *blob, int len);   /* validate, then replace all lists; false: unchanged */
 void band_plan_reset(void);                  /* the built-in defaults */

@@ -94,6 +94,9 @@ int main(void)
     CHECK(feed(&c, "mon on\r") == CMD_MON && c.arg == 1, "mon on");
     CHECK(feed(&c, "mon off\r") == CMD_MON && c.arg == 2, "mon off");
     CHECK(feed(&c, "mon clear\r") == CMD_MON && c.arg == 3, "mon clear");
+    CHECK(feed(&c, "mon spur\r") == CMD_MON && c.arg == 4, "mon spur");
+    CHECK(feed(&c, "mon unspur\r") == CMD_MON && c.arg == 5, "mon unspur");
+    CHECK(feed(&c, "mon spurs\r") == CMD_MON && c.arg == 6, "mon spurs");
     CHECK(feed(&c, "mon x\r") == CMD_BADARG, "mon: bad word");
     CHECK(feed(&c, "scan\r") == CMD_SCAN && c.arg == 0, "scan: state");
     CHECK(feed(&c, "heap\r") == CMD_HEAP, "heap");

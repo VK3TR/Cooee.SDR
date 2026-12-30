@@ -61,6 +61,10 @@
 #define SIGMON_MW_HI_HZ 1710000u
 #define SIGMON_SB_MW_HZ 10000    /* MW: an AM carrier's sidebands reach this far (audio to ~9-10 kHz on the radio) */
 #define SIGMON_WFM_HZ   60000    /* this wide or wider: broadcast FM */
+#define SIGMON_SPUR_CAP 60       /* spurs remembered (the FRAM record, app/spurs.h; with a 50 ohm load an
+                                  * HF scan showed 47 rows on the owner's radio, 2026-12-30) */
+#define SIGMON_SPUR_TOL_HZ 1500  /* a peak this near a spur's width is the spur (a scan reads a carrier up
+                                  * to 0.8 kHz off: its columns are 316 Hz; measured into the load) */
 
 enum { SIGMON_USED = 1, SIGMON_PIN = 2, SIGMON_FINE = 4 };   /* FINE: its peak was measured finely enough to judge car */
 typedef struct {
@@ -92,6 +96,10 @@ typedef struct {
  * 60 Hz or less. Host-tested on synthetic signals; data modes (FT8, RTTY) are not told apart. */
 typedef enum { SC_UNKNOWN = 0, SC_AM, SC_USB, SC_LSB, SC_SSB, SC_CW, SC_CARRIER, SC_NFM, SC_WFM, SC_N } sigmon_class_t;
 
+/* a spur: a signal the radio makes itself (marked with a 50 ohm load on the antenna socket):
+ * its peak, and half its width (a wide noise hump moves its peak within it) */
+typedef struct { uint32_t hz; uint16_t half_hz; uint16_t spare; } sigmon_spur_t;
+
 typedef enum { SM_NONE = 0, SM_PENDING, SM_LIVE, SM_BURST, SM_HEARD } sigmon_state_t;
 typedef enum { SM_BY_FREQ = 0, SM_BY_LEVEL, SM_BY_TIME, SM_BY_RECENT, SM_SORTS } sigmon_sort_t;
 
@@ -107,6 +115,9 @@ typedef struct sigmon {
     uint32_t frames, evicted, dropped;
     bool     have_floor;
     bool     am;                 /* the radio is in AM: merge sidebands into their carrier (sigmon_set_am) */
+    const sigmon_spur_t *spur;   /* signals not to list (sigmon_set_spurs); kept by sigmon_init */
+    int      nspur;
+    uint32_t spur_hidden;        /* signals taken as spurs, since sigmon_init */
 } sigmon_t;
 
 /* start afresh: the entries are kept (all cleared), and the look time */
@@ -120,6 +131,15 @@ void sigmon_clear(sigmon_t *m);                         /* forget all but the pi
  * floor, so the edges alone split them (overnight on 49 m: a row 4 kHz off each strong carrier).
  * Off in the other modes: a weak CW or SSB signal next to a strong one is a signal. */
 void sigmon_set_am(sigmon_t *m, bool on);
+/* spurs: a signal whose peak is within SIGMON_SPUR_TOL_HZ (at least 2 columns) of a spur's
+ * width makes no entry. The caller owns the list; NULL, 0: none */
+void sigmon_set_spurs(sigmon_t *m, const sigmon_spur_t *s, int n);
+bool sigmon_is_spur(const sigmon_t *m, double hz, double hz_per_col);
+/* the entries shown (not pending) and not pinned, as spurs added to s[0..*n-1] (at most cap; one
+ * already covered by a spur is not added again), the list then sorted by frequency; returns how
+ * many were added. The caller then
+ * clears the table (sigmon_clear) and saves the list. */
+int  sigmon_spurs_add(const sigmon_t *m, uint32_t now_ms, sigmon_spur_t *s, int *n, int cap);
 /* a scan: each frequency is looked at once in look_ms (its sweep time); 0: no scan */
 void sigmon_set_look(sigmon_t *m, uint32_t look_ms);
 /* every time in the table dt_ms later: a pause (a scan's LISTEN holds the table) leaves no gap */

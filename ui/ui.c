@@ -962,7 +962,11 @@ static void draw_sondes(void)
  * spectrum stands still. A tap on a row tunes the dial there and the scan goes on; LISTEN
  * stops the sweep at the dial, with audio, and holds the table as it was; RESUME
  * sweeps again; END stops the scan. A scan starts with the spectrum at x1 if it was WIDE
- * (LISTEN would otherwise be silent: the wide views mute the audio). */
+ * (LISTEN would otherwise be silent: the wide views mute the audio).
+ * SPUR: the rows shown (not the pinned) are the radio's own signals: remembered (sigmon spurs,
+ * at most SIGMON_SPUR_CAP, saved in the FRAM by the application: app/spurs.h) and taken off the
+ * table; the monitor lists nothing there again. Meant with a 50 ohm load on the antenna socket
+ * and a scan of the range. SPUR held: forget them all. The button is lit while spurs are kept. */
 __attribute__((section(".d2_ram"))) static sigmon_t s_mon;   /* D2: DTCM is full (CPU only, so D2 is fine); the rows
                                                               * are on the heap while it runs (ui_mon_attach) */
 static const uint8_t MON_THR[] = { 10, 15, 20 };
@@ -980,9 +984,10 @@ static uint32_t s_mon_drawn;
 #define MON_DY     21
 #define MON_BY     (MON_Y0 + MON_ROWS * MON_DY + 4)   /* buttons: 283 .. 319 */
 #define MON_BH     36
-#define MON_BW     70
-#define MON_BDX    76
-enum { MB_SORT, MB_THR, MB_CLEAR, MB_STOP, MB_BACK, MB_N };
+enum { MB_SORT, MB_THR, MB_CLEAR, MB_SPUR, MB_STOP, MB_BACK, MB_N };
+static const int MB_X[MB_N] = { 52, 123, 188, 251, 310, 373 }, MB_W[MB_N] = { 66, 60, 58, 54, 58, 52 };   /* to x 425 */
+static sigmon_spur_t s_spur[SIGMON_SPUR_CAP];    /* the radio's own signals (SPUR); DTCM, 480 bytes */
+static int s_nspur;
 static void scan_range_default(void)             /* the dial -+1 MHz, inside the dial's range */
 {
     if (s_scan_to) return;
@@ -1034,10 +1039,11 @@ static void draw_mon_btn(int i)
     case MB_SORT:  snprintf(t, sizeof t, "%s", MON_SORTN[s_mon_sort]); break;
     case MB_THR:   snprintf(t, sizeof t, "THR %d", MON_THR[s_mon_thr]); break;
     case MB_CLEAR: snprintf(t, sizeof t, "CLEAR"); break;
+    case MB_SPUR:  snprintf(t, sizeof t, "SPUR"); break;
     case MB_STOP:  snprintf(t, sizeof t, s_mon_on ? "STOP" : "START"); break;
     default:       snprintf(t, sizeof t, "Back"); break;
     }
-    button(52 + i * MON_BDX, MON_BY, MON_BW, MON_BH, &font_small, t, i == MB_STOP && !s_mon_on);
+    button(MB_X[i], MON_BY, MB_W[i], MON_BH, &font_small, t, (i == MB_STOP && !s_mon_on) || (i == MB_SPUR && s_nspur > 0));
 }
 static void draw_mon_table(void)
 {
@@ -1130,37 +1136,55 @@ static int mon_row_at(int x, int y)              /* the entry at a point of the 
     const int k = s_mon_page * MON_ROWS + (y - MON_Y0) / MON_DY;
     return k < s_mon_n ? s_mon_ix[k] : -1;
 }
-static void tap_monitor(int x, int y)
+/* SPUR: the rows shown become spurs, off the table; true when the list changed (to be saved) */
+static bool mon_spur_mark(void)
 {
+    if (!s_mon_on || !sigmon_spurs_add(&s_mon, mon_now(), s_spur, &s_nspur, SIGMON_SPUR_CAP)) return false;
+    sigmon_set_spurs(&s_mon, s_spur, s_nspur);
+    sigmon_clear(&s_mon); s_mon_sel = -1; s_mon_page = 0;
+    return true;
+}
+static bool mon_spur_forget(void)
+{
+    if (!s_nspur) return false;
+    s_nspur = 0;
+    sigmon_set_spurs(&s_mon, s_spur, 0);
+    return true;
+}
+static ui_action_t tap_monitor(int x, int y)
+{
+    ui_action_t a = { UIA_NONE, 0 };
     const int i = mon_row_at(x, y);
-    if (i >= 0) { s_haptic = true; mon_tune(i); s_mon_sel = i; draw_mon_table(); return; }
+    if (i >= 0) { s_haptic = true; mon_tune(i); s_mon_sel = i; draw_mon_table(); return a; }
     for (int b = 0; b < MS_N; ++b) {
         if (!in(x, y, MS_X[b], MON_SY, MS_W[b], MON_SH)) continue;
-        if (b == MS_END && s_scan == UI_SCAN_OFF) return;
+        if (b == MS_END && s_scan == UI_SCAN_OFF) return a;
         s_haptic = true;
         switch (b) {
         case MS_FROM: case MS_TO:
-            s_kp_scan = b == MS_FROM ? 1 : 2; s_view = V_KEYPAD; s_keys[0] = 0; s_content_dirty = true; return;
+            s_kp_scan = b == MS_FROM ? 1 : 2; s_view = V_KEYPAD; s_keys[0] = 0; s_content_dirty = true; return a;
         case MS_SCAN: scan_set(s_scan == UI_SCAN_RUN ? UI_SCAN_LISTEN : UI_SCAN_RUN); break;
         default:      scan_set(UI_SCAN_OFF); break;
         }
         draw_monitor();
-        return;
+        return a;
     }
     for (int b = 0; b < MB_N; ++b) {
-        if (!in(x, y, 52 + b * MON_BDX, MON_BY, MON_BW, MON_BH)) continue;
+        if (!in(x, y, MB_X[b], MON_BY, MB_W[b], MON_BH)) continue;
         s_haptic = true;
         switch (b) {
         case MB_SORT:  s_mon_sort = (uint8_t)((s_mon_sort + 1) % SM_SORTS); s_mon_page = 0; break;
         case MB_THR:   s_mon_thr = (uint8_t)((s_mon_thr + 1) % sizeof MON_THR); s_mon.thr_db = MON_THR[s_mon_thr]; break;
         case MB_CLEAR: sigmon_clear(&s_mon); s_mon_sel = -1; s_mon_page = 0; break;
-        case MB_STOP:  if (s_mon_on) mon_stop(); else mon_start(); draw_monitor(); return;
-        default:       to_main(); return;
+        case MB_SPUR:  if (mon_spur_mark()) a.kind = UIA_SAVE_SPURS; break;
+        case MB_STOP:  if (s_mon_on) mon_stop(); else mon_start(); draw_monitor(); return a;
+        default:       to_main(); return a;
         }
         draw_mon_btn(b);
         draw_mon_table();
-        return;
+        return a;
     }
+    return a;
 }
 
 void ui_mon_frame(const float *db, const int8_t *pos, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms)
@@ -1181,13 +1205,24 @@ void *ui_mon_attach(void *e, int cap)
     return was;
 }
 void ui_mon_look(uint32_t look_ms) { if (s_scan == UI_SCAN_RUN) sigmon_set_look(&s_mon, look_ms); }
-void ui_mon_cmd(int op)
+bool ui_mon_cmd(int op)
 {
+    bool spurs = false;
     if (op == UI_MON_ON) mon_start();
     else if (op == UI_MON_OFF) mon_stop();
     else if (op == UI_MON_CLEAR && s_mon_on) { sigmon_clear(&s_mon); s_mon_sel = -1; }
+    else if (op == UI_MON_SPUR) spurs = mon_spur_mark();
+    else if (op == UI_MON_UNSPUR) spurs = mon_spur_forget();
     if (s_view == V_MONITOR || s_view == V_DECODER) s_content_dirty = true;
+    return spurs;
 }
+void ui_spurs_set(const sigmon_spur_t *s, int n)
+{
+    s_nspur = n < 0 ? 0 : n > SIGMON_SPUR_CAP ? SIGMON_SPUR_CAP : n;
+    if (s_nspur) memcpy(s_spur, s, (size_t)s_nspur * sizeof s_spur[0]);
+    sigmon_set_spurs(&s_mon, s_spur, s_nspur);
+}
+int ui_spurs(const sigmon_spur_t **s) { if (s) *s = s_spur; return s_nspur; }
 int ui_scan(uint32_t *from_hz, uint32_t *to_hz)
 {
     if (from_hz) *from_hz = s_scan_from;
@@ -3164,7 +3199,7 @@ static ui_action_t tap(int x, int y)
             break;
         }
         return a; }
-    case V_MONITOR: tap_monitor(x, y); return a;
+    case V_MONITOR: return tap_monitor(x, y);
     case V_SONDE:
         for (int i = 0; i <= SONDE_BACK; ++i) {
             int bx, by; sonde_rect(i, &bx, &by);
@@ -3213,6 +3248,10 @@ static ui_action_t long_press(int x, int y)
     if (s_view == V_MONITOR) {                                                /* a row held: pin / unpin */
         const int i = mon_row_at(x, y);
         if (i >= 0) { sigmon_pin(&s_mon, i, !(s_mon.e[i].flags & SIGMON_PIN)); s_haptic = true; draw_mon_table(); }
+        else if (in(x, y, MB_X[MB_SPUR], MON_BY, MB_W[MB_SPUR], MON_BH)) {       /* SPUR held: forget them */
+            s_haptic = true;
+            if (mon_spur_forget()) { a.kind = UIA_SAVE_SPURS; draw_mon_btn(MB_SPUR); draw_mon_table(); }
+        }
         return a;
     }
     if (s_view == V_BAND && s_band_tab == 2) {                               /* a memory held: store */

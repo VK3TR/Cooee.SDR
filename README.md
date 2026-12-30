@@ -254,8 +254,16 @@ They start again when you stop the monitor.
   time on or last heard. **THR** sets the threshold: 10, 15 or 20 dB.
 - **Back** leaves the monitor running. The main screen then shows a **MON** chip with the
   number of LIVE signals. Tap the chip to open the monitor again. **STOP** ends it.
+- **SPUR** hides the radio's own signals. The radio makes some signals itself (spurs); into a
+  50 ohm load an HF scan showed about 40, many on multiples of 80 kHz. To hide them: put a 50 ohm
+  load on the antenna socket, scan the range you use, wait for the rows to settle (at least 3
+  sweeps), then tap SPUR. Every row shown, except the pinned ones, becomes a spur and leaves the
+  table. The monitor then lists no signal within 1.5 kHz of a spur's width again. SPUR is lit
+  while spurs are kept. Hold SPUR to forget them all. The list (up to 60 spurs) is saved at once
+  and kept after a power-off. A real station on a spur's frequency is hidden too.
 - The table is not saved: it starts empty after a power-off. The console command `mon` lists it,
-  and `mon on`, `mon off` and `mon clear` work as the buttons.
+  and `mon on`, `mon off` and `mon clear` work as the buttons. `mon spur` and `mon unspur` work
+  as SPUR and SPUR held; `mon spurs` lists the spurs.
 
 **Scan.** The line under the title sets the range: tap the first or the second frequency, type
 it on the keypad and press MHz or kHz. The range can be up to 30 MHz wide. The first range is

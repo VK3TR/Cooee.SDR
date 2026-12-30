@@ -464,6 +464,56 @@ int main(void)
     CHECK(!strcmp(line, "   14074.0 ?   <1.3k  +31   2m  now LIVE "), "3 columns \"%s\"", line);
     printf("%s\n%s\n", hdr, line);
 
+    /* SPUR: what is shown (not pinned) becomes a spur; a spur makes no entry again, a signal
+     * beside it does; the list survives sigmon_init; marking again adds nothing twice */
+    {
+        static sigmon_spur_t sp[SIGMON_SPUR_CAP];
+        int nsp = 0;
+        sigmon_set_spurs(&m, NULL, 0);
+        sigmon_init(&m, 0);
+        const sig_t two[3] = { { lo + 23437.0, 25, 0 }, { lo - 41000.0, 25, 0 }, { lo + 61000.0, 20, 0 } };
+        for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, two, 3); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+        CHECK(n == 3, "spur set-up: %d entries", n);
+        for (int k = 0; k < n; ++k) if (fabs((double)m.e[ix[k]].hz - two[2].hz) < 1000) sigmon_pin(&m, ix[k], true);
+        int add = sigmon_spurs_add(&m, t, sp, &nsp, SIGMON_SPUR_CAP);
+        CHECK(add == 2 && nsp == 2, "SPUR marks the 2 not pinned: %d added, %d stored", add, nsp);
+        CHECK(sigmon_spurs_add(&m, t, sp, &nsp, SIGMON_SPUR_CAP) == 0 && nsp == 2, "marked again: nothing twice (%d)", nsp);
+        sigmon_set_spurs(&m, sp, nsp);
+        sigmon_clear(&m);                                       /* the pinned one stays */
+        sigmon_init(&m, 0);                                     /* the spurs stay */
+        CHECK(m.nspur == 2, "sigmon_init keeps the spurs (%d)", m.nspur);
+        for (int i = 0; i < 30; ++i, t += 100) { frame(db, lo, X1, two, 2); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        n = sigmon_count(&m, t, NULL);
+        CHECK(n == 0 && m.spur_hidden >= 60, "spurs make no entry: %d shown, %lu hidden", n, (unsigned long)m.spur_hidden);
+        /* a carrier 1 kHz off a spur is the spur (a scan reads up to 0.8 kHz off); 5 kHz off is a signal */
+        const sig_t near[2] = { { lo + 23437.0 + 1000.0, 25, 0 }, { lo - 41000.0 + 5000.0, 25, 0 } };
+        for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, near, 2); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+        CHECK(n == 1 && n && fabs((double)m.e[ix[0]].hz - near[1].hz) < X1, "beside a spur: %d entries (want the one 5 kHz off)", n);
+        /* a wide noise hump: its whole width is the spur, wherever its peak falls inside it */
+        nsp = 0; sigmon_set_spurs(&m, NULL, 0); sigmon_init(&m, 0);
+        const sig_t hump = { lo + 30000.0, 20, 9000 };
+        for (int i = 0; i < 30; ++i, t += 100) { frame(db, lo, X1, &hump, 1); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        CHECK(sigmon_spurs_add(&m, t, sp, &nsp, SIGMON_SPUR_CAP) == 1 && sp[0].half_hz >= 3000, "hump: 1 spur, half width %u Hz", sp[0].half_hz);
+        sigmon_set_spurs(&m, sp, nsp); sigmon_init(&m, 0);
+        const sig_t hump2 = { lo + 30000.0 + 3000.0, 22, 0 };   /* its peak elsewhere in it */
+        for (int i = 0; i < 30; ++i, t += 100) { frame(db, lo, X1, &hump2, 1); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        CHECK(sigmon_count(&m, t, NULL) == 0, "a peak inside the hump's width: %d shown", sigmon_count(&m, t, NULL));
+        /* the list stops at its cap */
+        nsp = SIGMON_SPUR_CAP - 1; sigmon_set_spurs(&m, NULL, 0); sigmon_init(&m, 0);
+        for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, two, 2); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        CHECK(sigmon_spurs_add(&m, t, sp, &nsp, SIGMON_SPUR_CAP) == 1 && nsp == SIGMON_SPUR_CAP, "cap: %d stored", nsp);
+        /* added after a higher one already kept: the list comes out by frequency */
+        nsp = 1; sp[0] = (sigmon_spur_t){ (uint32_t)(lo + 70000.0), 100, 0 };
+        sigmon_set_spurs(&m, NULL, 0); sigmon_init(&m, 0);
+        for (int i = 0; i < 10; ++i, t += 100) { frame(db, lo, X1, two, 2); sigmon_push(&m, db, NULL, N, lo, X1, lo, t); }
+        CHECK(sigmon_spurs_add(&m, t, sp, &nsp, SIGMON_SPUR_CAP) == 2 && nsp == 3 && sp[0].hz < sp[1].hz && sp[1].hz < sp[2].hz,
+              "spurs by frequency: %lu %lu %lu", (unsigned long)sp[0].hz, (unsigned long)sp[1].hz, (unsigned long)sp[2].hz);
+        sigmon_set_spurs(&m, NULL, 0);
+        printf("spurs: marked 2 of 3 (1 pinned), then hidden; 1 kHz off hidden, 5 kHz off shown; a 9 kHz hump by its width\n");
+    }
+
     printf("sigmon: %s\n", fails ? "FAILED" : "OK");
     return fails != 0;
 }

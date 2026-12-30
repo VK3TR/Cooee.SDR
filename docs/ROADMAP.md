@@ -296,6 +296,18 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   carrier in the neighbouring step; no SSB/NFM there (a channel inside: AM, else ?). On the radio:
   a 531-1701 kHz scan (threshold 10 dB, 30 s) went from 196 rows (73 AM, 26 CAR, 73
   SSB/USB/LSB/NFM, 24 ?) to 158 (97 AM, 23 CAR, 38 ?, none of the others); 40 m unchanged. Next, if wanted: scan memories or a range with dwell and hang times
+- ⏳ (freertos-port) Monitor: SPUR hides the radio's own signals. Into a 50 ohm load a 1-30 MHz
+  scan showed 47 rows (2026-12-30): carriers on multiples of 80 kHz (14720 kHz +41 dB), a comb of
+  about 32.8 kHz around 22.72 MHz, and noise humps at 4.5, 13.7 and 22.9 MHz. SPUR takes the rows
+  shown (not the pinned) as spurs: peak and half width, a match within 1.5 kHz (at least 2
+  columns) of the width; held, it forgets them. Up to 60, in a record of their own in the band
+  plan's FRAM area (0x4680-0x47FF, app/spurs.c); the band plan's blank check stops at 0x4680, and
+  with no band plan stored the defaults are written first, so older firmware still finds the area
+  ours. Console `mon spur`, `mon unspur`, `mon spurs`. Host-tested (test_sigmon, test_spurs,
+  test_ui, test_console). On the radio into the load (2026-12-30): a 1-30 MHz scan, 47 rows,
+  SPUR: 47 spurs saved; the next 45 s showed 4 weak ones (the 4.5 MHz hump's flanks, 7223 kHz,
+  20000 kHz), SPUR again: 52; after a reset all 52 loaded and a new scan showed 1 row (20480 kHz,
+  added: 53). The band plan record at 0x4400 intact beside it. SPUR held not tried on the radio.
 - ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

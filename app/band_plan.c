@@ -268,9 +268,9 @@ set_load_t band_plan_load(set_read_fn rd)
     ensure();
     bp_hdr_t h;
     if (!rd(BP_FRAM_ADDR, &h, sizeof h)) return SET_IO_ERROR;
-    if (h.magic != BP_MAGIC) {
+    if (h.magic != BP_MAGIC) {                             /* blank as far as the spur record (spurs.h, 0x4680) */
         uint8_t area[64];
-        for (uint32_t a = 0; a < BP_FRAM_SIZE; a += sizeof area) {
+        for (uint32_t a = 0; a < BP_SPUR_OFF; a += sizeof area) {
             if (!rd((uint16_t)(BP_FRAM_ADDR + a), area, sizeof area)) return SET_IO_ERROR;
             if (!blank(area, sizeof area)) return SET_FOREIGN;
         }

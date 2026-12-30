@@ -549,7 +549,8 @@ int main(void)
     SONDEB(0); CHECK(S.decoder == DEC_SONDE && S.sonde_type == SONDE_RS41, "RS41 again");
     {   /* DECODE > MONITOR: opens and starts the monitor, which lists the panorama's signals */
         #define MONROW(r) tapxy(200, 132 + (r) * 21 + 10)             /* 7 rows a page */
-        #define MONB(i)   tapxy(52 + (i) * 76 + 35, 283 + 18)         /* SORT THR CLEAR STOP Back */
+        static const int MBC[6] = { 85, 153, 217, 278, 339, 399 };     /* the buttons' centres (ui.c MB_X, MB_W) */
+        #define MONB(i)   tapxy(MBC[i], 283 + 18)                       /* SORT THR CLEAR SPUR STOP Back */
         static const int SCX[4] = { 52, 166, 300, 366 };
         #define SCANB(i)  tapxy(SCX[i] + 20, 82 + 13)                 /* FROM TO SCAN/LISTEN/RESUME END */
         static sigmon_ent_t mon_rows[SIGMON_CAP];                     /* the application's heap block */
@@ -560,7 +561,7 @@ int main(void)
         uint32_t ra0, rb0; ui_scan(&ra0, &rb0);
         CHECK(ra0 + 1000000u == S.freq_hz || ra0 == SET_FREQ_MIN_HZ, "the range shown: the dial -+1 MHz (%lu)", (unsigned long)ra0);
         ppm("monitor_off");
-        MONB(3);
+        MONB(4);
         CHECK(ui_mon_on() && ui_mon()->cap == 0, "START: on; no rows until the application gives them");
         CHECK(ui_mon_attach(mon_rows, SIGMON_CAP) == NULL && ui_mon()->cap == SIGMON_CAP, "256 rows attached");
         ppm("monitor_empty");
@@ -611,16 +612,16 @@ int main(void)
         CHECK(S.freq_hz == fq, "page 2 has 6 rows: an empty row does nothing");
         MONROW(0); CHECK(S.freq_hz != fq, "page 2, row 0 tunes");
         /* Back: still running, the MON chip on the main screen; a tap on it opens the screen */
-        MONB(4); CHECK(!ui_in_menu() && ui_mon() != NULL, "Back: the main screen, the monitor runs on");
+        MONB(5); CHECK(!ui_in_menu() && ui_mon() != NULL, "Back: the main screen, the monitor runs on");
         ppm("main_mon");
         bool chip = false;
         for (int x = 340; x >= 48 && !chip; x -= 4) { tapxy(x, 52); chip = ui_in_menu(); }   /* MON: the last chip */
         CHECK(chip, "the MON chip opens a screen");
         MONB(2);
         CHECK(sigmon_count(ui_mon(), ST.now_ms, NULL) == 1, "CLEAR: only the pinned stays");
-        MONB(3); CHECK(ui_mon() == NULL && ui_in_menu(), "STOP: off, the screen stays");
+        MONB(4); CHECK(ui_mon() == NULL && ui_in_menu(), "STOP: off, the screen stays");
         ppm("monitor_stopped");
-        MONB(3); CHECK(ui_mon() != NULL && sigmon_count(ui_mon(), ST.now_ms, NULL) == 0, "START: on again, empty");
+        MONB(4); CHECK(ui_mon() != NULL && sigmon_count(ui_mon(), ST.now_ms, NULL) == 0, "START: on again, empty");
         {   /* a row's mode: a USB voice at 7040.3-7042.9 kHz (strongest low) and an AM station on 7075 kHz
              * (carrier and sidebands, the carrier's bins' peak given): a tap switches to it */
             static int8_t pos[380];
@@ -645,6 +646,40 @@ int main(void)
             S.mode = DM_LSB; MONROW(r_am);
             CHECK(S.mode == DM_AM && S.freq_hz == 7075000u, "an AM station's row: AM, on the carrier (%d, %lu)", S.mode, (unsigned long)S.freq_hz);
             ui_draw(); ppm("monitor_modes");
+            sigmon_clear((sigmon_t *)ui_mon());
+        }
+        {   /* SPUR: the rows shown (not the pinned) become spurs, off the table, saved by the application;
+             * they make no row again; SPUR held forgets them */
+            sigmon_clear((sigmon_t *)ui_mon());
+            CHECK(ui_spurs(NULL) == 0, "no spurs at first (%d)", ui_spurs(NULL));
+            MONFEED(20, 7031700.0, 21.0, 7088000.0, 20.0);
+            ui_draw();
+            CHECK(sigmon_count(ui_mon(), ST.now_ms, NULL) == 2, "two carriers to mark");
+            ui_action_t sa = MONB(3);
+            const sigmon_spur_t *sp;
+            const int ns = ui_spurs(&sp);
+            CHECK(sa.kind == UIA_SAVE_SPURS && ns == 2, "SPUR: 2 spurs, the application saves them (%d, action %d)", ns, sa.kind);
+            CHECK(ns == 2 && labs((long)sp[0].hz - 7031700) < 500 && labs((long)sp[1].hz - 7088000) < 500, "SPUR: the carriers' frequencies");
+            CHECK(sigmon_count(ui_mon(), ST.now_ms, NULL) == 0, "SPUR: off the table");
+            MONFEED(20, 7031700.0, 21.0, 7088000.0, 20.0, 7066000.0, 18.0);
+            ui_draw();
+            n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_CAP);
+            CHECK(n == 1 && labs((long)ui_mon()->e[ix[0]].hz - 7066000) < 500, "spurs make no row again, a new carrier does (%d)", n);
+            ppm("monitor_spur");
+            sa = MONB(3);
+            CHECK(sa.kind == UIA_SAVE_SPURS && ui_spurs(NULL) == 3, "SPUR again: the new one added (%d)", ui_spurs(NULL));
+            CHECK(ui_mon_cmd(UI_MON_SPUR) == false, "console mon spur, nothing shown: no change");
+            sa = holdxy(MBC[3], 283 + 18);
+            CHECK(sa.kind == UIA_SAVE_SPURS && ui_spurs(NULL) == 0, "SPUR held: forgotten (%d)", ui_spurs(NULL));
+            sa = holdxy(MBC[3], 283 + 18);
+            CHECK(sa.kind == UIA_NONE, "SPUR held with none kept: nothing to save");
+            MONFEED(20, 7031700.0, 21.0, 7088000.0, 20.0);
+            ui_draw();
+            CHECK(sigmon_count(ui_mon(), ST.now_ms, NULL) == 2, "forgotten: rows again (%d)", sigmon_count(ui_mon(), ST.now_ms, NULL));
+            static const sigmon_spur_t boot[1] = { { 7031700u, 200u, 0 } };
+            ui_spurs_set(boot, 1);                                      /* from the FRAM at boot */
+            CHECK(ui_spurs(NULL) == 1 && ui_mon()->nspur == 1, "ui_spurs_set: the monitor uses them");
+            CHECK(ui_mon_cmd(UI_MON_UNSPUR) == true && ui_spurs(NULL) == 0, "console mon unspur");
             sigmon_clear((sigmon_t *)ui_mon());
         }
         /* SCAN: FROM and TO on the keypad (MHz or kHz), at most 30 MHz apart */
@@ -696,7 +731,7 @@ int main(void)
             sigmon_line(ui_mon(), ix[0], ST.now_ms, after, sizeof after);
             CHECK(!strcmp(before, after), "RESUME: no gap in the times (\"%s\")", after);
         }
-        MONB(4); ui_draw(); ppm("main_scan");
+        MONB(5); ui_draw(); ppm("main_scan");
         tapxy(120, 20); CHECK(ui_in_menu(), "main screen while scanning");   /* the frequency: the keypad */
         KEY(15); CHECK(!ui_in_menu(), "X: back to the main screen");
         chip = false;
@@ -705,11 +740,11 @@ int main(void)
         SCANB(3); CHECK(ui_scan(NULL, NULL) == UI_SCAN_OFF && ui_mon() != NULL, "END: the scan stops, the monitor runs on");
         ui_scan_cmd(UI_SCAN_RUN, 3500000u, 4000000u);
         ui_scan(&fa, &fb); CHECK(ui_scan(NULL, NULL) == UI_SCAN_RUN && fa == 3500000u && fb == 4000000u, "console: scan 3500 4000");
-        MONB(3); CHECK(ui_mon() == NULL && ui_scan(NULL, NULL) == UI_SCAN_OFF, "STOP: the monitor and the scan off");
+        MONB(4); CHECK(ui_mon() == NULL && ui_scan(NULL, NULL) == UI_SCAN_OFF, "STOP: the monitor and the scan off");
         CHECK(ui_mon_attach(NULL, 0) == mon_rows, "the application takes the rows back");
         S.zoom = z0;
         ui_mon_cmd(UI_MON_OFF);
-        MONB(4);
+        MONB(5);
         S.decoder = dec0; S.mode = mode0; S.freq_hz = f0;
         #undef MONFEED
     }

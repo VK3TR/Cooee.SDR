@@ -55,8 +55,9 @@ const char CONSOLE_HELP[] =
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
     "  heap          the heap's blocks in address order, used or free (FT8 needs\r\n"
     "                ~328 KB in one piece)\r\n"
-    "  mon [on|off|clear]  signal monitor (DECODE > MONITOR): list its table, or\r\n"
-    "                start, stop or clear it\r\n"
+    "  mon [on|off|clear|spur|unspur|spurs]  signal monitor (DECODE > MONITOR):\r\n"
+    "                list its table; start, stop or clear it; the rows shown are\r\n"
+    "                spurs (SPUR, with a 50 ohm load); forget the spurs; list them\r\n"
     "  scan [A B|off|listen|resume]  monitor scan: state; sweep A..B kHz (at\r\n"
     "                most 30 MHz wide, monitor on, decoders off); stop; listen at\r\n"
     "                the dial; sweep again\r\n"
@@ -211,9 +212,10 @@ static cmd_t parse(cline_t *c)
         else if (eq(argp, "sam")) c->arg = 6; else return CMD_BADARG;
         return CMD_MODE;
     }
-    if (argp && eq(w, "mon")) {           /* arg: 1 on, 2 off, 3 clear (ui.h UI_MON_*) */
+    if (argp && eq(w, "mon")) {           /* arg: 1 on, 2 off, 3 clear, 4 spur, 5 unspur (ui.h UI_MON_*), 6 list spurs */
         if (eq(argp, "on")) c->arg = 1; else if (eq(argp, "off")) c->arg = 2;
-        else if (eq(argp, "clear")) c->arg = 3; else return CMD_BADARG;
+        else if (eq(argp, "clear")) c->arg = 3; else if (eq(argp, "spur")) c->arg = 4;
+        else if (eq(argp, "unspur")) c->arg = 5; else if (eq(argp, "spurs")) c->arg = 6; else return CMD_BADARG;
         return CMD_MON;
     }
     if (argp && eq(w, "scan")) {          /* arg: 1 off, 2 listen, 3 resume (ui.h UI_SCAN_* + 1); or A B kHz in arg, arg2 */
