@@ -306,7 +306,20 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   7300 kHz; not the shared tropical bands or 75 m); wider than 7 kHz with no carrier (DRM) is ?.
   On the radio (2026-12-30): an 11880 kHz view had shown stations' carriers as CW and CAR and weak
   stations as SSB, LSB and NFM; a 25 m scan then gave 27 AM, 10 ?, 2 CAR and none of the others,
-  and 40 m still SSB, LSB and CW. Next, if wanted: scan memories or a range with dwell and hang times
+  and 40 m still SSB, LSB and CW.
+  Then VHF (2026-12-31, a VHF/UHF antenna): on the FM broadcast band (87.5-108 MHz) a station came
+  in pieces (its ragged spectrum, and a scan's 120 kHz steps), each a row of its own: 101.9 MHz as
+  four "?" rows 30-50 kHz wide. Now a piece joins a station's row when its power centres within
+  100 kHz of it; the row centres where its pieces' power does (two sums per row, 8 bytes), on the
+  50 kHz raster once 60 kHz wide; no NFM/SSB/CW there (10 kHz or wider is WFM). On the airband
+  (117.975-137 MHz, AM only) voices showed as NFM, CW or ? (131999.0 NFM 14k, 122878.92 CW): now
+  AM below 16 kHz but a steady narrow carrier (CAR). On the radio (power-on and battery tested): an 87.5-108
+  MHz scan went from 113 rows (93 ?, 7 NFM, 6 CW, 4 CAR, 2 AM, 1 LSB; threshold 20 dB) to 99
+  (96 WFM, 3 ?; threshold 10 dB), the strong stations on their channels (90.7, 91.5, 92.3, 93.1);
+  an airband scan gave 122 rows, 84 AM and 38 CAR. Host-tested on a model FM spectrum (30 seeds,
+  two stations 200 kHz apart stay two). Not changed: weak rows about 200 kHz from strong stations
+  (some distant stations, some likely the strong one's far modulation), and the radio's own
+  carriers 320 kHz apart, which SPUR hides. Next, if wanted: scan memories or a range with dwell and hang times
 - ⏳ (freertos-port) Monitor: SPUR hides the radio's own signals. Into a 50 ohm load a 1-30 MHz
   scan showed 47 rows (2026-12-30): carriers on multiples of 80 kHz (14720 kHz +41 dB), a comb of
   about 32.8 kHz around 22.72 MHz, and noise humps at 4.5, 13.7 and 22.9 MHz. SPUR takes the rows

@@ -129,6 +129,35 @@ static bool in_swbc(uint32_t hz)
 }
 static bool swbc_channel(double hz, double tol) { const double r = fmod(hz, 5000.0); return r <= tol || r >= 5000.0 - tol; }
 
+/* the FM broadcast band: a station's spectrum is ragged and up to 200 kHz wide, and a scan sees it in
+ * 120 kHz steps, so it comes in pieces; they make one row (sigmon_push) */
+static uint32_t hz_of(double f);
+static bool in_air(double hz) { return hz >= SIGMON_AIR_LO_HZ && hz <= SIGMON_AIR_HI_HZ; }
+static bool in_fmbc(double hz) { return hz >= SIGMON_FM_LO_HZ && hz <= SIGMON_FM_HI_HZ; }
+/* an FM piece (power centre cen, edges dlo..dhi) and an FM row: one station's if it centres within a
+ * station's half-width of the row, unless both are narrow (two carriers stay apart) */
+static bool fm_joins(const sigmon_ent_t *e, double cen, double dlo, double dhi)
+{
+    if (!in_fmbc(cen) || !in_fmbc((double)e->hz)) return false;
+    if (dhi - dlo < SIGMON_FM_MIN_HZ && e->hi_hz - e->lo_hz < SIGMON_FM_MIN_HZ) return false;
+    return fabs(cen - (double)e->hz) <= SIGMON_FM_HALF_HZ;
+}
+/* a piece onto an FM row (pw: its power, cen its power centre): the row centres where all its pieces'
+ * power does, fading (a scan's steps see a station in pieces cut by their edges, each centred off to
+ * one side), on the 50 kHz raster once the row is WFM-wide (every region's channels are on it: 100 or
+ * 200 kHz, 50 kHz in parts of Europe); its edges cover the pieces, at most a station's half-width out */
+static void fm_onto(sigmon_ent_t *e, double cen, double dlo, double dhi, double pw)
+{
+    double lo = dlo < e->lo_hz ? dlo : e->lo_hz, hi = dhi > e->hi_hz ? dhi : e->hi_hz;
+    e->fm_w = (float)(e->fm_w * 0.97 + pw);
+    e->fm_wf = (float)(e->fm_wf * 0.97 + pw * (cen - SIGMON_FM_LO_HZ));
+    double c = e->fm_w > 0 ? SIGMON_FM_LO_HZ + (double)e->fm_wf / e->fm_w : cen;
+    if (hi - lo >= SIGMON_WFM_HZ) c = floor(c / 50000.0 + 0.5) * 50000.0;
+    if (lo < c - SIGMON_FM_HALF_HZ) lo = c - SIGMON_FM_HALF_HZ;
+    if (hi > c + SIGMON_FM_HALF_HZ) hi = c + SIGMON_FM_HALF_HZ;
+    e->hz = hz_of(c); e->lo_hz = hz_of(lo); e->hi_hz = hz_of(hi);
+}
+
 static sigmon_state_t state_of(const sigmon_t *m, const sigmon_ent_t *e, uint32_t now)
 {
     if (!(e->flags & SIGMON_USED)) return SM_NONE;
@@ -150,7 +179,7 @@ const char *sigmon_state_name(sigmon_state_t s)
     return (unsigned)s < sizeof N / sizeof N[0] ? N[s] : "";
 }
 
-typedef struct { float c, lo, hi, snr, skew; } det_t;   /* columns from x0 (float: 2 GHz in Hz would lose 128 Hz);
+typedef struct { float c, lo, hi, snr, skew, cen, pw; } det_t;   /* cen: power-weighted centre, columns; pw: power over the floor */   /* cen: power-weighted centre, columns */   /* columns from x0 (float: 2 GHz in Hz would lose 128 Hz);
                                                          * skew: dB, lower half over upper (NAN: too narrow) */
 
 /* an entry for a new signal: a free one, else the one heard longest ago that is not live or
@@ -218,6 +247,11 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
         while (j < n) {
             if (ok[j] && db[j] >= E) { z = j; if (db[j] > db[p]) p = j; ++j; }
             else if (ok[j] && j + 1 < n && ok[j + 1] && db[j + 1] >= E) ++j;   /* one quieter column inside */
+            else if (db[j] > NODATA_DB && in_fmbc(x0 + (j + 0.5) * hpc)) {   /* FM band: across a dip, or the LO's zone */
+                int q = j + 1;
+                while (q < n && (q - z) * hpc <= SIGMON_FM_GAP_HZ && db[q] > NODATA_DB && !(ok[q] && db[q] >= E)) ++q;
+                if (q < n && (q - z) * hpc <= SIGMON_FM_GAP_HZ && ok[q] && db[q] >= E) j = q; else break;
+            }
             else break;
         }
         c = z + 1;
@@ -238,7 +272,10 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
             }
             if (pl > 0 && ph > 0) skew = (float)(10.0 * log10(pl / ph));
         }
-        const det_t s = { (float)((double)p + 0.5 + fr), (float)a, (float)(z + 1), db[p] - m->floor_db, skew };
+        double sw = 0, swc = 0;
+        for (int q = a; q <= z; ++q) if (ok[q]) { const double pw = pow(10.0, 0.1 * (db[q] - m->floor_db)); sw += pw; swc += pw * (q + 0.5); }
+        const det_t s = { (float)((double)p + 0.5 + fr), (float)a, (float)(z + 1), db[p] - m->floor_db, skew,
+                          (float)(sw > 0 ? swc / sw : (double)p + 0.5), (float)sw };
         if (sigmon_is_spur(m, x0 + s.c * hpc, hpc)) { m->spur_hidden++; continue; }   /* the radio's own (SPUR) */
         if (nd < SIGMON_DET_MAX) d[nd++] = s;
         else {                                                  /* keep the strongest */
@@ -260,22 +297,23 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
         const det_t t = d[s]; d[s] = d[k]; d[k] = t;
     }
     for (int k = 0; k < nd; ++k) {
-        const double dhz = x0 + d[k].c * hpc, dlo = x0 + d[k].lo * hpc, dhi = x0 + d[k].hi * hpc;
+        const double dhz = x0 + d[k].c * hpc, dlo = x0 + d[k].lo * hpc, dhi = x0 + d[k].hi * hpc, dcen = x0 + d[k].cen * hpc;
         int best = -1; double bd = 0;
         for (int i = 0; i < m->cap; ++i) {
             const sigmon_ent_t *e = &m->e[i];
             if (!(e->flags & SIGMON_USED)) continue;
-            const double dist = fabs(dhz - (double)e->hz);
+            const bool fmj = fm_joins(e, dcen, dlo, dhi);          /* a piece of an FM station */
+            const double dist = fabs((fmj ? dcen : dhz) - (double)e->hz);
             /* a peak within about a column, or one peak inside the other's edges (a voice's peak
              * moves within its width; two signals side by side each have their peak outside the
              * other). An unconfirmed entry gets no margin on its edges (noise peaks scatter). */
             const double g = e->hits < SIGMON_CONFIRM ? 0.0 : tol;
             const bool over = dist <= tol ||
                               (dhz >= (double)e->lo_hz - g && dhz <= (double)e->hi_hz + g) ||
-                              ((double)e->hz >= dlo - g && (double)e->hz <= dhi + g);
+                              ((double)e->hz >= dlo - g && (double)e->hz <= dhi + g) || fmj;
             if (over && (best < 0 || dist < bd)) { best = i; bd = dist; }
         }
-        if (!(best >= 0 && (m->e[best].flags & SIGMON_PIN))) {  /* a carrier's sideband? */
+        if (!(best >= 0 && (m->e[best].flags & SIGMON_PIN)) && !in_fmbc(dhz)) {  /* a carrier's sideband? */
             int c = 0;
             for (; c < m->cap; ++c) {
                 const sigmon_ent_t *e = &m->e[c];
@@ -316,8 +354,10 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
         }
         sigmon_ent_t *e;
         if (best >= 0) {
-            if (hit[best]) continue;
             e = &m->e[best];
+            const bool fm = fm_joins(e, dcen, dlo, dhi);
+            if (fm) fm_onto(e, dcen, dlo, dhi, d[k].pw);        /* every piece in the frame, not only the first */
+            if (hit[best]) continue;
             const double w = 1.0 / (e->hits < 8 ? e->hits + 1 : 8);   /* the mean of the first 8, then 1/8 */
             if (fine) {                                         /* a carrier stays put; a voice's peak wanders */
                 const int st = fabs(dhz - (double)e->hz) <= steady_hz ? 255 : 0;
@@ -328,9 +368,11 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
                 const unsigned lo4 = e->sb & 15u, hi4 = e->sb >> 4;
                 e->sb = (uint8_t)(((hi4 ? hi4 - 1u : 0u) << 4) | (lo4 ? lo4 - 1u : 0u));
             }
-            e->hz = hz_of(e->hz + (dhz - (double)e->hz) * w);
-            e->lo_hz = hz_of(e->lo_hz + (dlo - (double)e->lo_hz) * w);
-            e->hi_hz = hz_of(e->hi_hz + (dhi - (double)e->hi_hz) * w);
+            if (!fm) {
+                e->hz = hz_of(e->hz + (dhz - (double)e->hz) * w);
+                e->lo_hz = hz_of(e->lo_hz + (dlo - (double)e->lo_hz) * w);
+                e->hi_hz = hz_of(e->hi_hz + (dhi - (double)e->hi_hz) * w);
+            }
             if (e->hits < 65535) e->hits++;
         } else {
             e = new_entry(m, now);
@@ -340,6 +382,9 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
             e->hz = hz_of(dhz); e->lo_hz = hz_of(dlo); e->hi_hz = hz_of(dhi);
             e->first_ms = now; e->hits = 1; e->duty = 160;     /* a steady signal shows LIVE at once */
             e->best10 = -32768;
+            if (in_fmbc(dcen) && dhi - dlo >= SIGMON_FM_MIN_HZ) {   /* a piece of a station: its centre */
+                e->hz = hz_of(dcen); e->fm_w = d[k].pw; e->fm_wf = (float)(d[k].pw * (dcen - SIGMON_FM_LO_HZ));
+            }
         }
         hit[best] = true;
         const int s10 = (int)lrintf(d[k].snr * 10.0f);
@@ -351,6 +396,29 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
         }
         e->last_ms = now;
         e->on_ms += dt;
+    }
+
+    /* FM band: rows that have grown to touch are one station's (seen first in pieces): one row */
+    {
+        uint8_t fi[SIGMON_CAP]; int nf = 0;
+        for (int i = 0; i < m->cap; ++i) if ((m->e[i].flags & SIGMON_USED) && in_fmbc((double)m->e[i].hz)) fi[nf++] = (uint8_t)i;
+        for (int x = 0; x < nf; ++x)
+            for (int y = x + 1; y < nf; ++y) {
+                sigmon_ent_t *a = &m->e[fi[x]], *b = &m->e[fi[y]];
+                if (!(a->flags & SIGMON_USED) || !(b->flags & SIGMON_USED) || !fm_joins(a, (double)b->hz, (double)b->lo_hz, (double)b->hi_hz)) continue;
+
+                if (b->hits > a->hits && !(a->flags & SIGMON_PIN)) { sigmon_ent_t *t2 = a; a = b; b = t2; }   /* the older row stays */
+                if (b->flags & SIGMON_PIN) continue;                    /* never drop a pinned row */
+                if (b->fm_w > 0) { a->fm_w = a->fm_w / 0.97f; a->fm_wf = a->fm_wf / 0.97f;   /* both rows' power: no fading here */
+                    fm_onto(a, SIGMON_FM_LO_HZ + (double)b->fm_wf / b->fm_w, (double)b->lo_hz, (double)b->hi_hz, b->fm_w); }
+                else fm_onto(a, (double)b->hz, (double)b->lo_hz, (double)b->hi_hz, 0.0);
+                if (now - b->first_ms > now - a->first_ms) a->first_ms = b->first_ms;   /* the earlier (times wrap) */
+                if ((int32_t)(b->last_ms - a->last_ms) > 0) { a->last_ms = b->last_ms; a->snr10 = b->snr10; }
+                if (b->best10 > a->best10) a->best10 = b->best10;
+                if (b->on_ms > a->on_ms) a->on_ms = b->on_ms;
+                if (b->duty > a->duty) a->duty = b->duty;
+                memset(b, 0, sizeof *b);
+            }
     }
 
     /* duty for the entries this frame could see (a column with data: not blank, not the LO's;
@@ -370,9 +438,25 @@ sigmon_class_t sigmon_class(const sigmon_t *m, int i)
 {
     if (i < 0 || i >= m->cap || !(m->e[i].flags & SIGMON_USED)) return SC_UNKNOWN;
     const sigmon_ent_t *e = &m->e[i];
-    if (e->hits < 2 * SIGMON_CONFIRM) return SC_UNKNOWN;
     const double w = e->hi_hz > e->lo_hz ? (double)(e->hi_hz - e->lo_hz) : 0.0;
+    if (in_air((double)e->hz)) {
+        /* the airband has no NFM, SSB or CW: a keyed narrow carrier is a voice whose sidebands stayed under
+         * the threshold, a wide one with no steady peak two transmitters on one channel (offset carriers),
+         * and a scan sees a voice's bursts too few times for the usual looks. A steady narrow carrier is a
+         * spur or an idle carrier (on the radio, 2026-12-31: 122878.92 as CW, 131999.0 as NFM 14k) */
+        if (w >= SIGMON_AIR_MAX_HZ) return SC_UNKNOWN;
+        if (e->hits >= 2 * SIGMON_CONFIRM && (e->flags & SIGMON_FINE) && e->car >= SIGMON_STEADY && w < 2500.0 && e->duty >= 200)
+            return SC_CARRIER;
+        return SC_AM;
+    }
+    if (e->hits < 2 * SIGMON_CONFIRM) return SC_UNKNOWN;
     const double left = (double)e->hz - e->lo_hz, right = (double)e->hi_hz - e->hz;
+    if (in_fmbc((double)e->hz)) {
+        /* the FM broadcast band has no NFM, SSB or CW: a station (wide, its carrier never steady), or a
+         * carrier (a silent station, or the radio's own) */
+        if (w >= SIGMON_FM_MIN_HZ) return SC_WFM;
+        return (e->flags & SIGMON_FINE) && e->car >= SIGMON_STEADY ? SC_CARRIER : SC_UNKNOWN;
+    }
     if (w >= SIGMON_WFM_HZ) return SC_WFM;
     if (!(e->flags & SIGMON_FINE)) return SC_UNKNOWN;           /* no fine peak: the width alone says too little */
     if (e->car >= SIGMON_STEADY) {                              /* a carrier */

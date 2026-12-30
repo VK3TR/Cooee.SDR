@@ -234,6 +234,15 @@ They start again when you stop the monitor.
     (LSB) half. Speech is strongest at 300-800 Hz, next to the missing carrier. **SSB**: the
     halves are level.
   - **NFM**: no steady carrier, 6-15 kHz wide. **WFM**: 60 kHz or wider.
+  - On the FM broadcast band (87.5-108 MHz) a station is one row. Its spectrum is ragged and
+    about 200 kHz wide, and a scan sees it in 120 kHz steps, so it comes in pieces: a piece
+    whose power centres within 100 kHz of a station's row joins it. The row is centred where
+    its pieces' power centres, on the 50 kHz channel raster once it is 60 kHz wide, so a tap
+    tunes the station in WFM. There is no NFM, SSB or CW there: 10 kHz or wider is **WFM**, a
+    steady narrow carrier **CAR**.
+  - On the airband (117.975-137 MHz), AM only, everything narrower than 16 kHz is **AM**, also
+    a voice's bursts that a scan sees only a few times, except a steady narrow carrier (**CAR**).
+    16 kHz or wider (VDL Mode 2 data) is **?**.
   - **?**: not seen enough yet, in WIDE, or none of these.
   - On the broadcast bands there is no SSB, NFM or CW: a narrow carrier is AM on a channel and
     CAR off it, and a signal without a steady carrier is AM if a channel lies inside it, else

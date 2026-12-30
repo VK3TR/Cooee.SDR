@@ -64,6 +64,28 @@ static void frame2(float *db, int8_t *pos, double centre, double hpc, const sg_t
     }
 }
 
+/* a broadcast FM station in one 12.8 ms FFT block: its instantaneous frequency dwells where the audio
+ * puts it, so the block shows lumps a few kHz wide scattered over about +-75 kHz, ragged, with dips under
+ * the monitor's edge between them (on the radio, 2026-12-31: 101.9 MHz as four rows 30-50 kHz wide) */
+static void frame_fm(float *db, double centre, double hpc, const double *st, const double *snr, int ns)
+{
+    const double x0 = centre - (N / 2) * hpc;
+    double p[N];
+    for (int c = 0; c < N; ++c) p[c] = noise_pw();
+    for (int k = 0; k < ns; ++k) {
+        const double a = pow(10.0, snr[k] / 10.0) * 1.9;
+        for (int l = 0; l < 7; ++l) {                          /* the dwell lumps */
+            double g = 0; for (int q = 0; q < 4; ++q) g += urand() - 0.5;
+            const double f = st[k] + g * 55000.0, w = 2000.0 + 6000.0 * urand(), pk = a * (0.2 + 0.8 * urand());
+            for (int c = 0; c < N; ++c) {
+                const double d = (x0 + (c + 0.5) * hpc - f) / w;
+                if (fabs(d) < 3.0) p[c] += pk * exp(-d * d);
+            }
+        }
+    }
+    for (int c = 0; c < N; ++c) db[c] = (float)(NF + 10.0 * log10(p[c]));
+}
+
 int main(void)
 {
     static sigmon_t m;
@@ -470,7 +492,7 @@ int main(void)
     /* the table line */
     sigmon_init(&m, 0);
     m.hpc = X1;
-    m.e[0] = (sigmon_ent_t){ 14074000u, 14072700u, 14075100u, 0, t - 3000, 125000, 230, 312, 900, 200, SIGMON_USED | SIGMON_PIN, 0, 0, 0, 0 };
+    m.e[0] = (sigmon_ent_t){ 14074000u, 14072700u, 14075100u, 0, t - 3000, 125000, 230, 312, 900, 200, SIGMON_USED | SIGMON_PIN, 0, 0, 0, 0, 0, 0 };
     char line[64], hdr[64];
     sigmon_line(&m, 0, t, line, sizeof line);
     sigmon_header(hdr, sizeof hdr);
@@ -533,6 +555,84 @@ int main(void)
               "spurs by frequency: %lu %lu %lu", (unsigned long)sp[0].hz, (unsigned long)sp[1].hz, (unsigned long)sp[2].hz);
         sigmon_set_spurs(&m, NULL, 0);
         printf("spurs: marked 2 of 3 (1 pinned), then hidden; 1 kHz off hidden, 5 kHz off shown; a 9 kHz hump by its width\n");
+    }
+
+    /* the FM broadcast band (87.5-108 MHz): a station is one row, WFM, at its channel, in the x1 view and
+     * in a scan; two stations 200 kHz apart stay two */
+    {
+        const double fst[3] = { 101100000.0, 101900000.0, 102100000.0 }, fsnr[3] = { 30.0, 35.0, 22.0 };
+        sigmon_init(&m, 0); sigmon_set_look(&m, 0);
+        for (int i = 0; i < 40; ++i, t += 100) {               /* x1, the dial on 101.9: the LO 12 kHz below */
+            frame_fm(db, 101888000.0, X1, &fst[1], &fsnr[1], 1);
+            sigmon_push(&m, db, NULL, N, 101888000.0, X1, 101888000.0, t);
+        }
+        n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+        CHECK(n == 1 && sigmon_class(&m, ix[0]) == SC_WFM && fabs((double)m.e[ix[0]].hz - fst[1]) <= 5000.0,
+              "FM x1: %d rows (expect 1 WFM at 101.900), first %.1f kHz %s", n, n ? m.e[ix[0]].hz / 1e3 : 0.0,
+              n ? sigmon_class_name(sigmon_class(&m, ix[0])) : "-");
+        /* a scan of 100.9-102.9 MHz as the firmware sweeps it (120 kHz steps, +-60 kHz used, plans alternate) */
+        const double f0 = 100900000.0, f1 = 102900000.0, STP = 120000.0;
+        sigmon_init(&m, 0); sigmon_set_look(&m, 0);
+        uint32_t t0 = t, sw0 = t;
+        for (int plan = 0; t - t0 < 40000u; plan ^= 1) {
+            for (double c = f0 + (plan ? 0.0 : STP / 2); c - STP / 2 < f1; c += STP, t += 20) {
+                frame_fm(db, c, X1, fst, fsnr, 3);
+                for (int q = 0; q < N; ++q) {
+                    const double f = c + (q - N / 2 + 0.5) * X1;
+                    if (fabs(f - c) > STP / 2 || f < f0 || f > f1) db[q] = -140.0f;
+                }
+                sigmon_push(&m, db, NULL, N, c, X1, c, t);
+            }
+            sigmon_set_look(&m, t - sw0); sw0 = t;
+        }
+        n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+        int ok3 = n == 3;
+        for (int k = 0; k < n; ++k) {
+            const sigmon_ent_t *e = &m.e[ix[k]];
+            printf("  FM scan row %.1f kHz %s, %.0f kHz wide\n", e->hz / 1e3, sigmon_class_name(sigmon_class(&m, ix[k])), (e->hi_hz - e->lo_hz) / 1e3);
+            if (k < 3 && (sigmon_class(&m, ix[k]) != SC_WFM || e->hz != (uint32_t)fst[k])) ok3 = 0;
+        }
+        CHECK(ok3, "FM scan: %d rows (expect 3, WFM, at 101.100, 101.900 and 102.100 MHz)", n);
+        sigmon_set_look(&m, 0);
+        /* the same lumps at 146 MHz (no broadcast band): no merging across 30 kHz gaps there */
+        const double nst = 146000000.0, nsnr = 35.0;
+        sigmon_init(&m, 0);
+        int most = 0;
+        for (int i = 0; i < 40; ++i, t += 100) {
+            frame_fm(db, nst, X1, &nst, &nsnr, 1);
+            sigmon_push(&m, db, NULL, N, nst, X1, nst, t);
+            const int c = sigmon_count(&m, t, NULL); if (c > most) most = c;
+        }
+        CHECK(most >= 2, "outside the FM band the lumps stay apart: up to %d rows", most);
+    }
+
+    /* the airband (117.975-137 MHz) is AM only: a keyed narrow carrier (a voice too weak for its sidebands)
+     * is AM, not CW; a 14 kHz signal with no steady carrier is AM, not NFM (on the radio, 2026-12-31:
+     * 122878.92 CW, 131999.0 NFM 14k); a steady carrier stays CAR; 30 kHz wide is not a voice channel.
+     * The same keyed carrier at 146 MHz stays CW. */
+    {
+        static const struct { double lo, f, a, b; int keyed; sigmon_class_t want; const char *what; } AC[] = {
+            { 122868000.0, 122878920.0, 0, 0, 1, SC_AM, "airband, a keyed narrow carrier" },
+            { 131988000.0, 131999000.0, 131992000.0, 132006000.0, 1, SC_AM, "airband, 14 kHz, no steady carrier" },
+            { 118188000.0, 118199950.0, 0, 0, 0, SC_CARRIER, "airband, a steady carrier" },
+            { 127170000.0, 127199000.0, 127184000.0, 127214000.0, 0, SC_UNKNOWN, "airband, 30 kHz wide" },
+            { 146588000.0, 146599000.0, 0, 0, 1, SC_CW, "146 MHz, a keyed narrow carrier" },
+        };
+        for (size_t k = 0; k < sizeof AC / sizeof AC[0]; ++k) {
+            sigmon_init(&m, 0);
+            int8_t pos[N];
+            for (int i = 0; i < 80; ++i, t += 100) {
+                const bool on = !AC[k].keyed || (i / 7) % 2 == 0;      /* 0.7 s on, 0.7 s off */
+                sg_t g = AC[k].a > 0 ? (sg_t){ AC[k].f, 20.0, AC[k].a, AC[k].b, 0.0 } : (sg_t){ AC[k].f, 25.0, 0, 0, 0 };
+                frame2(db, pos, AC[k].lo, X1, &g, on ? 1 : 0);
+                if (AC[k].a > 0) for (int c = 0; c < N; ++c) pos[c] = (int8_t)(urand() * 254.0 - 127.0);   /* no steady peak */
+                sigmon_push(&m, db, pos, N, AC[k].lo, X1, AC[k].lo, t);
+            }
+            n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+            const sigmon_class_t got = n ? sigmon_class(&m, ix[0]) : SC_N;
+            CHECK(n == 1 && got == AC[k].want, "%s: %d rows, %s (expect %s)", AC[k].what, n, n ? sigmon_class_name(got) : "-",
+                  sigmon_class_name(AC[k].want));
+        }
     }
 
     printf("sigmon: %s\n", fails ? "FAILED" : "OK");

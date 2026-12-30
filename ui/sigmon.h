@@ -61,6 +61,17 @@
 #define SIGMON_MW_HI_HZ 1710000u
 #define SIGMON_SB_MW_HZ 10000    /* MW: an AM carrier's sidebands reach this far (audio to ~9-10 kHz on the radio) */
 #define SIGMON_WFM_HZ   60000    /* this wide or wider: broadcast FM */
+#define SIGMON_AIR_LO_HZ 117975000u  /* the aeronautical VHF band (ICAO Annex 10): AM voice and AM data only */
+#define SIGMON_AIR_HI_HZ 137000000u
+#define SIGMON_AIR_MAX_HZ 16000  /* airband: this wide or wider is not one AM channel (VDL Mode 2 data, or two) */
+#define SIGMON_FM_LO_HZ 87500000u  /* the FM broadcast band (ITU, all regions): a station is one row */
+#define SIGMON_FM_HI_HZ 108000000u
+#define SIGMON_FM_GAP_HZ 30000   /* FM band: pieces of a station this close in a frame are one signal (its
+                                  * spectrum in a 12.8 ms block is lumps with deep dips between: on the radio,
+                                  * 2026-12-31, 101.9 MHz showed as four rows 30-50 kHz wide in a scan) */
+#define SIGMON_FM_MIN_HZ 10000   /* FM band: a piece this wide (or one joining a row this wide) is a station's */
+#define SIGMON_FM_HALF_HZ 100000 /* FM band: a piece whose power centres this near a station's row is part of
+                                  * it (a station is about 200 kHz wide; two 200 kHz apart stay two rows) */
 #define SIGMON_SPUR_CAP 60       /* spurs remembered (the FRAM record, app/spurs.h; with a 50 ohm load an
                                   * HF scan showed 47 rows on the owner's radio, 2026-12-30) */
 #define SIGMON_SPUR_TOL_HZ 1500  /* a peak this near a spur's width is the spur (a scan reads a carrier up
@@ -80,6 +91,7 @@ typedef struct {
     uint8_t  sb;                 /* sidebands seen near it, weaker: low side (bits 0-3), high side (4-7) */
     int8_t   skew;               /* its lower half over its upper, 0.25 dB (USB > 0, LSB < 0) */
     uint8_t  spare;
+    float    fm_w, fm_wf;        /* FM band: its pieces' power, and power x (Hz above SIGMON_FM_LO_HZ), fading */
 } sigmon_ent_t;
 
 /* what a signal looks like (sigmon_class), from its own spectrum over the looks:
@@ -90,7 +102,11 @@ typedef struct {
  *        or upper (LSB) half: speech is strongest at 300-800 Hz, next to the suppressed carrier;
  *   SSB  the same, the halves level;
  *   NFM  no steady carrier, 6-15 kHz wide;
- *   WFM  60 kHz or wider;
+ *   WFM  60 kHz or wider; in the FM broadcast band (87.5-108 MHz), 10 kHz or wider with no steady
+ *        carrier (that band has no NFM). There a station's pieces make one row, centred where their
+ *        power centres, on the 50 kHz raster once 60 kHz wide;
+ *   In the airband (117.975-137 MHz) everything narrower than 16 kHz is AM but a steady narrow carrier
+ *        (CAR); a voice's bursts are AM from their first looks (a scan sees them a few times only).
  *   ?    too few looks (6), no fine peak (WIDE and x1 without the bins' positions), or none of these.
  * The steadiness needs the peak to a few Hz: the bins' positions (sigmon_push pos), or columns of
  * 60 Hz or less. Host-tested on synthetic signals; data modes (FT8, RTTY) are not told apart. */
