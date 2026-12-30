@@ -96,6 +96,10 @@ on air. `docs/ROADMAP.md` has the full status.
 - MENU > Spectrum > Sharp (off by default; after ulcaf, issue #29): a look nearer the stock
   firmware's. The trace is 1 px instead of 2, the waterfall is not softened across the
   frequency, and with Auto level the noise is darker and signals reach full colour sooner.
+  Averaging and Sharp work on different axes: Averaging smooths over time (it costs lag:
+  fades and keyed signals smear down the waterfall), and Sharp turns off the smoothing across
+  frequency (that costs width: a carrier spreads over 3 columns). With high Averaging, Sharp
+  keeps close signals apart; with low Averaging, Sharp off hides the grain.
 - MENU > Spectrum > DC reject (on by default) levels the scope at the tuner's frequency
   (the LO): it fills the narrow dip (about +-150 Hz) that the tuner's DC calibration leaves
   there, and removes a noise hump; a signal there still shows. In the 1x to 4x views; the
