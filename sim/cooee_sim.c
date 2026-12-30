@@ -2,13 +2,15 @@
  *
  * Runs the firmware's own UI code (ui/, the ILI9488 driver, the settings and the band
  * plan) in a window, its receive DSP (sim_rx.c) and its decoders (sim_dec.c) on a synthetic
- * band (sim_band.c), an I/Q recording (sim_iqfile.c) or a KiwiSDR (sim_kiwi.c), with the audio
+ * band (sim_band.c), an I/Q recording (sim_iqfile.c), a KiwiSDR (sim_kiwi.c) or an SDRplay RSP2 on
+ * USB (sim_rsp.c), with the audio
  * on the computer's speakers. The mouse is the touch screen, the wheel and the keys are the
  * knobs, as on the browser mirror page. The settings are kept in a file that stands in for
  * the FRAM.
  *
  *   build-sim/cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]
  *                       [--kiwi HOST[:PORT] [--kiwi-pass PW] [--kiwi-gain DB]]
+ *                       [--rsp [--rsp-serial S] [--rsp-ant A|B|HIZ]]
  *                       [--shot FILE.bmp --after MS] [--script FILE]
  *
  * --script runs one command a line, then quits (for screenshots and tests; # starts a comment):
@@ -188,6 +190,7 @@ static void do_action(ui_action_t a)
 }
 
 static sim_kiwi_t *s_kiwi;
+static sim_rsp_t *s_rsp;
 static const char *s_source = "synthetic band";
 static void hw_fill(void)
 {
@@ -197,6 +200,13 @@ static void hw_fill(void)
     for (int i = 0; i < UI_HW_ROWS; ++i) snprintf(HW.line[0][i], sizeof HW.line[0][i], "%s", L0[i]);
     snprintf(HW.line[0][2], sizeof HW.line[0][2], "Antenna  %s", s_source);
     if (s_kiwi) { char st[64]; sim_kiwi_state(s_kiwi, st, sizeof st); snprintf(HW.line[0][5], sizeof HW.line[0][5], "Kiwi %.20s", st); }
+    if (s_rsp) {
+        char st[64]; uint32_t un, dr, ov; sim_rsp_state(s_rsp, st, sizeof st); sim_rsp_counts(s_rsp, &un, &dr, &ov);
+        char l6[64]; snprintf(l6, sizeof l6, "RSP2 gaps %lu, ovld %lu", (unsigned long)un, (unsigned long)ov);
+        char *c = strchr(st, ','); if (c) *c = 0;       /* the rate, or the state */
+        snprintf(HW.line[0][5], sizeof HW.line[0][5], "RSP2 %.20s", st);
+        snprintf(HW.line[0][6], sizeof HW.line[0][6], "%.25s", l6);
+    }
     snprintf(HW.line[1][0], sizeof HW.line[1][0], "Uptime   %lu s", (unsigned long)(ST.now_ms / 1000u));
 }
 
@@ -226,6 +236,7 @@ static void usage(void)
 {
     fprintf(stderr, "usage: cooee-sim [--scale N] [--fram FILE] [--mute] [--iq FILE.wav [--iq-hz HZ] [--iq-gain DB]]\n"
                     "                 [--kiwi HOST[:PORT] [--kiwi-pass PW] [--kiwi-gain DB]]\n"
+                    "                 [--rsp [--rsp-serial S] [--rsp-ant A|B|HIZ]]\n"
                     "                 [--shot FILE.bmp --after MS] [--script FILE]\n");
     exit(2);
 }
@@ -294,6 +305,7 @@ int main(int argc, char **argv)
     int scale = 2; const char *fram = NULL, *shot = NULL, *iq = NULL; long after = -1; bool mute = false;
     uint32_t iq_hz = 0; float iq_gain_db = 0;
     const char *kiwi = NULL, *kiwi_pass = ""; int kiwi_gain = -1;
+    bool rsp = false; const char *rsp_serial = NULL; sim_rsp_ant_t rsp_ant = SIM_RSP_ANT_A;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--fram") && i + 1 < argc) fram = argv[++i];
@@ -306,12 +318,18 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--kiwi") && i + 1 < argc) kiwi = argv[++i];
         else if (!strcmp(argv[i], "--kiwi-pass") && i + 1 < argc) kiwi_pass = argv[++i];
         else if (!strcmp(argv[i], "--kiwi-gain") && i + 1 < argc) kiwi_gain = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--rsp")) rsp = true;
+        else if (!strcmp(argv[i], "--rsp-serial") && i + 1 < argc) { rsp = true; rsp_serial = argv[++i]; }
+        else if (!strcmp(argv[i], "--rsp-ant") && i + 1 < argc) {
+            rsp = true;
+            if (!sim_rsp_parse_ant(argv[++i], &rsp_ant)) { fprintf(stderr, "cooee-sim: --rsp-ant %s: give A, B or HIZ\n", argv[i]); return 2; }
+        }
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) {
             if (!(s_script = fopen(argv[++i], "r"))) { fprintf(stderr, "cooee-sim: %s: %s\n", argv[i], strerror(errno)); return 2; }
         }
         else usage();
     }
-    if (scale < 1 || scale > 6 || (shot && after < 0) || (iq && kiwi)) usage();
+    if (scale < 1 || scale > 6 || (shot && after < 0) || (iq && kiwi) || (rsp && (iq || kiwi))) usage();
 
     sim_rx_init();
     utc_init(utc_ms());                                  /* the radio's clock, from the computer's */
@@ -322,6 +340,12 @@ int main(int argc, char **argv)
         if (!(s_kiwi = sim_kiwi_open(host, port, kiwi_pass, kiwi_gain, err, sizeof err))) { fprintf(stderr, "cooee-sim: %s\n", err); return 2; }
         sim_rx_use_kiwi(s_kiwi, powf(10.0f, iq_gain_db / 20.0f));
         s_source = "KiwiSDR";
+    }
+    if (rsp) {
+        char err[300];
+        if (!(s_rsp = sim_rsp_open(rsp_serial, rsp_ant, 7074000u, err, sizeof err))) { fprintf(stderr, "cooee-sim: --rsp: %s\n", err); return 2; }
+        sim_rx_use_rsp(s_rsp, powf(10.0f, iq_gain_db / 20.0f));
+        s_source = rsp_ant == SIM_RSP_ANT_B ? "RSP2, B" : rsp_ant == SIM_RSP_ANT_HIZ ? "RSP2, Hi-Z" : "RSP2, A";
     }
     if (iq) {
         char err[300];
@@ -395,7 +419,7 @@ int main(int argc, char **argv)
     uint64_t frames_done = 0;
     bool hw_shown = false; uint32_t hw_at = 0;
     uint32_t tick_acc = 0;                               /* frames toward the next 1 ms of the radio's clock */
-    char kiwi_said[96] = "";
+    char kiwi_said[96] = "", rsp_said[96] = "";
     while (!quit) {
         sim_ui_lock();                                   /* the decoders wait while the loop uses the UI */
         const uint32_t now = SDL_GetTicks() - t0 + 1;
@@ -476,6 +500,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 40; ++k) {
             if (audio ? SDL_GetQueuedAudioSize(audio) >= 16000u * 8u * 15u / 100u
                       : frames_done >= (uint64_t)(now - 1) * 160u) break;
+            if (s_rsp && sim_rsp_waiting(s_rsp, SIM_RX_FRAMES)) break;   /* an RSP2: a block when it has sent one */
             static float l[SIM_RX_AUDIO_MAX], r[SIM_RX_AUDIO_MAX], lr[2 * SIM_RX_AUDIO_MAX];
             const size_t n = sim_rx_block(&S, t_start + (double)frames_done / 160000.0, l, r);
             frames_done += SIM_RX_FRAMES;
@@ -515,6 +540,14 @@ int main(int argc, char **argv)
                     if (!sim_kiwi_ok(s_kiwi)) { char l[64]; snprintf(l, sizeof l, "KiwiSDR: %.50s", st); ui_decode_line(l); }
                 }
             }
+            if (s_rsp && !sim_rsp_ok(s_rsp)) {           /* say when the RSP2 stops (overloads: HW Status and at the end) */
+                char st[96]; sim_rsp_state(s_rsp, st, sizeof st);
+                if (strcmp(st, rsp_said)) {
+                    snprintf(rsp_said, sizeof rsp_said, "%s", st);
+                    printf("RSP2: %s\n", st);
+                    char l[64]; snprintf(l, sizeof l, "RSP2: %.50s", st); ui_decode_line(l);
+                }
+            }
         }
         {   /* HARD > HW Status */
             const bool sh = ui_hw_shown();
@@ -541,6 +574,12 @@ int main(int argc, char **argv)
     }
     sim_dec_stop();
     sim_kiwi_close(s_kiwi);
+    if (s_rsp) {
+        uint32_t un, dr, ov; sim_rsp_counts(s_rsp, &un, &dr, &ov);
+        char st[96]; sim_rsp_state(s_rsp, st, sizeof st);
+        printf("RSP2: %s; %lu gaps, %lu frames dropped for lag, %lu overloads\n", st, (unsigned long)un, (unsigned long)dr, (unsigned long)ov);
+        sim_rsp_close(s_rsp);
+    }
     if (memcmp(&S, &S_saved, sizeof S)) save_settings("quit");
     if (audio) SDL_CloseAudioDevice(audio);
     SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();

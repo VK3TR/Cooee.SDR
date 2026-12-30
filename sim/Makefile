@@ -29,12 +29,19 @@ GC_LD   = -Wl,-dead_strip
 else
 GC_LD   = -Wl,--gc-sections
 endif
-SIM_SRC = cooee_sim.c sim_radio.c sim_band.c sim_iqfile.c sim_rx.c sim_dec.c sim_kiwi.c sim_mon.c
+SIM_SRC = cooee_sim.c sim_radio.c sim_band.c sim_iqfile.c sim_rx.c sim_dec.c sim_kiwi.c sim_mon.c sim_rsp.c sim_rsp_api.c
+# an SDRplay RSP2 (--rsp) where the SDRplay API's headers are installed; the library loads at run
+# time (dlopen), so the simulator starts without it. RSP=0 builds without it.
+RSP_H  := $(firstword $(wildcard /usr/local/include/sdrplay_api.h /usr/include/sdrplay_api.h))
+ifneq ($(and $(RSP_H),$(filter-out 0,$(RSP))$(if $(RSP),,1)),)
+RSP_CF  = -DSIM_RSP_API=1 -I$(dir $(RSP_H))
+RSP_LD  = -ldl
+endif
 SRC     = $(SIM_SRC) $(UI_SRC) $(DSP_SRC) $(DEC_SRC) $(C2_SRC)
 OBJ     = $(patsubst %.c,$(OUT)/obj/%.o,$(subst ../,,$(SRC)))
 
 $(OUT)/cooee-sim: $(OBJ)
-	$(CC) $(OBJ) $(SDL_LD) $(GC_LD) -lm -lpthread -o $@
+	$(CC) $(OBJ) $(SDL_LD) $(GC_LD) -lm -lpthread $(RSP_LD) -o $@
 $(OUT)/obj/%.o: %.c $(wildcard *.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(SDL_CF) -MMD -MP -c $< -o $@
@@ -43,6 +50,7 @@ $(OUT)/obj/%.o: ../%.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 $(OUT)/obj/third_party/codec2/%.o: CFLAGS += -D__EMBEDDED__ $(C2_DEFS) -I$(C2) -I$(FT8)/fft -w
 $(OUT)/obj/decoders/m17_voice.o: CFLAGS += $(C2_DEFS) -I$(C2)
+$(OUT)/obj/sim_rsp_api.o: CFLAGS += $(RSP_CF)
 -include $(OBJ:.o=.d)
 $(OUT):
 	mkdir -p $@

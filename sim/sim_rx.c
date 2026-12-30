@@ -38,6 +38,7 @@ static uint32_t s_clips;
 static uint32_t s_now_ms;                /* the status calls' clock, 250 ms steps */
 static sim_iqfile_t *s_file; static uint32_t s_file_hz; static float s_file_gain = 1.0f;
 static sim_kiwi_t *s_kiwi; static uint32_t s_kiwi_hz;
+static sim_rsp_t *s_rsp;
 
 /* ---- as app/main.c ---- */
 static bool rf_agc_on(const settings_t *s) { return s->rf_gain >= RF_GAIN_AGC; }
@@ -97,6 +98,7 @@ void sim_rx_init(void)
 void sim_rx_use_file(sim_iqfile_t *f, uint32_t centre_hz, float gain) { s_file = f; s_file_hz = centre_hz; s_file_gain = gain; }
 bool sim_rx_file(void) { return s_file != NULL; }
 void sim_rx_use_kiwi(sim_kiwi_t *k, float gain) { s_kiwi = k; s_kiwi_hz = 0; s_file_gain = gain; }
+void sim_rx_use_rsp(sim_rsp_t *r, float gain) { s_rsp = r; s_file_gain = gain; }
 uint32_t sim_rx_lo(const settings_t *s)
 {
     return s_kiwi ? s_kiwi_hz : s_file ? s_file_hz : sim_default_lo(s);
@@ -116,6 +118,14 @@ static void kiwi_follow(const settings_t *s)
     s_kiwi_hz = (uint32_t)llround(0.5 * (a + b));
     sim_kiwi_tune(s_kiwi, s_kiwi_hz);
 }
+/* the RSP2 where the radio's tuner would be, with the firmware's gains: the IF gain (RF GAIN, the
+ * RF AGC, the overload back-off), and the LNA, mixer and attenuator reductions as one LNA state */
+static void rsp_follow(const settings_t *s)
+{
+    sim_rsp_tune(s_rsp, sim_default_lo(s));
+    const float reduce = (lna_on(s, s->freq_hz) ? lna_gr_db(s->freq_hz) : 0.0f) + (s->mix_gr ? 19.0f : 0.0f) + (float)s->att_db;
+    sim_rsp_gain(s_rsp, eff_gain(s), reduce, s->freq_hz);
+}
 float sim_rx_dbfs_per_dbm(const settings_t *s) { return front_gain_db(s) + SMETER_CAL_DB - (float)s->att_db; }
 float sim_rx_dbfs_per_dbm_at(const settings_t *s, uint32_t hz) { return front_gain_at(s, hz) + SMETER_CAL_DB - (float)s->att_db; }
 
@@ -126,13 +136,15 @@ void sim_rx_mute(bool on) { s_mute = on; }
 
 /* one block at lo_hz for a scan step (or a wide-view segment): the synthetic band anywhere; a
  * recording or a Kiwi only within its own band, faint noise elsewhere */
-void sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg)
+bool sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg)
 {
+    if (s_rsp) return sim_rsp_hop(s_rsp, lo_hz, s_file_gain, seg, SPEC_FFT_N);   /* the tuner hops, as the radio's */
     if (s_file || s_kiwi) {
         const double home = sim_rx_lo(s);
         for (int i = 0; i < 2 * SPEC_FFT_N; ++i) seg[i] = (int16_t)((i * 7919) % 3 - 1);
         if (fabs((double)lo_hz - home) < 80000.0) memcpy(seg, s_snap, 2 * SPEC_FFT_N * sizeof *seg);
     } else sim_band_iq((double)lo_hz, t_s, sim_rx_dbfs_per_dbm_at(s, lo_hz), seg, SPEC_FFT_N, true);
+    return true;
 }
 
 void sim_rx_apply(const settings_t *s, const settings_t *p)
@@ -146,12 +158,13 @@ void sim_rx_apply(const settings_t *s, const settings_t *p)
     }
     if (CH(rf_gain)) { s_backoff_db = 0; if (rf_agc_on(s)) rf_agc_init(&s_rfagc, p && p->rf_gain < RF_GAIN_AGC ? p->rf_gain : 40); }
     if (s_kiwi) kiwi_follow(s);
+    if (s_rsp) rsp_follow(s);
     const uint32_t lo = sim_rx_lo(s);
     const float shift = (float)((int64_t)s->freq_hz - (int64_t)lo);
     rx_set_shift(&s_rx, shift);
     sonde_iq_set_shift(&s_siq, shift);
     nb_set_shift(&s_nb, shift);
-    if (p && !s_file && !s_kiwi) {                                  /* a jump: the band's signals start afresh */
+    if (p && !s_file && !s_kiwi && !s_rsp) {                                  /* a jump: the band's signals start afresh */
         const uint32_t plo = sim_default_lo(p);
         if ((lo > plo ? lo - plo : plo - lo) > 80000u) { sim_band_reset(); rf_agc_retune(&s_rfagc); }
     }
@@ -170,7 +183,12 @@ const int16_t *sim_rx_iq(void) { return s_iq; }
 
 static void source_block(const settings_t *s, double t_s, int16_t *lr, size_t frames)
 {
-    if (s_kiwi) sim_kiwi_read(s_kiwi, s_file_gain, lr, frames);
+    if (s_rsp) {
+        rsp_follow(s);                                   /* the gains as the RF AGC or the back-off left them */
+        sim_rsp_read(s_rsp, s_file_gain, lr, frames);
+        for (size_t i = 0; i < 2 * frames; ++i) s_clips += lr[i] >= 32000 || lr[i] <= -32000;   /* overload protection */
+    }
+    else if (s_kiwi) sim_kiwi_read(s_kiwi, s_file_gain, lr, frames);
     else if (s_file) sim_iqfile_read(s_file, s_file_gain, lr, frames);
     else s_clips += sim_band_iq((double)sim_rx_lo(s), t_s, sim_rx_dbfs_per_dbm(s), lr, frames, false);
 }
@@ -248,9 +266,24 @@ bool sim_rx_columns(const settings_t *s, spec_t *sp, const ui_status_t *st, doub
         for (int k = 0; k < n; ++k) {
             /* as app/main.c wide_start(): a segment's LO not below 38 kHz, the FFT told the LO used */
             const uint32_t seg_lo = tuner_seg_lo_hz(home, spec_fft_wide_seg_hz(k, n));
+            if (s_rsp) continue;                         /* below: one segment a frame */
             if (s_file || s_kiwi) sim_rx_scan_iq(s, seg_lo, t_s, seg);
             else sim_band_iq((double)seg_lo, t_s, sim_rx_dbfs_per_dbm(s), seg, SPEC_FFT_N, true);
             spec_fft_columns_wide(seg, SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)((int64_t)seg_lo - home), cols);
+        }
+        if (s_rsp) {   /* the RSP2 hops: each frame redraws the segments whose blocks have come, the rest are kept */
+            static float keep[SPEC_COLS]; static int k; static uint32_t was_home; static int was_n;
+            if (home != was_home || n != was_n) {
+                was_home = home; was_n = n; k = 0;
+                for (int i = 0; i < SPEC_COLS; ++i) keep[i] = SPEC_NO_DATA_DB;
+            }
+            for (int tries = 0; tries < n; ++tries) {
+                const uint32_t seg_lo = tuner_seg_lo_hz(home, spec_fft_wide_seg_hz(k, n));
+                if (!sim_rx_scan_iq(s, seg_lo, t_s, seg)) break;                 /* retuning: next frame */
+                spec_fft_columns_wide(seg, SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)((int64_t)seg_lo - home), keep);
+                k = (k + 1) % n;
+            }
+            memcpy(cols, keep, sizeof keep);
         }
     } else if (zoom_narrow(s->zoom)) {
         const uint32_t end = atomic_load_explicit(&s_siq.head, memory_order_acquire);
@@ -274,7 +307,8 @@ void sim_rx_status(const settings_t *s, ui_status_t *st)
     const float lvl = rx_take_level_db(&s_rx);
     s_level_dbfs = lvl;
     if (s_kiwi) st->smeter_dbm = sim_kiwi_rssi_dbm(s_kiwi);          /* the Kiwi's own S-meter */
-    else if (!zoom_wide(s->zoom)) st->smeter_dbm = lvl - front_gain_db(s) - SMETER_CAL_DB;   /* wide: held */
+    else if (!zoom_wide(s->zoom) && (!s_rsp || sim_rsp_live(s_rsp)))     /* wide, or the RSP2 hopped away: held */
+        st->smeter_dbm = lvl - front_gain_db(s) - SMETER_CAL_DB;
     st->agc_gain_db = audio_proc_agc_db(&s_ap);
     st->squelch_open = audio_proc_open(&s_ap);
     st->stereo = s->mode == DM_WFM && rx_stereo_pilot(&s_rx);

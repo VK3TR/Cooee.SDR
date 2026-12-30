@@ -16,6 +16,7 @@
 #include "ui.h"
 #include "sim_iqfile.h"
 #include "sim_kiwi.h"
+#include "sim_rsp.h"
 
 #define SIM_RX_FRAMES 2048u             /* one SAI block (hal/hal.h SAI_FRAMES): 12.8 ms */
 #define SIM_RX_AUDIO_MAX 256            /* audio samples a block gives at most (16 kHz) */
@@ -27,6 +28,9 @@ bool sim_rx_file(void);
 /* a KiwiSDR instead: it is retuned to keep the passband inside its ~12 kHz stream; the S-meter
  * shows the Kiwi's own */
 void sim_rx_use_kiwi(sim_kiwi_t *k, float gain);
+/* an SDRplay RSP2 instead: tuned to the LO the firmware chooses, hopped for scan steps and
+ * wide-view segments; its gains follow the firmware's (sim_rsp.h) */
+void sim_rx_use_rsp(sim_rsp_t *r, float gain);
 /* the tuner's LO for these settings (the dial minus the IF shift, or the recording's centre) */
 uint32_t sim_rx_lo(const settings_t *s);
 
@@ -48,8 +52,8 @@ const int16_t *sim_rx_iq(void);
 bool sim_rx_columns(const settings_t *s, spec_t *sp, const ui_status_t *st, double t_s, float *cols, int8_t *pos);
 
 /* a scan step's (or a wide-view segment's) block at lo_hz: the synthetic band anywhere, a recording
- * or a Kiwi only in its own band */
-void sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg);
+ * or a Kiwi only in its own band. An RSP2 retunes first: false until its block has come (call again) */
+bool sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg);
 /* dBm to dBFS with the front end set for hz (the LNA's reduction depends on it) */
 float sim_rx_dbfs_per_dbm_at(const settings_t *s, uint32_t hz);
 /* the receiver's audio off (a scan sweeps) */

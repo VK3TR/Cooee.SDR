@@ -17,7 +17,7 @@ and decoders as a desktop program. It runs the firmware's own code:
   with no spectrum and no sound, LISTEN and RESUME as on the radio. SPUR keeps the rows shown
   as spurs in the settings file, in the band plan's area as on the radio (`sim/sim_mon.c`).
 
-The I/Q comes from a synthetic band, a recording or a KiwiSDR. The audio plays on the
+The I/Q comes from a synthetic band, a recording, a KiwiSDR or an SDRplay RSP2. The audio plays on the
 computer's speakers. The radio's clock starts from the computer's clock and then runs
 with the samples, as on the radio; the FT8 time sync can correct it.
 
@@ -96,6 +96,49 @@ What to expect:
 - The Kiwi's user list shows the simulator as `cooee-sim`. Nothing about you is sent.
 - A public Kiwi limits how long you stay and how many listen. If it ends the session, or
   all its channels are busy, the text area and the terminal say so.
+
+## An SDRplay RSP2
+
+```bash
+build-sim/cooee-sim --rsp
+```
+
+An SDRplay RSP2 on USB becomes the simulator's tuner. Its I/Q goes to the firmware's DSP at
+160 kHz, the radio's own rate: the RSP2 runs at 2.56 MS/s, and the SDRplay API decimates by
+16. The simulator tunes it where the radio tunes its own tuner, 12 kHz from the dial at x1.
+For each scan step and wide-view segment it retunes it, as the radio does. So the receiver,
+every view, the decoders, the monitor and its scan all run on a real antenna, from 10 kHz to
+2 GHz.
+
+- You need the SDRplay API, version 3, from SDRplay's web site: its library, its headers and
+  its service (`sdrplay_apiService`). `make sim` builds the RSP2 code only when it finds the
+  headers (`/usr/local/include/sdrplay_api.h`). The library loads when the simulator starts
+  with `--rsp`, so a simulator built here also runs without it. `make sim RSP=0` leaves the
+  RSP2 out. The API is SDRplay's own software: none of it is in this repository.
+- `--rsp-ant A|B|HIZ`: antenna A (the default), B, or the Hi-Z port (for HF below 30 MHz).
+- `--rsp-serial S`: an RSP2 with this serial number, when more than one is connected. Only
+  the RSP2 is supported. Other RSP models are refused, because their gain tables differ.
+- `--iq-gain DB` scales the stream before the receiver.
+- Close other programs that use the RSP2 first (SDRuno, SDR++, SDR Connect and others).
+
+What to expect:
+
+- RF GAIN works as on the radio. The firmware's IF gain (and its RF AGC and overload
+  back-off) sets the RSP2's IF gain reduction to 59 − gain dB. The API allows 20–59 dB, so
+  the RSP2 gives at most 39 dB of IF gain. The LNA, mixer and attenuator settings select
+  the nearest RSP2 LNA state.
+- The S-meter and the panorama keep the radio's calibration, so on the RSP2 they read only
+  roughly right.
+- A retune takes about 40 ms (measured: the API's "retuned" flag, on a Linux PC). A
+  monitor scan step takes about 55-60 ms, so 17 steps take 0.9-1.0 s. The wide view redraws
+  one segment each frame (10 a second): 0.4 s for the 480 kHz view, 0.8 s for 960 kHz.
+  While the tuner is away the sound and the decoders get silence, and the S-meter holds.
+- The RSP2 sets the receiver's pace. A gap in its stream gives a short silence. The
+  terminal prints the gaps, the frames dropped for lag and the overloads when you quit.
+  HARD > HW Status shows the RSP2's state, its retune time and the counts.
+- Tested with an RSP2 (API 3.07) on a VHF/UHF antenna, from the simulator: WFM at
+  101.9 MHz in stereo with RDS, the wide view, and a monitor scan of 100.9-102.9 MHz, with
+  no gaps in 30 s of FM. A 60 s FT8 run on 40 m gave 7 decodes on that antenna.
 
 ## What it does not do
 
@@ -195,6 +238,12 @@ In `make test`:
   FT8 message of two slots on 20 m is read back and nothing else; the WSPR signals above
   -26 dB SNR in one slot on 30 m are read back (17 of 17 FT8 and 6 of 6 WSPR when this
   was written); the RTTY and CW decoders copy their stations' calls.
+- `host/test_sim_rsp.c`: the RSP2 source, with a stand-in for the SDRplay API that
+  sends a carrier and acts on each retune one block later, as the API does. It checks the
+  buffer, I and Q the right way round, retunes (one in flight at a time), hops, the
+  tuner's return after a hop, the 0.2 s retune timeout, lag and gaps, the gain mapping and
+  an unplugged device. On top of it, it checks the receiver, the panorama, the wide view,
+  a monitor scan that lists the carrier, and the S-meter holding while the tuner is away.
 - `host/test_sim_kiwi.c`: the KiwiSDR client against a stand-in Kiwi on 127.0.0.1. It
   checks the login, the IQ request and a retune, the S-meter, and a tone 1 kHz above the
   Kiwi's centre that must come out 1 kHz above the LO (I and Q the right way round).

@@ -93,7 +93,7 @@ void sim_mon_scan_work(const settings_t *s, uint32_t now_ms, double t_s)
         if (s_scan.next >= steps) s_scan.next = 0;
         uint32_t lo = scan_step_hz(s_scan.next);
         if (lo < SET_LO_MIN_HZ) lo = SET_LO_MIN_HZ;
-        sim_rx_scan_iq(s, lo, t_s, seg);
+        if (!sim_rx_scan_iq(s, lo, t_s, seg)) break;            /* an RSP2 still retuning: this step later */
         spec_fft_dc_reject(!s->dc_show);
         spec_fft_columns(seg, 0, 0, 1, 0.0f, c);
         spec_fft_peak_pos(1, 0.0f, pos);                        /* the monitor: carriers to a few Hz */
