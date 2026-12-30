@@ -53,6 +53,8 @@ const char CONSOLE_HELP[] =
     "  save          save the settings to FRAM now\r\n"
     "  fram ADDR     hex dump of 32 FRAM bytes (read only)\r\n"
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
+    "  heap          the heap's blocks in address order, used or free (FT8 needs\r\n"
+    "                ~328 KB in one piece)\r\n"
     "  mon [on|off|clear]  signal monitor (DECODE > MONITOR): list its table, or\r\n"
     "                start, stop or clear it\r\n"
     "  scan [A B|off|listen|resume]  monitor scan: state; sweep A..B kHz (at\r\n"
@@ -250,6 +252,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "framscan")) return CMD_FRAMSCAN;
         if (eq(w, "mon")) { c->arg = 0; return CMD_MON; }
         if (eq(w, "scan")) { c->arg = 0; return CMD_SCAN; }
+        if (eq(w, "heap")) return CMD_HEAP;
         if (eq(w, "usbaudio")) return CMD_USBAUDIO;
     }
     static const struct { const char *name; cmd_t cmd; int32_t lo, hi; bool onoff; } T[] = {

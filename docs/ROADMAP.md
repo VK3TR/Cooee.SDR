@@ -274,6 +274,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   scanned. Known limit: a sharp
   step in the noise floor inside one 120 kHz step gives that step false rows (one floor a
   step).
+- ⏳ (freertos-port) FT8 after the monitor, a scan or the wide view: newlib-nano's malloc never
+  grows the free chunk at the top of the heap, so after a feature had grown the heap and freed it,
+  FT8's ~328 KB did not fit (on the radio: 81,784 bytes free on top + 259,956 unclaimed, "FT8 start
+  failed (heap)"). start_decoder now gives the top chunk back first (heap_trim); console `heap`
+  lists the blocks. On the radio: the same sequence from a fresh heap, FT8 started and decoded.
 - ⏳ (freertos-port) Monitor: frequency from the FFT bins, and a mode for each row. A column is the
   strongest of ~5 bins, and a parabola through the columns put carriers 100-200 Hz off (VK3TR:
   a 1026 kHz MW carrier read off frequency); spec_fft_peak_pos gives each column's peak bin,

@@ -76,6 +76,13 @@ int64_t  rtc_steps_ms(void);
 bool     fault_last_crashed(void);         /* after fault_report(): last reset was a fault or the watchdog */
 const char *fault_report(void);             /* last reset cause / recorded fault; clears it */
 unsigned long heap_unclaimed(void);          /* heap above the current break (syscalls.c) */
+/* the heap's blocks in address order (newlib-nano's chunks, a snapshot under the malloc lock):
+ * offset from _heap_start, size with its header, used; returns how many (at most max), -1 if the
+ * chain is broken */
+typedef struct { uint32_t off, size; uint8_t used; } heap_chunk_t;
+int heap_chunks(heap_chunk_t *out, int max);
+/* the free chunk at the top of the heap (if any) back above the break; returns its bytes */
+unsigned long heap_trim(void);
 void     wdg_start(void);                   /* IWDG ~8 s */
 void     wdg_kick(void);
 void     stack_paint(void);

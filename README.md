@@ -284,7 +284,7 @@ Bureau of Meteorology's current schedule.
 
 ### USB
 - **Console:** the serial port shows a log, and you can type commands such as
-  `status`, `tune`, `mode`, `dec`, `mem`, `mon`, `scan`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
+  `status`, `tune`, `mode`, `dec`, `mem`, `mon`, `scan`, `heap`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
   the full list.
 - **CAT control:** a second serial port emulates a Kenwood TS-480 and replies as stock
   does. It works with logging and digital-mode programs.

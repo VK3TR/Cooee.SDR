@@ -2269,6 +2269,7 @@ static void start_decoder(int dec)
     free(s_rtty); s_rtty = NULL;
     free(s_ncdxf); s_ncdxf = NULL;
     dec_scratch_clear();                             /* FT8/FT4 and WSPR share it: all stopped above */
+    heap_trim();                                     /* a freed top (monitor, scan, wide view) back to the unclaimed space */
     ui_spot_store(false);                            /* the map's spots: opened after the decoder, below */
     s_st.decoder_busy = false;
     s_st.dec_info[0] = 0;
@@ -2974,6 +2975,22 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("bank 2: WPSN 0x%08lx (nWRP bits 0x%02lx: 0 = sector protected), PRAR 0x%08lx, SCAR 0x%08lx, SR 0x%08lx, CR 0x%08lx\n",
                    (unsigned long)FLASH->WPSN_CUR2, (unsigned long)(FLASH->WPSN_CUR2 & 0xFF), (unsigned long)FLASH->PRAR_CUR2,
                    (unsigned long)FLASH->SCAR_CUR2, (unsigned long)FLASH->SR2, (unsigned long)FLASH->CR2);
+        rtt_printf("> ");
+        return; }
+    case CMD_HEAP: {                           /* the heap's blocks: why a big decoder found no room */
+        __attribute__((section(".d2_ram"))) static heap_chunk_t hc[96];
+        const int n = heap_chunks(hc, 96);
+        if (n < 0) { rtt_printf("heap: the chunk chain is broken\n> "); return; }
+        uint32_t big = 0;
+        for (int i = 0; i < n; ++i) if (!hc[i].used && hc[i].size > big) big = hc[i].size;
+        if (n && !hc[n - 1].used) big = hc[n - 1].size + (uint32_t)heap_unclaimed() > big ? hc[n - 1].size + (uint32_t)heap_unclaimed() : big;
+        else if ((uint32_t)heap_unclaimed() > big) big = (uint32_t)heap_unclaimed();
+        rtt_printf("heap: %d blocks, %lu bytes never claimed; largest free piece %lu bytes (with the unclaimed top)\n",
+                   n, (unsigned long)heap_unclaimed(), (unsigned long)big);
+        for (int i = 0; i < n; ++i) {
+            rtt_printf("  +%6lu %6lu %s\n", (unsigned long)hc[i].off, (unsigned long)hc[i].size, hc[i].used ? "used" : "free");
+            if (i % 40 == 39) board_delay_ms(20);
+        }
         rtt_printf("> ");
         return; }
     case CMD_MON: {                            /* the signal monitor (ui/sigmon.c) */

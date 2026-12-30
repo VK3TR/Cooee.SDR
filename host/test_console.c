@@ -96,6 +96,7 @@ int main(void)
     CHECK(feed(&c, "mon clear\r") == CMD_MON && c.arg == 3, "mon clear");
     CHECK(feed(&c, "mon x\r") == CMD_BADARG, "mon: bad word");
     CHECK(feed(&c, "scan\r") == CMD_SCAN && c.arg == 0, "scan: state");
+    CHECK(feed(&c, "heap\r") == CMD_HEAP, "heap");
     CHECK(feed(&c, "scan off\r") == CMD_SCAN && c.arg == 1, "scan off");
     CHECK(feed(&c, "scan listen\r") == CMD_SCAN && c.arg == 2, "scan listen");
     CHECK(feed(&c, "scan resume\r") == CMD_SCAN && c.arg == 3, "scan resume");
