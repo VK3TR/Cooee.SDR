@@ -106,6 +106,7 @@ void settings_defaults(settings_t *s)
     s->rtty_baud_i = 3; s->rtty_shift_i = 5; s->rtty_rev = 2;   /* Auto: found from the signal */
     s->am_bc = 1; s->am_alt_lo = AM_HAM_LO; s->am_alt_hi = AM_HAM_HI;   /* broadcast active */
     s->am_fixed = 1;
+    s->touch_off = 0;
     settings_mem_page(s, SET_MEM_NAVTEX, DEC_NAVTEX);
     settings_mem_page(s, SET_MEM_WEFAX, DEC_WEFAX);
 }
@@ -235,6 +236,7 @@ void settings_sanitize(settings_t *s)
     CLAMP(s->rtty_baud_i, 0, 3); CLAMP(s->rtty_shift_i, 0, 5); CLAMP(s->rtty_rev, 0, 2);
     s->mycall[sizeof s->mycall - 1] = 0;
     s->qth[sizeof s->qth - 1] = 0;
+    s->touch_off &= 1;
     for (unsigned i = 0; i < SET_NMEM; ++i) {
         mem_cell_t *c = settings_mem(s, i);
         c->used &= 1;

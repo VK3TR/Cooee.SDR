@@ -98,9 +98,6 @@ static int    s_clock_f;                     /* CLOCK screen: the field the knob
 static int    s_grid[6];                     /* GRID screen: locator characters as indexes (A-R A-R 0-9 0-9 a-x a-x) */
 static int    s_grid_f;                      /* GRID screen: the field the knobs set */
 static bool   s_haptic;                      /* a tap hit a button (ui_take_haptic) */
-/* Touch off (volume-knob press): the panel's touches are ignored, the screen stays on (a
- * pocket or a bag). Not saved: every power-on starts with touch on. */
-static bool   s_touch_off;
 
 /* touch / long press */
 static bool     s_down;
@@ -2268,7 +2265,7 @@ static void draw_chips(void)
     if (s_mon_on) sigmon_count(&s_mon, mon_now(), &mon_live);
     snprintf(t[CH_MON], 16, "%s %d", s_scan == UI_SCAN_RUN ? "SCAN" : "MON", mon_live);
     show[CH_MODE] = show[CH_FLT] = show[CH_AGC] = true;
-    show[CH_TOUCH] = s_touch_off; show[CH_OUT] = S->out != OUT_SPK;
+    show[CH_TOUCH] = S->touch_off; show[CH_OUT] = S->out != OUT_SPK;
     show[CH_NB] = S->nb_on; show[CH_SQL] = S->sql_on; show[CH_NOTCH] = S->notch_on;
     show[CH_PRE] = S->preamp; show[CH_ANT] = S->ant_hiz; show[CH_ATT] = S->att_db > 0;
     show[CH_MON] = s_mon_on;
@@ -3035,7 +3032,7 @@ static ui_action_t tap_chip(int x)
         case CH_MODE: go(V_MODE); break;
         case CH_FLT:  go(V_FILTER); break;
         case CH_AGC:  S->agc_mode = (uint8_t)((S->agc_mode + 1) % AGC_COUNT); break;
-        case CH_TOUCH: s_touch_off = false; break;                    /* from the web page: touch on */
+        case CH_TOUCH: S->touch_off = false; break;                    /* from the web page: touch on */
         case CH_OUT:  S->out = OUT_SPK; break;
         case CH_NB:   S->nb_on = 0; break;
         case CH_SQL:  S->sql_on = 0; break;
@@ -3479,7 +3476,7 @@ ui_action_t ui_touch(int x, int y, bool down)
 void ui_tick(void) {}
 
 bool ui_take_haptic(void) { bool h = s_haptic; s_haptic = false; return h; }
-bool ui_touch_off(void) { return s_touch_off; }
+bool ui_touch_off(void) { return S->touch_off; }
 
 static void tune(int dt)
 {
@@ -3638,7 +3635,7 @@ ui_action_t ui_knob_button(int knob, ui_btn_t ev)
             S->mode = S->mode == DM_AM ? DM_USB : S->mode == DM_USB ? DM_LSB : DM_AM;
         }
     } else if (knob == 2) {
-        if (ev == UIB_SHORT) { s_touch_off = !s_touch_off; s_down = false; }   /* touch panel off / on, screen on; a held press ends */
+        if (ev == UIB_SHORT) { S->touch_off = !S->touch_off; s_down = false; }   /* touch panel off / on, screen on; a held press ends */
         else if (ev == UIB_LONG) S->out = (uint8_t)((S->out + 1) % 3);   /* SPK -> BOTH -> HP -> SPK */
     }
     return a;

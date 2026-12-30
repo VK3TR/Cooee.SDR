@@ -212,6 +212,8 @@ typedef struct {
      * wide span. 1 = on, nearer the stock 1.10d look: no softening, a 1 px trace, harder colours
      * (values from ulcaf, issue #29). Fills the record's last padding byte: still 924 bytes. */
     uint8_t  spec_sharp;
+    /* Touch deactivation flag */
+    uint8_t  touch_off;
 } settings_t;
 #define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };

@@ -269,6 +269,9 @@ static struct {
 } s_scan;
 static bool s_mon_rows;          /* the monitor holds its rows (8 KB of heap): the decoders are off */
 
+static volatile uint16_t s_emi_req;
+static uint8_t s_emi;
+
 static void wide_cancel(void)
 {
     __disable_irq();
@@ -2440,6 +2443,7 @@ static void apply_settings(void)
     else if (CH(zoom) && (zoom_wide(s_set.zoom) || zoom_wide(s_hw.zoom))) start_decoder(dec_run());   /* wide on / off */
     if (CH(zoom) && zoom_wide(s_set.zoom)) wide_mem(true);   /* after the decoder has stopped */
     if (CH(zoom)) { pan_lock(); spec_fft_dc_relearn(); pan_unlock(); }
+    if (CH(touch_off)) s_emi_req = 0x100 | (s_set.touch_off & 1u);
     if (CH(wfm_stereo)) rx_locked(rx_set_stereo, s_set.wfm_stereo);
     if (CH(notch_on) || CH(notch_hz)) {
         NVIC_DisableIRQ(DMA2_Stream5_IRQn);
@@ -2880,9 +2884,6 @@ static void screen_quiet(bool dark, bool *tid, ft6x36_info_t *ti)
     }
     rtt_printf("screen %s\n", dark ? "off (panel asleep, touch hibernated)" : "on");
 }
-
-static volatile uint16_t s_emi_req;
-static uint8_t s_emi;
 
 static void console_request(int rc, int32_t ra, int32_t ra2)
 {
