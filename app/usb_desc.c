@@ -10,6 +10,7 @@
  * Interface protocol 0 (not AT/V.25ter like stock), so ModemManager leaves the
  * port alone and does not eat the boot log. */
 #include "tusb.h"
+#include "cdc_tx_guard.h"
 #include "stm32h7xx.h"
 #include <string.h>
 
@@ -22,9 +23,9 @@ enum { ITF_CDC = 0, ITF_CDC_DATA, ITF_CAT, ITF_CAT_DATA, ITF_SCR, ITF_SCR_DATA, 
 #define EP_CAT_OUT   0x04
 #define EP_CAT_IN    0x84
 /* 0x85/0x86 are the audio streams (hal/usb_audio.c) */
-#define EP_SCR_NOTIF 0x87
-#define EP_SCR_OUT   0x08
-#define EP_SCR_IN    0x88
+#define EP_SCR_NOTIF CDC_MIRROR_EP_NOTIF
+#define EP_SCR_OUT   CDC_MIRROR_EP_OUT
+#define EP_SCR_IN    CDC_MIRROR_EP_IN
 #define CONFIG_LEN   (TUD_CONFIG_DESC_LEN + 3 * TUD_CDC_DESC_LEN)
 #define CONFIG2_LEN  (TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN)   /* console + CAT */
 

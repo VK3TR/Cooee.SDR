@@ -19,6 +19,8 @@
 #include "hal.h"
 #include "rtt.h"
 #include "tusb.h"
+#include "device/usbd_pvt.h"
+#include "cdc_tx_guard.h"
 #include "console.h"
 #include "cat.h"
 #include "mirror.h"
@@ -100,7 +102,10 @@ static void mirror_pump(void)
     static bool was;
     bool c = tud_cdc_n_connected(2);
     if (c != was) {
-        if (c) { tud_cdc_n_write_clear(2); mirror_open(); }
+        if (c) {   /* old frames out, but never under a pending transfer (cdc_tx_guard.h) */
+            if (cdc_tx_may_clear(usbd_edpt_busy(0, CDC_MIRROR_EP_IN))) tud_cdc_n_write_clear(2);
+            mirror_open();
+        }
         else mirror_close();
         was = c;
     }
