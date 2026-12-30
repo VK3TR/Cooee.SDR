@@ -391,8 +391,9 @@ audio, and the speaker mute works.
 ### Storage and reliability
 - Settings and 64 memory channels are kept in the FRAM. They save 4 s after a change
   and at power-off. The decoders' standard frequencies, when edited from the browser page,
-  have their own record (0x4400, next to the settings at 0x4000). The firmware uses its own
-  area of the FRAM and never overwrites data that is not its own.
+  have their own record (0x4400, next to the settings at 0x4000), and so does the monitor's
+  spur list (0x4680, MONITOR > SPUR). The firmware uses its own area of the FRAM
+  (0x4000-0x47FF) and never overwrites data that is not its own.
 - The real-time clock runs on the 32 kHz crystal and keeps the time across reboots.
   Set it once with `make settime`, the browser page's **Sync time**, MENU > System > Set
   clock, or the WWV decoder; an RDS station's clock time sets it if it is not set.

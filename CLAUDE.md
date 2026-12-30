@@ -39,7 +39,8 @@ These are not style preferences. Breaking one breaks radios.
   meaning so that 0 (what an older record holds) gives the right default. Never reorder,
   resize or remove a field. Clamp the new field in `settings_sanitize()` and test it in
   `host/test_settings.c`.
-- **FRAM.** The firmware uses its own records (settings at 0x4000, band plan at 0x4400).
+- **FRAM.** The firmware uses its own records (settings at 0x4000, band plan at 0x4400, the
+  monitor's spur list at 0x4680, inside the band plan's 1 KB area: `app/spurs.h`).
   Never write any other part of the FRAM: it can hold data from the stock firmware.
 - **Boot path.** Changes to clocks, the watchdog, DFU entry, `main()` start-up or the
   fault handler need extra care and must be tested from a power-on (see below). A boot
