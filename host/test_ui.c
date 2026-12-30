@@ -177,6 +177,30 @@ int main(void)
         for (int i = 0; i < SPEC_W; ++i) c[i] = -100.0f;
         spec_auto_settle(&A); spec_push(&A, c);
         CHECK(fabsf(A.au_floor - (-99.5f)) < 0.1f, "auto, after a band change: the floor at once (%.1f)", A.au_floor);
+        /* the knob (issue #29): steps of 60 kHz, one a row, over a span of 192 kHz: the floor is followed
+         * slowly while it turns; once the dial rests off the old span, at once; a rest within it, never */
+        {
+            uint32_t hz = 7000000u;
+            spec_auto_tuned(&A, hz, 192000u);
+            for (int k = 0; k < 30; ++k) spec_push(&A, c);
+            for (int i = 0; i < SPEC_W; ++i) c[i] = -92.0f;
+            for (int k = 0; k < 8; ++k) { hz += 60000u; spec_auto_tuned(&A, hz, 192000u); spec_push(&A, c); }
+            CHECK(A.au_floor < -94.0f, "auto, the knob turning: the floor followed slowly (%.1f)", A.au_floor);
+            for (int i = 0; i < SPEC_W; ++i) c[i] = -100.0f;
+            for (int k = 0; k < 4; ++k) spec_push(&A, c);
+            CHECK(fabsf(A.au_floor - (-99.5f)) < 0.1f, "auto, the dial rests 480 kHz away: the floor at once (%.1f)", A.au_floor);
+            for (int k = 0; k < 30; ++k) spec_push(&A, c);
+            for (int i = 0; i < SPEC_W; ++i) c[i] = -92.0f;
+            hz += 150000u; spec_auto_tuned(&A, hz, 192000u);
+            for (int k = 0; k < 6; ++k) spec_push(&A, c);
+            CHECK(A.au_floor < -94.0f, "auto, the dial rests 150 kHz away (in the span): followed slowly (%.1f)", A.au_floor);
+            for (int i = 0; i < SPEC_W; ++i) c[i] = -100.0f;
+            for (int k = 0; k < 40; ++k) spec_push(&A, c);
+            hz = 14074000u; spec_auto_tuned(&A, hz, 192000u);    /* a keypad jump: settles after AU_STILL rows */
+            for (int i = 0; i < SPEC_W; ++i) c[i] = -92.0f;
+            for (int k = 0; k < 4; ++k) spec_push(&A, c);
+            CHECK(fabsf(A.au_floor - (-91.5f)) < 0.1f, "auto, a keypad jump: the floor at once (%.1f)", A.au_floor);
+        }
         /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;

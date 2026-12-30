@@ -33,6 +33,7 @@ static uint8_t level(const spec_t *s, float db)
 #define AU_MAX    70.0f
 #define AU_JUMP   12.0f
 #define AU_SETTLE 15                  /* rows after spec_auto_settle() that take the floor at once */
+#define AU_STILL  3                   /* rows the dial rests before a move off the span settles the scale */
 /* waterfall colours in automatic mode (instead of "Waterfall gain" and "gamma"): 0 from
  * AU_DARK under the floor, AU_NOISE_LV at the top of the noise, 255 at the strong signals */
 #define AU_DARK     3.0f
@@ -59,6 +60,7 @@ static void auto_scale(spec_t *s, const float *col_db)
         all[b]++; n_all++;
         if (s->au_c1 <= s->au_c0 || (i >= s->au_c0 && i <= s->au_c1)) { part[b]++; n_part++; }
     }
+    if (s->au_pend && ++s->au_still >= AU_STILL) spec_auto_settle(s);   /* the dial rests, off the old span */
     if (n_all < 8 || n_part < 8) return;
     const float nf = (float)(AU_LO + au_nth(part, n_part * 2 / 5)) + 0.5f;
     const float head = (float)(AU_LO + au_nth(all, n_all - 4)) + 0.5f - nf;
@@ -89,7 +91,18 @@ static uint8_t auto_level(const spec_t *s, float db)
     return (uint8_t)(AU_NOISE_LV + (255.0f - AU_NOISE_LV) * powf(v, AU_GAMMA));
 }
 
-void spec_auto_settle(spec_t *s) { s->au_settle = AU_SETTLE; }
+void spec_auto_settle(spec_t *s) { s->au_settle = AU_SETTLE; s->au_pend = false; s->au_hz = s->au_now_hz; }
+
+/* A move within the span shows the same band: its floor stays. While the knob turns fast each step can be
+ * over 50 kHz, and a settle on every one (as before, issue #29) made the floor jump about; so wait until
+ * the dial rests, then settle once if it has left the span the scale was set on (a keypad, memory or
+ * band jump, or a long spin). */
+void spec_auto_tuned(spec_t *s, uint32_t hz, uint32_t span_hz)
+{
+    if (!s->au_hz) s->au_hz = hz;
+    s->au_now_hz = hz; s->au_still = 0;
+    if ((hz > s->au_hz ? hz - s->au_hz : s->au_hz - hz) > span_hz) s->au_pend = true;
+}
 
 void spec_push(spec_t *s, const float *col_db)
 {

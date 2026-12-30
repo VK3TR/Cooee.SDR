@@ -31,7 +31,10 @@ typedef struct {
     float   au_floor, au_head;        /* smoothed noise floor (dB) and the peaks above it */
     float   au_spread;                /* how far the noise reaches above the floor (dB) */
     uint8_t au_settle;                /* rows left that take the floor at once (spec_auto_settle) */
+    uint8_t au_still;                 /* rows since the dial last moved (spec_auto_tuned) */
+    bool    au_pend;                  /* the dial has left the span the scale was set on: settle once it rests */
     int     au_c0, au_c1;
+    uint32_t au_hz, au_now_hz;        /* the dial when the scale last settled, and now (0: not yet told) */
     /* names over the trace (the schedule, ui/stations.c): text from column x, in label row
      * `row` (0 = the top, font_tiny's 14 px each), a tick under it at the station's column
      * col; bright when a signal is there */
@@ -41,6 +44,9 @@ typedef struct {
 
 void spec_init(spec_t *s);
 void spec_auto_settle(spec_t *s);     /* a band, zoom or gain change: follow the new floor at once for a few rows */
+/* the dial moved (span_hz: the width shown): within the span the scale stays, as it does while the knob
+ * turns; once the dial has left the span it was set on and rests for a few rows, spec_auto_settle() */
+void spec_auto_tuned(spec_t *s, uint32_t hz, uint32_t span_hz);
 void spec_push(spec_t *s, const float *col_db);
 /* waterfall contrast: level = x^gamma (x 0..1; 1.0 linear, below brightens weak signals, above
  * darkens the noise). Rows already drawn keep their look. (Idea from GALENA SDR by Selenium2106.) */
