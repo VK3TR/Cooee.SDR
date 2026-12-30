@@ -1222,6 +1222,12 @@ static void scan_batch_start(void)
 /* the pan task: a batch's blocks to x1 columns, all but each step's own 120 kHz (and from..to) blank */
 static void scan_columns(int dc_reject, int iq_swap, int q_invert)
 {
+    /* the scan may have stopped after this job was posted: scan_sync frees the columns and the blocks
+     * under pan_lock, which the pan task holds here. Without this check the columns went to NULL +
+     * k x 1520 B, which is ITCM: the pan task's TCB at 0x840 was overwritten and the tick handler
+     * faulted (on the radio, 2026-12-30: `scan off` during a 7.0-7.3 MHz scan, HardFault in
+     * xTaskIncrementTick, bus fault at 0x499ce1ec). */
+    if (!s_scan.cols || !s_scan.pos || !s_wmem) return;
     const float hpc = spec_fft_hz_per_col(1);
     spec_fft_dc_reject(dc_reject);
     for (int k = 0; k < s_scan.n; ++k) {
