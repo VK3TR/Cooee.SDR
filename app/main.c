@@ -241,7 +241,29 @@ static int32_t s_wsw_off[SPEC_WIDE_SEGS_MAX];          /* each segment's LO - ho
 static msi001_gain_t s_wsw_g;
 static int16_t *s_wseg[SPEC_WIDE_SEGS_MAX] = { s_snap };
 static void *s_wmem;
-static volatile bool s_wide_mute;              /* audio off while the wide view is shown */
+static volatile bool s_wide_mute;              /* audio off while the wide view is shown, or a scan sweeps */
+
+/* MONITOR > SCAN (ui/ui.c): the wide view's sweep with a longer plan. Steps of SPEC_WIDE_STEP_HZ
+ * (120 kHz), each one I/Q block at its own LO, of which only +-60 kHz is used (the codec's
+ * anti-alias filter, dsp/spec_fft.h). The ISR takes up to SPEC_WIDE_SEGS_MAX steps in one go (a
+ * batch, ~0.1 s), the pan task turns each into x1 columns (421 Hz) with all but its own 120 kHz
+ * blank, and the ui task gives them to the signal monitor, then starts the next batch. A batch
+ * keeps one front-end setting (band filter, LF preselector, LNA GR, antenna relay), set from the
+ * ui task before it starts. Every other sweep is shifted half a step: the LO's dead zone in one
+ * plan (+-1 kHz, ui/sigmon.h) is the middle of a step in the other. Audio is muted while it
+ * sweeps; the decoders are off (the monitor is on); the spectrum stands still. */
+static struct {
+    uint8_t  st;                 /* UI_SCAN_OFF / RUN / LISTEN, as applied */
+    uint8_t  plan;               /* 0: steps centred on from + 60 kHz + k 120 kHz; 1: on from + k 120 kHz */
+    uint16_t next, n;            /* the batch: its first step, how many */
+    uint32_t from, to;           /* Hz */
+    uint32_t lo[SPEC_WIDE_SEGS_MAX];   /* each step's LO as the tuner made it (F correct taken off) */
+    float    gain_db;            /* the batch's front-end gain (as front_gain_db) */
+    uint32_t sweep_t0, sweep_ms, sweeps;
+    float   *cols;               /* SPEC_WIDE_SEGS_MAX x SPEC_COLS from the heap while a scan is on, */
+    int8_t  *pos;                /* then each column's peak bin (spec_fft_peak_pos), in the same block */
+} s_scan;
+static bool s_mon_rows;          /* the monitor holds its rows (8 KB of heap): the decoders are off */
 
 static void wide_cancel(void)
 {
@@ -395,11 +417,12 @@ static bool lna_on(const settings_t *s, uint32_t hz)
 #define SMETER_CAL_DB   32.0f
 
 /* front-end gain in use, dB, for the S-meter, the squelch threshold and the panorama */
-static float front_gain_db(void)
+static float front_gain_at(uint32_t hz)   /* as tuned to hz (a scan's step) */
 {
-    return (float)eff_gain() - (lna_on(&s_set, s_set.freq_hz) ? lna_gr_db(s_set.freq_hz) : 0.0f) - (s_set.mix_gr ? 19.0f : 0.0f)
+    return (float)eff_gain() - (lna_on(&s_set, hz) ? lna_gr_db(hz) : 0.0f) - (s_set.mix_gr ? 19.0f : 0.0f)
            + (s_set.preamp ? 15.0f : 0.0f);
 }
+static float front_gain_db(void) { return front_gain_at(s_set.freq_hz); }
 
 /* Neural NR memory (ap_hn_t, 27 KB): heap, only while NR N is on. Kept in AXI SRAM it left FT8
  * (328 KB in one block) no room to start. Attached and detached with the audio interrupt masked:
@@ -468,8 +491,9 @@ static void apply_audio(void)
     NVIC_EnableIRQ(DMA2_Stream5_IRQn);
 }
 
-/* the decoder that runs: none while the wide spectrum is shown (its gaps; the choice is kept) */
-static int dec_run(void) { return zoom_wide(s_set.zoom) ? DEC_OFF : s_set.decoder; }
+/* the decoder that runs: none while the wide spectrum is shown (its gaps) or the signal monitor is
+ * on (its rows are on the heap, and VK3TR wants the decoders off then); the choice is kept */
+static int dec_run(void) { return zoom_wide(s_set.zoom) || s_mon_rows ? DEC_OFF : s_set.decoder; }
 static bool audio_scope(void);
 /* a 20/10/5 kHz view of the RF (not the audio scope) */
 static bool narrow_view(void) { return zoom_narrow(s_set.zoom) && !audio_scope(); }
@@ -506,6 +530,7 @@ static bool audio_scope(void)
 static void apply_audio(void);
 static void apply_if_gain(void)
 {
+    if (s_scan.st == UI_SCAN_RUN) { apply_audio(); return; }   /* the next batch takes the gain */
     wide_cancel();
     uint32_t lo = tuner_lo_hz(s_set.freq_hz, if_shift());
     int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
@@ -595,7 +620,7 @@ static void retune(void)
     s_st.centre_hz = centre; s_st.hz_per_col = hpc;
     s_st.audio_scope = audio_scope();
     spec_scale();
-    s_wide_mute = zoom_wide(s_set.zoom) && !s_st.audio_scope;
+    s_wide_mute = (zoom_wide(s_set.zoom) && !s_st.audio_scope) || s_scan.st == UI_SCAN_RUN;
     if (s_st.audio_scope) {                          /* audio: 0 Hz at column 0, the passband shaded, no marker */
         float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = fabsf(a), f1 = fabsf(b);
         if (f0 > f1) { float t = f0; f0 = f1; f1 = t; }
@@ -1151,6 +1176,145 @@ static void wide_columns(float *cols)
     const int n = s_wsw_n;
     for (int k = 0; k < n; ++k)
         spec_fft_columns_wide(s_wseg[k], SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)s_wsw_off[k], cols);
+}
+
+/* ---- MONITOR > SCAN (see s_scan) ---- */
+#define SCAN_STEP_HZ SPEC_WIDE_STEP_HZ
+static uint32_t scan_step_hz(int k)              /* step k's centre (its LO) in this plan */
+{
+    return s_scan.from + (s_scan.plan ? 0u : SCAN_STEP_HZ / 2u) + (uint32_t)k * SCAN_STEP_HZ;
+}
+static int scan_steps(void)                      /* the steps that reach into from..to */
+{
+    const int64_t lo = (int64_t)scan_step_hz(0) - SCAN_STEP_HZ / 2;
+    return (int)(((int64_t)s_scan.to - lo + SCAN_STEP_HZ - 1) / SCAN_STEP_HZ);
+}
+/* what the front end is set to for a frequency: a batch keeps one setting */
+static uint32_t scan_fe_key(uint32_t hz)
+{
+    return fe_bpf_code(hz) | (uint32_t)fe_lf_code(hz) << 8 | (uint32_t)lna_on(&s_set, hz) << 16 |
+           (uint32_t)fe_antenna_hiz(s_set.ant_hiz, hz) << 17 | (uint32_t)(lna_gr_db(hz) * 2.0f) << 18;
+}
+static void scan_batch_start(void)
+{
+    const int steps = scan_steps();
+    if (s_scan.next >= steps) s_scan.next = 0;
+    const uint32_t c0 = scan_step_hz(s_scan.next), key = scan_fe_key(c0);
+    int n = 0;
+    while (n < SPEC_WIDE_SEGS_MAX && s_scan.next + n < steps && scan_fe_key(scan_step_hz(s_scan.next + n)) == key) n++;
+    fe_set_frequency(c0);                                       /* write on change only */
+    fe_set_antenna(s_set.ant_hiz, c0);                          /* the relay (10 ms) only when it changes */
+    s_wsw_g = (msi001_gain_t){ .if_gain_db = (uint8_t)eff_gain(), .lna_reduce = lna_on(&s_set, c0), .mixer_reduce = s_set.mix_gr };
+    for (int k = 0; k < n; ++k) {
+        uint32_t lo = scan_step_hz(s_scan.next + k);
+        if (lo < SET_LO_MIN_HZ) lo = SET_LO_MIN_HZ;
+        const int64_t corr = (int64_t)lo * s_set.fcorr_hz / 100000000LL;
+        s_wsw_lo[k] = (uint32_t)((int64_t)lo + corr);
+        s_scan.lo[k] = (uint32_t)((int64_t)msi001_realized_hz(s_wsw_lo[k]) - corr);
+    }
+    s_wsw_home = s_wsw_lo[n - 1];                               /* no way home: the next batch follows */
+    s_wsw_n = n; s_scan.n = (uint16_t)n;
+    s_scan.gain_db = front_gain_at(c0);
+    __asm volatile ("" ::: "memory");                          /* the plan is written before the ISR may see START */
+    s_wsw_stage = WS_START;
+}
+/* the pan task: a batch's blocks to x1 columns, all but each step's own 120 kHz (and from..to) blank */
+static void scan_columns(int dc_reject, int iq_swap, int q_invert)
+{
+    const float hpc = spec_fft_hz_per_col(1);
+    spec_fft_dc_reject(dc_reject);
+    for (int k = 0; k < s_scan.n; ++k) {
+        float *const c = s_scan.cols + (size_t)k * SPEC_COLS;
+        spec_fft_columns(s_wseg[k], iq_swap, q_invert, 1, 0.0f, c);
+        spec_fft_peak_pos(1, 0.0f, s_scan.pos + (size_t)k * SPEC_COLS);   /* the monitor: carriers to a few Hz */
+        for (int q = 0; q < SPEC_COLS; ++q) {
+            const double f = (double)s_scan.lo[k] + ((double)q - SPEC_COLS / 2 + 0.5) * hpc;
+            if (fabs(f - (double)s_scan.lo[k]) > SCAN_STEP_HZ / 2 || f < (double)s_scan.from || f > (double)s_scan.to ||
+                f < (double)SET_FREQ_MIN_HZ) c[q] = SPEC_NO_DATA_DB;
+        }
+    }
+}
+/* the ui task: a finished batch to the monitor; at the end of a sweep, the other plan */
+static void scan_take(void)
+{
+    if (s_wsw_stage == WS_DONE) s_wsw_stage = WS_IDLE;
+    if (s_scan.st != UI_SCAN_RUN || !s_scan.cols) return;      /* stopped or listening meanwhile */
+    const uint32_t now = board_millis();
+    const float g = s_scan.gain_db + SMETER_CAL_DB, hpc = spec_fft_hz_per_col(1);
+    for (int k = 0; k < s_scan.n; ++k) {
+        float *const c = s_scan.cols + (size_t)k * SPEC_COLS;
+        for (int q = 0; q < SPEC_COLS; ++q) if (c[q] > SPEC_NO_DATA_DB) c[q] -= g;   /* dBm, as spec_to_dbm */
+        ui_mon_frame(c, s_scan.pos + (size_t)k * SPEC_COLS, SPEC_COLS, s_scan.lo[k], hpc, s_scan.lo[k], now);
+    }
+    s_scan.next = (uint16_t)(s_scan.next + s_scan.n);
+    if (s_scan.next >= scan_steps()) {
+        s_scan.next = 0; s_scan.plan ^= 1u;
+        if (s_scan.sweep_t0) { s_scan.sweep_ms = now - s_scan.sweep_t0; s_st.scan_sweep_ms = s_scan.sweep_ms; ui_mon_look(s_scan.sweep_ms); }
+        s_scan.sweep_t0 = now; s_scan.sweeps++;
+    }
+}
+/* the screen's scan state and range -> the sweep; blocks (the wide view's, 56 KB) and columns
+ * (12 KB) from the heap while a scan is on (the decoders are off then: the monitor is on) */
+static void scan_sync(void)
+{
+    uint32_t f0, f1;
+    const int want = ui_scan(&f0, &f1);
+    const bool range = f0 != s_scan.from || f1 != s_scan.to;
+    if (want == s_scan.st && (want == UI_SCAN_OFF || !range)) return;
+    if (want != UI_SCAN_OFF && !s_scan.cols) {
+        wide_mem(true);
+        pan_lock();
+        s_scan.cols = malloc(SPEC_WIDE_SEGS_MAX * SPEC_COLS * (sizeof(float) + sizeof(int8_t)));
+        s_scan.pos = s_scan.cols ? (int8_t *)(s_scan.cols + SPEC_WIDE_SEGS_MAX * SPEC_COLS) : NULL;
+        pan_unlock();
+        if (!s_wmem || !s_scan.cols) {
+            rtt_printf("scan: no heap for its blocks\n");
+            pan_lock(); free(s_scan.cols); s_scan.cols = NULL; s_scan.pos = NULL; pan_unlock();
+            if (!zoom_wide(s_set.zoom)) wide_mem(false);
+            ui_scan_cmd(UI_SCAN_OFF, 0, 0);
+            return;
+        }
+    }
+    wide_cancel();
+    if (range || s_scan.st == UI_SCAN_OFF) {                    /* a new scan: from the start */
+        s_scan.from = f0; s_scan.to = f1; s_scan.plan = 0; s_scan.next = 0;
+        s_scan.sweep_t0 = 0; s_scan.sweep_ms = 0; s_scan.sweeps = 0; s_st.scan_sweep_ms = 0;
+    }
+    s_scan.st = (uint8_t)want;
+    if (want == UI_SCAN_RUN) {
+        s_wide_mute = true;
+        /* until a sweep is timed: 8 steps take ~130 ms (8 blocks of 12.8 ms, the FFTs, a block to start) */
+        ui_mon_look(s_scan.sweep_ms ? s_scan.sweep_ms : (uint32_t)scan_steps() * 17u);
+        rtt_printf("scan: %lu-%lu kHz, %d steps\n", (unsigned long)(f0 / 1000u), (unsigned long)(f1 / 1000u), scan_steps());
+    } else {
+        retune();                                               /* the dial: LO, filters, audio */
+        if (want == UI_SCAN_OFF) {
+            pan_lock(); free(s_scan.cols); s_scan.cols = NULL; s_scan.pos = NULL; pan_unlock();
+            if (!zoom_wide(s_set.zoom)) wide_mem(false);
+        }
+    }
+}
+static void start_decoder(int dec);
+/* the monitor on: the decoders stop (FT8 gives back its heap) before it takes its rows; off:
+ * the scan's and the rows' heap is given back before a decoder starts again */
+static void monitor_sync(void)
+{
+    const bool want = ui_mon_on();
+    if (want && !s_mon_rows) {
+        s_mon_rows = true;
+        start_decoder(dec_run());                                /* none now */
+        retune();                                                /* the view: RF, not FT8's audio scope */
+        void *p = malloc(SIGMON_CAP * sizeof(sigmon_ent_t));
+        if (!p) rtt_printf("monitor: no heap for %u bytes\n", (unsigned)(SIGMON_CAP * sizeof(sigmon_ent_t)));
+        ui_mon_attach(p, p ? SIGMON_CAP : 0);
+    }
+    scan_sync();
+    if (!want && s_mon_rows) {
+        free(ui_mon_attach(NULL, 0));
+        s_mon_rows = false;
+        start_decoder(dec_run());
+        retune();                                                /* the decoder's view again */
+    }
 }
 
 /* console "iqshape": the receiver's response across the I/Q band, from the noise floor: 32 panorama
@@ -2258,7 +2422,7 @@ static void apply_settings(void)
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
     if (CH(wtf_gamma)) spec_set_wf_gamma(&s_spec, (float)s_set.wtf_gamma / 10.0f);
     if (CH(mycall)) { dec_quiesce(); ftx_rx_set_mycall(s_set.mycall); }
-    if (CH(zoom) && !zoom_wide(s_set.zoom)) wide_mem(false);   /* before a decoder starts again */
+    if (CH(zoom) && !zoom_wide(s_set.zoom) && s_scan.st == UI_SCAN_OFF) wide_mem(false);   /* before a decoder starts again; a scan keeps them */
     if (CH(decoder) || (s_set.decoder == DEC_SONDE && CH(sonde_type)) || (s_set.decoder == DEC_ISM && CH(ism_bw)) || (s_set.decoder == DEC_CW && CH(cw_deep)) || (s_set.decoder == DEC_RTTY && CH(rtty_deep)) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
                         (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(rtty_baud_i) || CH(rtty_shift_i) || CH(rtty_rev))))
         start_decoder(dec_run());
@@ -2429,12 +2593,13 @@ static void dec_start(uint8_t job)
  * turns the I/Q snapshot, the 32 kHz tap, the audio ring or a finished wide sweep into raw columns in
  * s_pan_cols. The ui task then scales them (gain, audio floor), pushes the waterfall row and takes the
  * SNR, since s_spec and the gains are its own. Below the ui task, so a slow FFT never holds up input. */
-enum { PAN_RF, PAN_NARROW, PAN_AUDIO, PAN_WIDE };
+enum { PAN_RF, PAN_NARROW, PAN_AUDIO, PAN_WIDE, PAN_SCAN };
 typedef struct { uint8_t kind, zoom; bool dc_reject; int iq_swap, q_invert; float off_hz; uint32_t centre_hz; float hpc; uint32_t lo_hz; } pan_job_t;
 static pan_job_t s_pan_job;                  /* written by the ui task before it wakes the pan task */
 static volatile bool s_pan_busy;             /* a job posted, its result not yet taken (ui task) */
 static volatile bool s_pan_done;             /* the pan task: s_pan_cols holds the job's columns */
 __attribute__((section(".d2_ram"))) static float s_pan_cols[SPEC_COLS];   /* 1.25 KB; DTCM is full (CPU only, so D2 is fine) */
+__attribute__((section(".d2_ram"))) static int8_t s_pan_pos[SPEC_COLS];   /* PAN_RF: each column's peak bin, for the signal monitor */
 __attribute__((section(".itcm_bss"))) static StackType_t s_pant_stack[2560 / sizeof(StackType_t)];   /* 536 B by analysis; 1,308 B measured */
 __attribute__((section(".itcm_bss"))) static StaticTask_t s_pant_tcb;   /* DTCM is full */
 static TaskHandle_t s_pant;
@@ -2452,6 +2617,8 @@ static void pan_task(void *arg)
         if (j.kind == PAN_WIDE) {
             spec_fft_dc_reject(j.dc_reject);
             wide_columns(cols);
+        } else if (j.kind == PAN_SCAN) {             /* a scan's batch, into s_scan.cols */
+            scan_columns(j.dc_reject, j.iq_swap, j.q_invert);
         } else if (j.kind == PAN_AUDIO) {            /* the newest SPEC_AUD_N samples of the decoder ring (it holds 2 s) */
             uint32_t seq, w;
             do { seq = s_dw_seq; w = s_dw; } while (seq != s_dw_seq || (seq & 1u));
@@ -2468,10 +2635,11 @@ static void pan_task(void *arg)
             if (wait_flag(&s_snap_ready, 200)) {
                 spec_fft_dc_reject(j.dc_reject);
                 spec_fft_columns(s_snap, j.iq_swap, j.q_invert, j.zoom, j.off_hz, cols);
+                spec_fft_peak_pos(j.zoom, j.off_hz, s_pan_pos);   /* ~0.15 ms: carriers to a few Hz for the monitor */
             } else for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;
             s_snap_req = false; s_snap_ready = false;
         }
-        if (j.kind != PAN_AUDIO) spec_fft_blank_below(cols, j.centre_hz, j.hpc, SET_FREQ_MIN_HZ);   /* nothing to see below the floor */
+        if (j.kind != PAN_AUDIO && j.kind != PAN_SCAN) spec_fft_blank_below(cols, j.centre_hz, j.hpc, SET_FREQ_MIN_HZ);   /* nothing to see below the floor */
         pan_unlock();
         __atomic_store_n(&s_pan_done, true, __ATOMIC_RELEASE);
     }
@@ -2795,18 +2963,34 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         if (ra) ui_mon_cmd((int)ra);
         const sigmon_t *mon = ui_mon();
         if (!mon) { rtt_printf("monitor: off (mon on, or DECODE > MONITOR)\n> "); return; }
-        const uint32_t now = board_millis();
-        static uint8_t ix[SIGMON_N];
+        const uint32_t now = ui_mon_now(board_millis());          /* LISTEN: the table as held */
+        __attribute__((section(".d2_ram"))) static uint8_t ix[SIGMON_CAP];
         char line[SIGMON_LINE + 8];
         int live = 0;
-        const int n = sigmon_list(mon, SM_BY_FREQ, now, ix, SIGMON_N);
+        const int n = sigmon_list(mon, SM_BY_FREQ, now, ix, SIGMON_CAP);
         sigmon_count(mon, now, &live);
         rtt_printf("monitor: %d signals, %d live; floor %.1f dBm, threshold %.0f dB; %lu frames, %lu evicted, %lu dropped\n",
                    n, live, (double)mon->floor_db, (double)mon->thr_db, (unsigned long)mon->frames,
                    (unsigned long)mon->evicted, (unsigned long)mon->dropped);
         if (n) { sigmon_header(line, sizeof line); rtt_printf("%s\n", line); }
-        for (int k = 0; k < n; ++k) { sigmon_line(mon, ix[k], now, line, sizeof line); rtt_printf("%s\n", line); }
+        for (int k = 0; k < n; ++k) {
+            sigmon_line(mon, ix[k], now, line, sizeof line); rtt_printf("%s\n", line);
+            if (k % 40 == 39) { wdg_kick(); rtos_sleep_ms(20); }   /* 256 rows are 10 KB: let the 8 KB console ring drain */
+        }
         rtt_printf("> ");
+        return; }
+    case CMD_SCAN: {                           /* MONITOR > SCAN */
+        if (ra >= 10) ui_scan_cmd(UI_SCAN_RUN, (uint32_t)ra * 1000u, (uint32_t)ra2 * 1000u);
+        else if (ra) ui_scan_cmd(ra == 1 ? UI_SCAN_OFF : ra == 2 ? UI_SCAN_LISTEN : UI_SCAN_RUN, 0, 0);
+        monitor_sync();                        /* now, so the answer says what it does */
+        static const char *const SN[] = { "off", "sweeping", "listening" };
+        const sigmon_t *mon = ui_mon();
+        int live = 0;
+        const int n = mon ? sigmon_count(mon, ui_mon_now(board_millis()), &live) : 0;
+        rtt_printf("scan: %s, %lu-%lu kHz, %d steps; sweep %lu ms, %lu sweeps; monitor %s, %d signals, %d live\n> ",
+                   SN[s_scan.st < 3 ? s_scan.st : 0], (unsigned long)(s_scan.from / 1000u), (unsigned long)(s_scan.to / 1000u),
+                   s_scan.st ? scan_steps() : 0, (unsigned long)s_scan.sweep_ms, (unsigned long)s_scan.sweeps,
+                   mon ? "on" : "off", n, live);
         return; }
     case CMD_FRAMSCAN:
         for (uint32_t blk = 0; blk < 32; ++blk) {
@@ -3300,8 +3484,11 @@ static void ui_task(void *arg)
 
         /* panorama (~10 fps; "WTF delay" skips waterfall rows): the pan task does the FFTs; the scale,
          * the waterfall row and the SNR are done here, with s_spec and the gains */
-        const bool wide = zoom_wide(s_set.zoom) && !audio_scope();
-        if (s_pan_busy && __atomic_load_n(&s_pan_done, __ATOMIC_ACQUIRE)) {
+        const bool wide = zoom_wide(s_set.zoom) && !audio_scope() && s_scan.st != UI_SCAN_RUN;
+        if (s_pan_busy && __atomic_load_n(&s_pan_done, __ATOMIC_ACQUIRE) && s_pan_job.kind == PAN_SCAN) {
+            scan_take();                                  /* the monitor's scan: no spectrum */
+            s_pan_busy = false;
+        } else if (s_pan_busy && __atomic_load_n(&s_pan_done, __ATOMIC_ACQUIRE)) {
             const pan_job_t *j = &s_pan_job;
             float *const cols = s_pan_cols;
             if (j->kind == PAN_WIDE && s_wsw_stage == WS_DONE) s_wsw_stage = WS_IDLE;
@@ -3310,7 +3497,8 @@ static void ui_task(void *arg)
             if (same) {
                 s_spec.au_c0 = s_spec.au_c1 = 0;      /* all columns; audio_to_scale narrows it */
                 if (j->kind == PAN_AUDIO) audio_to_scale(cols); else spec_to_dbm(cols);
-                if (j->kind != PAN_AUDIO) ui_mon_frame(cols, SPEC_COLS, j->centre_hz, j->hpc, j->lo_hz, board_millis());   /* DECODE > MONITOR */
+                if (j->kind != PAN_AUDIO)                 /* DECODE > MONITOR; the bins' peaks where the I/Q band was the source */
+                    ui_mon_frame(cols, j->kind == PAN_RF ? s_pan_pos : NULL, SPEC_COLS, j->centre_hz, j->hpc, j->lo_hz, board_millis());
                 if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
                 if (j->kind != PAN_WIDE) s_st.snr_db = snr_from_columns(cols);   /* wide: the SNR is held, like the S-meter */
             }
@@ -3322,7 +3510,10 @@ static void ui_task(void *arg)
          * runs on. Knobs, touch, menus, the S-meter and the decode list stay live. One job at a time: the
          * snapshot buffer is also the wide sweep's first block. */
         if (!s_pan_busy && (s_dec_job == JOB_IDLE || s_dec_job == JOB_WSPR)) {
-            if (wide) {
+            if (s_scan.st == UI_SCAN_RUN) {              /* back to back: a batch, its FFTs, the next */
+                if (s_wsw_stage == WS_DONE) pan_post(PAN_SCAN);
+                else if (s_wsw_stage == WS_IDLE) scan_batch_start();
+            } else if (wide) {
                 if (s_wsw_stage == WS_DONE) pan_post(PAN_WIDE);
                 else if (s_wsw_stage == WS_IDLE && now_ms - last_spec >= 100) { last_spec = now_ms; wide_start(); }
             } else if (now_ms - last_spec >= 100) {
@@ -3351,7 +3542,7 @@ static void ui_task(void *arg)
             s_st.utc_ms = utc_now_ms(); s_st.clock_set = s_clock_set;
             s_st.sync_state = (int)ts_state();
             __disable_irq(); float lvl = rx_take_level_db(&s_rx); __enable_irq();
-            if (!zoom_wide(s_set.zoom)) s_st.smeter_dbm = smeter_dbm(lvl);   /* wide: held (the level mixes all segments) */
+            if (!zoom_wide(s_set.zoom) && s_scan.st != UI_SCAN_RUN) s_st.smeter_dbm = smeter_dbm(lvl);   /* wide, scan: held (the level mixes all segments) */
             s_level_dbfs = lvl;
             /* overload protection: >0.05 % clipped samples in 250 ms, or 5 or more in the
              * last 2 s, -> -3 dB; recover +3 dB after 3 s with no clipping and the peak below
@@ -3560,6 +3751,7 @@ static void ui_task(void *arg)
 
         wdg_kick();
         apply_settings();
+        monitor_sync();                                   /* DECODE > MONITOR on or off, SCAN */
         if (s_changed_at && (int32_t)(board_millis() - s_changed_at) >= (int32_t)SAVE_DELAY_MS) { s_changed_at = 0; if (memcmp(&s_set, &s_saved, sizeof s_set)) save_settings("auto"); }
         if (splash && board_millis() - splash_at >= SPLASH_MS) { splash = false; ui_splash_end(); }
         {   /* band plan from the browser page: read, write (kept in the FRAM) or reset */

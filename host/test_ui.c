@@ -548,12 +548,21 @@ int main(void)
     ui_encoders(0, 1); CHECK(S.decoder == DEC_SONDE && S.sonde_type == SONDE_RS41, "and on to RS41");
     SONDEB(0); CHECK(S.decoder == DEC_SONDE && S.sonde_type == SONDE_RS41, "RS41 again");
     {   /* DECODE > MONITOR: opens and starts the monitor, which lists the panorama's signals */
-        #define MONROW(r) tapxy(200, 106 + (r) * 21 + 10)
-        #define MONB(i)   tapxy(52 + (i) * 76 + 35, 280 + 18)         /* SORT THR CLEAR STOP Back */
+        #define MONROW(r) tapxy(200, 132 + (r) * 21 + 10)             /* 7 rows a page */
+        #define MONB(i)   tapxy(52 + (i) * 76 + 35, 283 + 18)         /* SORT THR CLEAR STOP Back */
+        static const int SCX[4] = { 52, 166, 300, 366 };
+        #define SCANB(i)  tapxy(SCX[i] + 20, 82 + 13)                 /* FROM TO SCAN/LISTEN/RESUME END */
+        static sigmon_ent_t mon_rows[SIGMON_CAP];                     /* the application's heap block */
         const uint8_t dec0 = S.decoder, mode0 = S.mode; const uint32_t f0 = S.freq_hz;
         CHECK(ui_mon() == NULL, "the monitor is off at start");
         DECSCR(); DECB(19);
-        CHECK(ui_in_menu() && ui_mon() != NULL && S.decoder == dec0, "MONITOR opens the monitor screen, starts it, no decoder change");
+        CHECK(ui_in_menu() && ui_mon() == NULL && !ui_mon_on() && S.decoder == dec0, "MONITOR opens the screen and starts nothing");
+        uint32_t ra0, rb0; ui_scan(&ra0, &rb0);
+        CHECK(ra0 + 1000000u == S.freq_hz || ra0 == SET_FREQ_MIN_HZ, "the range shown: the dial -+1 MHz (%lu)", (unsigned long)ra0);
+        ppm("monitor_off");
+        MONB(3);
+        CHECK(ui_mon_on() && ui_mon()->cap == 0, "START: on; no rows until the application gives them");
+        CHECK(ui_mon_attach(mon_rows, SIGMON_CAP) == NULL && ui_mon()->cap == SIGMON_CAP, "256 rows attached");
         ppm("monitor_empty");
         /* frames: noise (+-3 dB around -120 dBm) and carriers; x1 view, 421 Hz a column, the LO at the centre */
         const double ctr = 7100000.0, hpc = 160000.0 / 380;
@@ -563,7 +572,7 @@ int main(void)
                 for (int c = 0; c < 380; ++c) { rs = rs * 1664525u + 1013904223u; col[c] = -120.0f + 6.0f * ((rs >> 8) / 16777216.0f - 0.5f); } \
                 for (unsigned q = 0; q < sizeof fs / sizeof fs[0]; q += 2) { const int c = (int)((fs[q] - ctr) / hpc + 190); \
                     if (c > 0 && c < 379) { col[c] = (float)(-120.0 + fs[q + 1]); col[c - 1] = col[c + 1] = (float)(-120.0 + fs[q + 1] - 8.0); } } \
-                ui_mon_frame(col, 380, ctr, hpc, ctr, ST.now_ms); ST.now_ms += 100; } } while (0)
+                ui_mon_frame(col, NULL, 380, ctr, hpc, ctr, ST.now_ms); ST.now_ms += 100; } } while (0)
         MONFEED(20, 7123400.0, 25.0, 7050000.0, 15.0);
         ui_draw();
         int live = 0, n = sigmon_count(ui_mon(), ST.now_ms, &live);
@@ -582,19 +591,19 @@ int main(void)
         S.mode = DM_SAM; MONFEED(1, 7123400.0, 25.0, 7050000.0, 15.0); CHECK(ui_mon()->am, "SAM: sidebands merged too");
         S.mode = DM_AM;
         ppm("monitor_tuned");
-        holdxy(200, 106 + 1 * 21 + 10);                                  /* pin 7123.4 */
+        holdxy(200, 132 + 1 * 21 + 10);                                  /* pin 7123.4 */
         MONB(0);                                                        /* sort by level: pinned first anyway */
-        uint8_t ix[SIGMON_N];
-        n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_N);
+        uint8_t ix[SIGMON_CAP];
+        n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_CAP);
         CHECK(n == 2 && (ui_mon()->e[ix[0]].flags & SIGMON_PIN) && ui_mon()->e[ix[0]].hz > 7123000u, "a row held: pinned, listed first");
         MONB(1); CHECK(ui_mon()->thr_db == 15.0f, "THR: 15 dB (%.0f)", (double)ui_mon()->thr_db);
         MONB(1); MONB(1); CHECK(ui_mon()->thr_db == 10.0f, "THR: 20, back to 10");
-        /* 12 more carriers: two pages; the tuning knob pages */
+        /* 11 more carriers: two pages; the tuning knob pages */
         MONFEED(10, 7030000.0, 20.0, 7035000.0, 20.0, 7040000.0, 20.0, 7045000.0, 20.0, 7055000.0, 20.0, 7060000.0, 20.0,
-                7065000.0, 20.0, 7070000.0, 20.0, 7075000.0, 20.0, 7080000.0, 20.0, 7085000.0, 20.0, 7090000.0, 20.0);
+                7065000.0, 20.0, 7070000.0, 20.0, 7075000.0, 20.0, 7080000.0, 20.0, 7085000.0, 20.0);
         ui_draw();
         n = sigmon_count(ui_mon(), ST.now_ms, &live);
-        CHECK(n == 14 && live == 12, "14 signals, 12 live (%d, %d)", n, live);
+        CHECK(n == 13 && live == 11, "13 signals, 11 live (%d, %d)", n, live);
         ppm("monitor_full");
         ui_encoders(1, 0); ui_draw(); ppm("monitor_page2");
         const uint32_t fq = S.freq_hz;
@@ -612,6 +621,93 @@ int main(void)
         MONB(3); CHECK(ui_mon() == NULL && ui_in_menu(), "STOP: off, the screen stays");
         ppm("monitor_stopped");
         MONB(3); CHECK(ui_mon() != NULL && sigmon_count(ui_mon(), ST.now_ms, NULL) == 0, "START: on again, empty");
+        {   /* a row's mode: a USB voice at 7040.3-7042.9 kHz (strongest low) and an AM station on 7075 kHz
+             * (carrier and sidebands, the carrier's bins' peak given): a tap switches to it */
+            static int8_t pos[380];
+            for (int fr = 0; fr < 40; ++fr) {
+                for (int c = 0; c < 380; ++c) {
+                    rs = rs * 1664525u + 1013904223u; col[c] = -120.0f + 6.0f * ((rs >> 8) / 16777216.0f - 0.5f);
+                    rs = rs * 1664525u + 1013904223u; pos[c] = (int8_t)((int)(rs >> 25) - 64);
+                    const double fm = ctr + (c - 190 + 0.5) * hpc;
+                    rs = rs * 1664525u + 1013904223u; const float u = (rs >> 8) / 16777216.0f;
+                    if (fm > 7040300.0 && fm < 7042900.0) col[c] = (float)(-102.0 - 9.0 * (fm - 7040300.0) / 2600.0 + 4.0 * u);
+                    if (fabs(fm - 7075000.0) < 4500.0) col[c] = -106.0f + 4.0f * u;
+                }
+                const int cc = (int)((7075000.0 - ctr) / hpc + 190);
+                col[cc] = -90.0f; pos[cc] = (int8_t)lround(((7075000.0 - ctr) / hpc + 190 - (cc + 0.5)) * 127.0);
+                ui_mon_frame(col, pos, 380, ctr, hpc, ctr, ST.now_ms); ST.now_ms += 100;
+            }
+            ui_draw();                                                  /* the rows as drawn: sorted by level (SORT above) */
+            n = sigmon_list(ui_mon(), SM_BY_LEVEL, ST.now_ms, ix, SIGMON_CAP);
+            const int r_am = n == 2 && ui_mon()->e[ix[0]].hz > 7070000u ? 0 : 1;
+            S.mode = DM_CW; MONROW(1 - r_am);
+            CHECK(S.mode == DM_USB, "a USB voice's row: USB (%d)", S.mode);
+            S.mode = DM_LSB; MONROW(r_am);
+            CHECK(S.mode == DM_AM && S.freq_hz == 7075000u, "an AM station's row: AM, on the carrier (%d, %lu)", S.mode, (unsigned long)S.freq_hz);
+            ui_draw(); ppm("monitor_modes");
+            sigmon_clear((sigmon_t *)ui_mon());
+        }
+        /* SCAN: FROM and TO on the keypad (MHz or kHz), at most 30 MHz apart */
+        SCANB(0); CHECK(ui_in_menu(), "FROM: the keypad");
+        KEY(4); KEY(3);                                                 /* 4 MHz */
+        uint32_t fa, fb; ui_scan(&fa, &fb);
+        CHECK(fa == 4000000u && fb > fa && fb - fa <= 30000000u, "FROM 4 MHz (%lu-%lu)", (unsigned long)fa, (unsigned long)fb);
+        SCANB(1); KEY(6); KEY(13); KEY(13); KEY(13); KEY(7);           /* TO: 6000 kHz */
+        ui_scan(&fa, &fb); CHECK(fa == 4000000u && fb == 6000000u, "TO 6000 kHz (%lu-%lu)", (unsigned long)fa, (unsigned long)fb);
+        SCANB(1); KEY(5); KEY(13); KEY(3);                              /* TO 50 MHz: FROM follows to 20 MHz */
+        ui_scan(&fa, &fb); CHECK(fa == 20000000u && fb == 50000000u, "TO 50 MHz: 30 MHz at most (%lu-%lu)", (unsigned long)fa, (unsigned long)fb);
+        SCANB(0); KEY(4); KEY(3); SCANB(1); KEY(6); KEY(3);
+        SCANB(1); KEY(15); ui_scan(&fa, &fb); CHECK(fa == 4000000u && fb == 6000000u, "X: no change");
+        const uint8_t z0 = S.zoom; S.zoom = ZOOM_WIDE2;
+        SCANB(2);
+        CHECK(ui_scan(NULL, NULL) == UI_SCAN_RUN && S.zoom == 1, "SCAN: sweeping, the spectrum at x1 (it was WIDE)");
+        /* the application's steps: 120 kHz of each, the rest blank; each sweep's time */
+        for (int sw = 0; sw < 6; ++sw) {
+            for (double lo = 4060000.0; lo < 6000000.0; lo += 120000.0) {
+                for (int c = 0; c < 380; ++c) { rs = rs * 1664525u + 1013904223u; col[c] = -120.0f + 6.0f * ((rs >> 8) / 16777216.0f - 0.5f); }
+                for (int c = 0; c < 380; ++c) if (fabs((c - 190 + 0.5) * hpc) > 60000.0) col[c] = -140.0f;
+                const int c1 = (int)((5013000.0 - lo) / hpc + 190), c2 = (int)((4410000.0 - lo) / hpc + 190);
+                if (c1 > 48 && c1 < 332) col[c1] = -95.0f;
+                if (c2 > 48 && c2 < 332) col[c2] = -100.0f;
+                ui_mon_frame(col, NULL, 380, lo, hpc, lo, ST.now_ms); ST.now_ms += 16;
+            }
+            ui_mon_look(17 * 16); ST.scan_sweep_ms = 17 * 16;
+        }
+        CHECK(ui_mon()->look_ms == 272, "the sweep time reaches the monitor (%lu)", (unsigned long)ui_mon()->look_ms);
+        ui_draw(); ppm("monitor_scan");
+        n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_CAP);
+        bool both = false;
+        for (int k = 0; k + 1 < n; ++k) both |= labs((long)ui_mon()->e[ix[k]].hz - 4410000) < 500 && labs((long)ui_mon()->e[ix[k + 1]].hz - 5013000) < 500;
+        CHECK(both, "the scan found 4410 and 5013 kHz");
+        S.mode = DM_AM; MONROW(n - 1 < 6 ? n - 1 : 0);
+        CHECK(ui_scan(NULL, NULL) == UI_SCAN_RUN && (S.freq_hz == 5013000u || S.freq_hz == 4410000u), "a row tunes; the scan goes on (%lu)", (unsigned long)S.freq_hz);
+        {   /* LISTEN holds the table: no frames go in, states and Seen stand still; RESUME carries on */
+            n = sigmon_list(ui_mon(), SM_BY_FREQ, ST.now_ms, ix, SIGMON_CAP);
+            char before[64], held[64], after[64];
+            sigmon_line(ui_mon(), ix[0], ST.now_ms, before, sizeof before);
+            const uint32_t fr0 = ui_mon()->frames;
+            SCANB(2); CHECK(ui_scan(NULL, NULL) == UI_SCAN_LISTEN && ui_mon()->look_ms == 272, "LISTEN: the sweep stops, its time kept");
+            for (int k = 0; k < 150; ++k) { MONFEED(1, 7123400.0, 25.0); }       /* 15 s of the dial's spectrum */
+            CHECK(ui_mon()->frames == fr0, "LISTEN: no frames go in (%lu -> %lu)", (unsigned long)fr0, (unsigned long)ui_mon()->frames);
+            sigmon_line(ui_mon(), ix[0], ui_mon_now(ST.now_ms), held, sizeof held);
+            CHECK(!strcmp(before, held), "LISTEN: the row as it was after 15 s (\"%s\" / \"%s\")", before, held);
+            ui_draw(); ppm("monitor_listen");
+            SCANB(2); CHECK(ui_scan(NULL, NULL) == UI_SCAN_RUN, "RESUME: sweeping again");
+            sigmon_line(ui_mon(), ix[0], ST.now_ms, after, sizeof after);
+            CHECK(!strcmp(before, after), "RESUME: no gap in the times (\"%s\")", after);
+        }
+        MONB(4); ui_draw(); ppm("main_scan");
+        tapxy(120, 20); CHECK(ui_in_menu(), "main screen while scanning");   /* the frequency: the keypad */
+        KEY(15); CHECK(!ui_in_menu(), "X: back to the main screen");
+        chip = false;
+        for (int x = 340; x >= 48 && !chip; x -= 4) { tapxy(x, 52); chip = ui_in_menu(); }
+        CHECK(chip && ui_scan(NULL, NULL) == UI_SCAN_RUN, "the SCAN chip opens the monitor");
+        SCANB(3); CHECK(ui_scan(NULL, NULL) == UI_SCAN_OFF && ui_mon() != NULL, "END: the scan stops, the monitor runs on");
+        ui_scan_cmd(UI_SCAN_RUN, 3500000u, 4000000u);
+        ui_scan(&fa, &fb); CHECK(ui_scan(NULL, NULL) == UI_SCAN_RUN && fa == 3500000u && fb == 4000000u, "console: scan 3500 4000");
+        MONB(3); CHECK(ui_mon() == NULL && ui_scan(NULL, NULL) == UI_SCAN_OFF, "STOP: the monitor and the scan off");
+        CHECK(ui_mon_attach(NULL, 0) == mon_rows, "the application takes the rows back");
+        S.zoom = z0;
         ui_mon_cmd(UI_MON_OFF);
         MONB(4);
         S.decoder = dec0; S.mode = mode0; S.freq_hz = f0;

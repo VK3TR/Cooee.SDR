@@ -95,6 +95,16 @@ int main(void)
     CHECK(feed(&c, "mon off\r") == CMD_MON && c.arg == 2, "mon off");
     CHECK(feed(&c, "mon clear\r") == CMD_MON && c.arg == 3, "mon clear");
     CHECK(feed(&c, "mon x\r") == CMD_BADARG, "mon: bad word");
+    CHECK(feed(&c, "scan\r") == CMD_SCAN && c.arg == 0, "scan: state");
+    CHECK(feed(&c, "scan off\r") == CMD_SCAN && c.arg == 1, "scan off");
+    CHECK(feed(&c, "scan listen\r") == CMD_SCAN && c.arg == 2, "scan listen");
+    CHECK(feed(&c, "scan resume\r") == CMD_SCAN && c.arg == 3, "scan resume");
+    CHECK(feed(&c, "scan 4000 6000\r") == CMD_SCAN && c.arg == 4000 && c.arg2 == 6000, "scan A B");
+    CHECK(feed(&c, "scan 144000 146000\r") == CMD_SCAN && c.arg == 144000 && c.arg2 == 146000, "scan VHF");
+    CHECK(feed(&c, "scan 1000 31001\r") == CMD_BADARG, "scan: 30 MHz at most");
+    CHECK(feed(&c, "scan 6000 4000\r") == CMD_BADARG, "scan: A below B");
+    CHECK(feed(&c, "scan 5 4000\r") == CMD_BADARG, "scan: from 10 kHz");
+    CHECK(feed(&c, "scan 4000\r") == CMD_BADARG, "scan: two numbers");
     CHECK(feed(&c, "mem 31 517000 usb\r") == CMD_MEM && c.arg == (31 | (2 << 8)) && c.arg2 == 517000, "mem N HZ MODE");
     CHECK(feed(&c, "mem 50 19679500 USB\r") == CMD_MEM && (c.arg & 0xff) == 50 && c.arg2 == 19679500, "mem 50, case");
     CHECK(feed(&c, "mem 7 off\r") == CMD_MEM && c.arg == 7, "mem N off");

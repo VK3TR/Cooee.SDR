@@ -368,6 +368,35 @@ int main(void)
         tsilent = 0;
     }
 
+    {   /* spec_fft_peak_pos: a carrier's frequency from the bins, to a few Hz, wherever it is in a
+         * column (the columns alone, with a parabola through them, missed by up to ~200 Hz: the
+         * signal monitor read a 1026 kHz carrier off frequency) */
+        static int16_t iq[SPEC_FFT_N * 2];
+        static int8_t pos[SPEC_COLS];
+        const float hpc = spec_fft_hz_per_col(1);
+        double worst = 0, worst_col = 0;
+        for (int step = 0; step < 20; ++step) {
+            const double f = 23437.0 + step * hpc / 20.0;       /* across one column, 21 Hz apart */
+            for (int k = 0; k < SPEC_FFT_N; ++k) {
+                const double ph = 2 * M_PI * f * k / 160000.0;
+                iq[2 * k] = (int16_t)(0.05 * sin(ph) * 32767 + (rand() % 21) - 10);
+                iq[2 * k + 1] = (int16_t)(0.05 * cos(ph) * 32767 + (rand() % 21) - 10);
+            }
+            float col[SPEC_COLS]; spec_fft_columns(iq, 0, 0, 1, 0.0f, col);
+            spec_fft_peak_pos(1, 0.0f, pos);
+            int p = 0; for (int c = 1; c < SPEC_COLS; ++c) if (col[c] > col[p]) p = c;
+            const double fine = (p - SPEC_COLS / 2 + 0.5 + pos[p] / 127.0) * hpc;
+            const double y0 = col[p - 1], y1 = col[p], y2 = col[p + 1], q = y0 - 2 * y1 + y2;
+            const double coarse = (p - SPEC_COLS / 2 + 0.5 + (q < 0 ? 0.5 * (y0 - y2) / q : 0)) * hpc;
+            if (fabs(fine - f) > worst) worst = fabs(fine - f);
+            if (fabs(coarse - f) > worst_col) worst_col = fabs(coarse - f);
+        }
+        const int ok = worst < 5.0;
+        printf("%s peak position: a carrier across a column, worst %.1f Hz from the bins (%.0f Hz from the columns)\n",
+               ok ? "OK  " : "FAIL", worst, worst_col);
+        fails += !ok;
+    }
+
     printf(fails ? "FAILED\n" : "PASSED\n");
     return fails;
 }

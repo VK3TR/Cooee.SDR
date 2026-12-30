@@ -11,29 +11,65 @@
 #define FLOOR_K    0.3f          /* its smoothing per frame */
 #define DUTY_K     16            /* duty: 1/16 of the way per frame */
 
+void sigmon_attach(sigmon_t *m, sigmon_ent_t *e, int cap)
+{
+    m->e = cap > 0 ? e : NULL;
+    m->cap = m->e ? (cap < SIGMON_CAP ? cap : SIGMON_CAP) : 0;
+    if (m->e) memset(m->e, 0, (size_t)m->cap * sizeof m->e[0]);
+}
+
 void sigmon_init(sigmon_t *m, float thr_db)
 {
+    sigmon_ent_t *const e = m->e;
+    const int cap = m->cap;
+    const uint32_t look = m->look_ms;
     memset(m, 0, sizeof *m);
+    sigmon_attach(m, e, cap);
+    m->look_ms = look;
     m->thr_db = thr_db > 0 ? thr_db : SIGMON_THR_DB;
 }
 
 void sigmon_clear(sigmon_t *m)
 {
-    for (int i = 0; i < SIGMON_N; ++i)
+    for (int i = 0; i < m->cap; ++i)
         if (!(m->e[i].flags & SIGMON_PIN)) memset(&m->e[i], 0, sizeof m->e[i]);
     m->evicted = m->dropped = 0;
 }
 
+void sigmon_set_look(sigmon_t *m, uint32_t look_ms) { m->look_ms = look_ms; }
+
+void sigmon_shift(sigmon_t *m, uint32_t dt_ms)
+{
+    for (int i = 0; i < m->cap; ++i) {
+        sigmon_ent_t *e = &m->e[i];
+        if (!(e->flags & SIGMON_USED)) continue;
+        e->first_ms += dt_ms; e->last_ms += dt_ms;
+    }
+    if (m->last_ms) m->last_ms += dt_ms;
+}
+
+/* the times, at least so many looks (sigmon.h) */
+static uint32_t at_least(uint32_t ms, uint32_t look, uint32_t looks10) { const uint32_t l = look * looks10 / 10u; return l > ms ? l : ms; }
+static uint32_t pend_ms(const sigmon_t *m)  { return at_least(SIGMON_PEND_MS, m->look_ms, 40); }
+static uint32_t live_ms(const sigmon_t *m)  { return at_least(SIGMON_LIVE_MS, m->look_ms, 25); }
+static uint32_t burst_ms(const sigmon_t *m) { return at_least(SIGMON_BURST_MS, m->look_ms, 40); }
+static uint32_t evict_ms(const sigmon_t *m) { return at_least(500, m->look_ms, 20); }
+
 void sigmon_set_am(sigmon_t *m, bool on) { m->am = on; }
 
-sigmon_state_t sigmon_state(const sigmon_ent_t *e, uint32_t now)
+static sigmon_state_t state_of(const sigmon_t *m, const sigmon_ent_t *e, uint32_t now)
 {
     if (!(e->flags & SIGMON_USED)) return SM_NONE;
     if (e->hits < SIGMON_CONFIRM) return SM_PENDING;
     const uint32_t age = now - e->last_ms;
-    if (age < SIGMON_LIVE_MS && e->duty >= 128) return SM_LIVE;
-    if (age < SIGMON_BURST_MS) return SM_BURST;
+    if (age < live_ms(m) && e->duty >= 128) return SM_LIVE;
+    if (age < burst_ms(m)) return SM_BURST;
     return SM_HEARD;
+}
+
+sigmon_state_t sigmon_state(const sigmon_t *m, int i, uint32_t now)
+{
+    return i >= 0 && i < m->cap ? state_of(m, &m->e[i], now) : SM_NONE;
 }
 
 const char *sigmon_state_name(sigmon_state_t s)
@@ -42,21 +78,22 @@ const char *sigmon_state_name(sigmon_state_t s)
     return (unsigned)s < sizeof N / sizeof N[0] ? N[s] : "";
 }
 
-typedef struct { float c, lo, hi, snr; } det_t;   /* columns from x0 (float: 2 GHz in Hz would lose 128 Hz) */
+typedef struct { float c, lo, hi, snr, skew; } det_t;   /* columns from x0 (float: 2 GHz in Hz would lose 128 Hz);
+                                                         * skew: dB, lower half over upper (NAN: too narrow) */
 
 /* an entry for a new signal: a free one, else the one heard longest ago that is not live or
- * pinned or heard in the last EVICT_MS (a new one still being confirmed: evicting it would let
+ * pinned or within the eviction guard (a new one still being confirmed: evicting it would let
  * signals take turns in one entry, none confirmed), else none (the signal is dropped) */
-#define EVICT_MS 500
 static sigmon_ent_t *new_entry(sigmon_t *m, uint32_t now)
 {
     sigmon_ent_t *best = NULL;
     uint32_t best_age = 0;
-    for (int i = 0; i < SIGMON_N; ++i) {
+    const uint32_t guard = evict_ms(m);
+    for (int i = 0; i < m->cap; ++i) {
         sigmon_ent_t *e = &m->e[i];
         if (!(e->flags & SIGMON_USED)) return e;
         const uint32_t age = now - e->last_ms;
-        if ((e->flags & SIGMON_PIN) || age < EVICT_MS || sigmon_state(e, now) == SM_LIVE) continue;
+        if ((e->flags & SIGMON_PIN) || age < guard || state_of(m, e, now) == SM_LIVE) continue;
         if (!best || age > best_age) { best = e; best_age = age; }
     }
     if (!best) { m->dropped++; return NULL; }
@@ -67,7 +104,7 @@ static sigmon_ent_t *new_entry(sigmon_t *m, uint32_t now)
 
 static uint32_t hz_of(double f) { return f <= 0 ? 0 : f >= 4294967295.0 ? 4294967295u : (uint32_t)(f + 0.5); }
 
-void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc, double lo, uint32_t now)
+void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double centre, double hpc, double lo, uint32_t now)
 {
     if (n <= 0 || n > SIGMON_COLS_MAX || !(hpc > 0)) return;
     const double x0 = centre - (double)(n / 2) * hpc;          /* column 0's lower edge */
@@ -84,14 +121,16 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
         h[b < 0 ? 0 : b >= H_BINS ? H_BINS - 1 : b]++;
         nok++;
     }
-    const uint32_t dt = m->last_ms ? now - m->last_ms : 100u;  /* the time this frame stands for */
+    /* the time one look stands for: in a scan the sweep; else since the last frame, at most 1 s */
+    const uint32_t dt0 = m->last_ms ? now - m->last_ms : 100u;
+    const uint32_t dt = m->look_ms ? m->look_ms : dt0 < 1000u ? dt0 : 1000u;
     m->last_ms = now;
     m->frames++;
     if (nok < 16) return;                                       /* nothing to judge a floor by */
     int want = nok * FLOOR_PCT / 100, acc = 0, b = 0;
     while (b < H_BINS - 1 && acc + h[b] <= want) acc += h[b++];
     const float fl = (float)(b + H_LO) + 0.5f;
-    if (!m->have_floor || fabs(hpc - m->hpc) > 0.01 * hpc) m->floor_db = fl;   /* first frame, or another scale */
+    if (!m->have_floor || m->look_ms || fabs(hpc - m->hpc) > 0.01 * hpc) m->floor_db = fl;   /* first frame, a scan, or another scale */
     else m->floor_db += FLOOR_K * (fl - m->floor_db);
     m->have_floor = true;
     m->hpc = hpc; m->span_lo = x0; m->span_hi = x0 + n * hpc;
@@ -111,12 +150,23 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
         }
         c = z + 1;
         if (db[p] < T) continue;
-        double fr = 0.0;                                        /* the peak between columns: a parabola */
-        if (p > 0 && p < n - 1 && ok[p - 1] && ok[p + 1]) {
+        double fr = 0.0;                                        /* the peak between columns: from the bins, */
+        if (pos) fr = pos[p] / 127.0;                           /* else a parabola through the columns */
+        else if (p > 0 && p < n - 1 && ok[p - 1] && ok[p + 1]) {
             const double y0 = db[p - 1], y1 = db[p], y2 = db[p + 1], q = y0 - 2.0 * y1 + y2;
             if (q < 0) { fr = 0.5 * (y0 - y2) / q; if (fr > 0.5) fr = 0.5; if (fr < -0.5) fr = -0.5; }
         }
-        const det_t s = { (float)((double)p + 0.5 + fr), (float)a, (float)(z + 1), db[p] - m->floor_db };
+        float skew = NAN;                                       /* SSB: a voice is strongest near its carrier */
+        if (z - a + 1 >= 4) {
+            const int mid = (a + z + 1) / 2;
+            double pl = 0, ph = 0;
+            for (int q = a; q <= z; ++q) {
+                const double pw = ok[q] ? pow(10.0, 0.1 * (db[q] - m->floor_db)) : 0.0;
+                if (q < mid) pl += pw; else ph += pw;
+            }
+            if (pl > 0 && ph > 0) skew = (float)(10.0 * log10(pl / ph));
+        }
+        const det_t s = { (float)((double)p + 0.5 + fr), (float)a, (float)(z + 1), db[p] - m->floor_db, skew };
         if (nd < SIGMON_DET_MAX) d[nd++] = s;
         else {                                                  /* keep the strongest */
             int w = 0; for (int k = 1; k < nd; ++k) if (d[k].snr < d[w].snr) w = k;
@@ -127,7 +177,10 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
     /* each signal to the entry it overlaps (the nearest), else a new one; two signals on one
      * entry in a frame (a voice in syllables) count once, with the stronger */
     const double tol = hpc > SIGMON_MATCH_HZ ? hpc : SIGMON_MATCH_HZ;
-    bool hit[SIGMON_N];
+    /* a carrier's steadiness can be judged with the bins' peak (pos) or columns of 60 Hz or less */
+    const bool fine = pos != NULL || hpc <= 60.0;
+    const double steady_hz = hpc * 0.1 > 25.0 ? hpc * 0.1 : 25.0;
+    bool hit[SIGMON_CAP];
     memset(hit, 0, sizeof hit);
     for (int k = 0; k < nd; ++k) {                              /* strongest first */
         int s = k; for (int q = k + 1; q < nd; ++q) if (d[q].snr > d[s].snr) s = q;
@@ -136,7 +189,7 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
     for (int k = 0; k < nd; ++k) {
         const double dhz = x0 + d[k].c * hpc, dlo = x0 + d[k].lo * hpc, dhi = x0 + d[k].hi * hpc;
         int best = -1; double bd = 0;
-        for (int i = 0; i < SIGMON_N; ++i) {
+        for (int i = 0; i < m->cap; ++i) {
             const sigmon_ent_t *e = &m->e[i];
             if (!(e->flags & SIGMON_USED)) continue;
             const double dist = fabs(dhz - (double)e->hz);
@@ -149,20 +202,40 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
                               ((double)e->hz >= dlo - g && (double)e->hz <= dhi + g);
             if (over && (best < 0 || dist < bd)) { best = i; bd = dist; }
         }
-        if (m->am && !(best >= 0 && (m->e[best].flags & SIGMON_PIN))) {   /* a carrier's sideband? */
+        if (!(best >= 0 && (m->e[best].flags & SIGMON_PIN))) {  /* a carrier's sideband? */
             int c = 0;
-            for (; c < SIGMON_N; ++c) {
+            for (; c < m->cap; ++c) {
                 const sigmon_ent_t *e = &m->e[c];
-                if (c == best || !hit[c] || sigmon_state(e, now) != SM_LIVE) continue;
+                if (c == best || !hit[c] || state_of(m, e, now) != SM_LIVE || !(m->am || e->car >= SIGMON_STEADY)) continue;
                 if (fabs(dhz - (double)e->hz) <= SIGMON_SB_HZ && e->snr10 >= (int)lrintf((d[k].snr + SIGMON_SB_DB) * 10.0f)) break;
             }
-            if (c < SIGMON_N) continue;
+            if (c < m->cap) {                                   /* AM evidence for the carrier: a sideband this side */
+                sigmon_ent_t *const ce = &m->e[c];
+                const unsigned lo4 = ce->sb & 15u, hi4 = ce->sb >> 4;
+                if (dhz < (double)ce->hz) ce->sb = (uint8_t)((hi4 << 4) | (lo4 < 15u ? lo4 + 1u : 15u));
+                else ce->sb = (uint8_t)(((hi4 < 15u ? hi4 + 1u : 15u) << 4) | lo4);
+                if (m->am || ((ce->sb & 15u) >= SIGMON_SB_SEEN && (ce->sb >> 4) >= SIGMON_SB_SEEN)) {   /* joins it */
+                    const sigmon_ent_t *be = best >= 0 ? &m->e[best] : NULL;   /* a row it had before the carrier was known as AM */
+                    if (be && fabs((double)be->hz - (double)ce->hz) <= SIGMON_SB_HZ && be->best10 + (int)(SIGMON_SB_DB * 10.0f) <= ce->best10)
+                        memset(&m->e[best], 0, sizeof m->e[best]);
+                    continue;
+                }
+            }
         }
         sigmon_ent_t *e;
         if (best >= 0) {
             if (hit[best]) continue;
             e = &m->e[best];
             const double w = 1.0 / (e->hits < 8 ? e->hits + 1 : 8);   /* the mean of the first 8, then 1/8 */
+            if (fine) {                                         /* a carrier stays put; a voice's peak wanders */
+                const int st = fabs(dhz - (double)e->hz) <= steady_hz ? 255 : 0;
+                e->car = (uint8_t)(e->car + (st - (int)e->car) / 4);
+                e->flags |= SIGMON_FINE;
+            }
+            if ((e->hits & 7u) == 7u) {                         /* sideband evidence fades */
+                const unsigned lo4 = e->sb & 15u, hi4 = e->sb >> 4;
+                e->sb = (uint8_t)(((hi4 ? hi4 - 1u : 0u) << 4) | (lo4 ? lo4 - 1u : 0u));
+            }
             e->hz = hz_of(e->hz + (dhz - (double)e->hz) * w);
             e->lo_hz = hz_of(e->lo_hz + (dlo - (double)e->lo_hz) * w);
             e->hi_hz = hz_of(e->hi_hz + (dhi - (double)e->hi_hz) * w);
@@ -180,25 +253,62 @@ void sigmon_push(sigmon_t *m, const float *db, int n, double centre, double hpc,
         const int s10 = (int)lrintf(d[k].snr * 10.0f);
         e->snr10 = (int16_t)(s10 > 32767 ? 32767 : s10);
         if (e->snr10 > e->best10) e->best10 = e->snr10;
+        if (!isnan(d[k].skew)) {                                /* 0.25 dB, 1/8 of the way a look */
+            const int sk = (int)lrintf(d[k].skew * 4.0f), v = e->skew + (sk - e->skew) / 8;
+            e->skew = (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
+        }
         e->last_ms = now;
-        e->on_ms += dt < 1000u ? dt : 1000u;
+        e->on_ms += dt;
     }
 
-    /* duty for the entries this frame could see; unconfirmed ones not heard again go */
-    for (int i = 0; i < SIGMON_N; ++i) {
+    /* duty for the entries this frame could see (a column with data: not blank, not the LO's;
+     * a scan blanks all but its own stretch); unconfirmed ones not heard again go */
+    const uint32_t pend = pend_ms(m);
+    for (int i = 0; i < m->cap; ++i) {
         sigmon_ent_t *e = &m->e[i];
         if (!(e->flags & SIGMON_USED)) continue;
-        if (e->hits < SIGMON_CONFIRM && now - e->first_ms > SIGMON_PEND_MS) { memset(e, 0, sizeof *e); continue; }
-        if (e->hz < m->span_lo || e->hz >= m->span_hi || fabs((double)e->hz - lo) <= lz) continue;
+        if (e->hits < SIGMON_CONFIRM && now - e->first_ms > pend) { memset(e, 0, sizeof *e); continue; }
+        const double ec = ((double)e->hz - x0) / hpc;
+        if (ec < 0.0 || ec >= (double)n || !ok[(int)ec]) continue;
         e->duty = (uint8_t)(e->duty + ((hit[i] ? 255 : 0) - (int)e->duty) / DUTY_K);
     }
+}
+
+sigmon_class_t sigmon_class(const sigmon_t *m, int i)
+{
+    if (i < 0 || i >= m->cap || !(m->e[i].flags & SIGMON_USED)) return SC_UNKNOWN;
+    const sigmon_ent_t *e = &m->e[i];
+    if (e->hits < 2 * SIGMON_CONFIRM) return SC_UNKNOWN;
+    const double w = e->hi_hz > e->lo_hz ? (double)(e->hi_hz - e->lo_hz) : 0.0;
+    const double left = (double)e->hz - e->lo_hz, right = (double)e->hi_hz - e->hz;
+    if (w >= SIGMON_WFM_HZ) return SC_WFM;
+    if (!(e->flags & SIGMON_FINE)) return SC_UNKNOWN;           /* no fine peak: the width alone says too little */
+    if (e->car >= SIGMON_STEADY) {                              /* a carrier */
+        if (((e->sb & 15u) >= SIGMON_SB_SEEN && (e->sb >> 4) >= SIGMON_SB_SEEN) ||
+            (w >= 2500.0 && left >= 0.3 * w && right >= 0.3 * w)) return SC_AM;   /* sidebands both sides */
+        if (w < 2500.0) return e->duty >= 200 ? SC_CARRIER : SC_CW;   /* narrow (its own spread: 3-4 columns at x1): steady, or keyed */
+        return SC_AM;                                           /* a carrier with something beside it */
+    }
+    if (w >= 6000.0 && w < SIGMON_WFM_HZ / 4) return SC_NFM;    /* no steady carrier, 6-15 kHz */
+    if (w >= 1200.0 && w < 4500.0) {                            /* a voice's width */
+        if (e->skew >= 6) return SC_USB;                        /* 1.5 dB stronger in its lower half */
+        if (e->skew <= -6) return SC_LSB;
+        return SC_SSB;
+    }
+    return SC_UNKNOWN;
+}
+
+const char *sigmon_class_name(sigmon_class_t c)
+{
+    static const char *const N[SC_N] = { "?", "AM", "USB", "LSB", "SSB", "CW", "CAR", "NFM", "WFM" };
+    return (unsigned)c < SC_N ? N[c] : "?";
 }
 
 int sigmon_count(const sigmon_t *m, uint32_t now, int *live)
 {
     int n = 0, l = 0;
-    for (int i = 0; i < SIGMON_N; ++i) {
-        const sigmon_state_t s = sigmon_state(&m->e[i], now);
+    for (int i = 0; i < m->cap; ++i) {
+        const sigmon_state_t s = state_of(m, &m->e[i], now);
         if (s <= SM_PENDING) continue;
         n++; l += s == SM_LIVE;
     }
@@ -223,9 +333,9 @@ static bool before(const sigmon_ent_t *a, const sigmon_ent_t *b, sigmon_sort_t b
 int sigmon_list(const sigmon_t *m, sigmon_sort_t by, uint32_t now, uint8_t *idx, int max)
 {
     int n = 0;
-    for (int i = 0; i < SIGMON_N && n < max; ++i) {
-        if (sigmon_state(&m->e[i], now) <= SM_PENDING) continue;
-        int j = n++;                                            /* insertion sort: 40 at most */
+    for (int i = 0; i < m->cap && n < max; ++i) {
+        if (state_of(m, &m->e[i], now) <= SM_PENDING) continue;
+        int j = n++;                                            /* insertion sort: 256 at most, twice a second */
         while (j > 0 && before(&m->e[i], &m->e[idx[j - 1]], by)) { idx[j] = idx[j - 1]; --j; }
         idx[j] = (uint8_t)i;
     }
@@ -234,7 +344,7 @@ int sigmon_list(const sigmon_t *m, sigmon_sort_t by, uint32_t now, uint8_t *idx,
 
 void sigmon_pin(sigmon_t *m, int i, bool on)
 {
-    if (i < 0 || i >= SIGMON_N || !(m->e[i].flags & SIGMON_USED)) return;
+    if (i < 0 || i >= m->cap || !(m->e[i].flags & SIGMON_USED)) return;
     if (on) m->e[i].flags |= SIGMON_PIN; else m->e[i].flags &= (uint8_t)~SIGMON_PIN;
 }
 
@@ -249,16 +359,18 @@ static void dur(char *b, int n, uint32_t ms)                    /* 4 characters:
 
 void sigmon_header(char *b, int n)
 {
-    snprintf(b, (size_t)n, " %10s %5s %4s %4s %4s %-5s", "kHz", "BW", "dB", "On", "Seen", "State");
+    snprintf(b, (size_t)n, " %9s %-3s %5s %4s %4s %4s %-5s", "kHz", "Mod", "BW", "dB", "On", "Seen", "State");
 }
 
 void sigmon_line(const sigmon_t *m, int i, uint32_t now, char *b, int n)
 {
     if (n > 0) b[0] = 0;
-    if (i < 0 || i >= SIGMON_N || !(m->e[i].flags & SIGMON_USED)) return;
+    if (i < 0 || i >= m->cap || !(m->e[i].flags & SIGMON_USED)) return;
     const sigmon_ent_t *e = &m->e[i];
     char fq[16], bw[16], on[8], seen[8];
-    if (m->hpc > 0 && m->hpc < 60.0) snprintf(fq, sizeof fq, "%.2f", e->hz / 1000.0);   /* narrow views: 10 Hz */
+    /* 10 Hz where it is known that well: narrow views, or a carrier's peak from the bins; 1 GHz up: 100 Hz (9 places) */
+    const bool fine = (m->hpc > 0 && m->hpc < 60.0) || ((e->flags & SIGMON_FINE) && e->car >= SIGMON_STEADY);
+    if (fine && e->hz < 1000000000u) snprintf(fq, sizeof fq, "%.2f", e->hz / 1000.0);
     else snprintf(fq, sizeof fq, "%.1f", e->hz / 1000.0);
     /* the width at the view's resolution; 3 columns or less (a carrier: its FFT spread) is "<"
      * that, narrower than the view can show */
@@ -269,8 +381,8 @@ void sigmon_line(const sigmon_t *m, int i, uint32_t now, char *b, int n)
     else snprintf(bw, sizeof bw, lt ? "<%2luk" : "%3luk", (unsigned long)((w + 500u) / 1000u));
     dur(on, sizeof on, e->on_ms);
     const uint32_t age = now - e->last_ms;
-    if (age < SIGMON_LIVE_MS) snprintf(seen, sizeof seen, " now"); else dur(seen, sizeof seen, age);
+    if (age < live_ms(m)) snprintf(seen, sizeof seen, " now"); else dur(seen, sizeof seen, age);
     const int best = e->best10 > -32768 ? (e->best10 + (e->best10 >= 0 ? 5 : -5)) / 10 : 0;
-    snprintf(b, (size_t)n, "%c%10s %5s %+4d %4s %4s %-5s", (e->flags & SIGMON_PIN) ? '*' : ' ', fq, bw, best, on, seen,
-             sigmon_state_name(sigmon_state(e, now)));
+    snprintf(b, (size_t)n, "%c%9s %-3s %5s %+4d %4s %4s %-5s", (e->flags & SIGMON_PIN) ? '*' : ' ', fq,
+             sigmon_class_name(sigmon_class(m, i)), bw, best, on, seen, sigmon_state_name(state_of(m, e, now)));
 }

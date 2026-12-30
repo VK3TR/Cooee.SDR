@@ -55,6 +55,9 @@ const char CONSOLE_HELP[] =
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
     "  mon [on|off|clear]  signal monitor (DECODE > MONITOR): list its table, or\r\n"
     "                start, stop or clear it\r\n"
+    "  scan [A B|off|listen|resume]  monitor scan: state; sweep A..B kHz (at\r\n"
+    "                most 30 MHz wide, monitor on, decoders off); stop; listen at\r\n"
+    "                the dial; sweep again\r\n"
     "  usbaudio      restart once with USB audio (16 kHz audio + 160 kHz I/Q);\r\n"
     "                any reset returns to the normal USB layout\r\n";
 
@@ -211,6 +214,20 @@ static cmd_t parse(cline_t *c)
         else if (eq(argp, "clear")) c->arg = 3; else return CMD_BADARG;
         return CMD_MON;
     }
+    if (argp && eq(w, "scan")) {          /* arg: 1 off, 2 listen, 3 resume (ui.h UI_SCAN_* + 1); or A B kHz in arg, arg2 */
+        if (eq(argp, "off")) { c->arg = 1; return CMD_SCAN; }
+        if (eq(argp, "listen")) { c->arg = 2; return CMD_SCAN; }
+        if (eq(argp, "resume") || eq(argp, "on")) { c->arg = 3; return CMD_SCAN; }
+        char *a = (char *)argp, *b;
+        for (b = a; *b && *b != ' '; ++b) {}
+        if (!*b) return CMD_BADARG;
+        *b++ = 0; while (*b == ' ') b++;
+        int32_t f0, f1;
+        if (!number(a, &f0) || !number(b, &f1) || f0 < (int32_t)(SET_FREQ_MIN_HZ / 1000) || f1 > (int32_t)(SET_FREQ_MAX_HZ / 1000) ||
+            f1 <= f0 || f1 - f0 > 30000) return CMD_BADARG;
+        c->arg = f0; c->arg2 = f1;                    /* f0 >= 10: not one of the words */
+        return CMD_SCAN;
+    }
     if (argp && eq(w, "out")) {
         if (eq(argp, "hp")) c->arg = 0; else if (eq(argp, "spk")) c->arg = 1;
         else if (eq(argp, "both")) c->arg = 2; else return CMD_BADARG;
@@ -232,6 +249,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "save")) return CMD_SAVE;
         if (eq(w, "framscan")) return CMD_FRAMSCAN;
         if (eq(w, "mon")) { c->arg = 0; return CMD_MON; }
+        if (eq(w, "scan")) { c->arg = 0; return CMD_SCAN; }
         if (eq(w, "usbaudio")) return CMD_USBAUDIO;
     }
     static const struct { const char *name; cmd_t cmd; int32_t lo, hi; bool onoff; } T[] = {

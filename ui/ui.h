@@ -46,6 +46,7 @@ typedef struct {                   /* live values the UI shows (owned by the app
     bool     audio_scope;          /* FT8/FT4: the spectrum is the audio, 0 Hz at column 0 (centre_hz = mid-span) */
     const char *decoder_name;      /* label on the MODE-menu decoder tile */
     uint32_t now_ms;
+    uint32_t scan_sweep_ms;        /* MONITOR > SCAN: the last sweep's time (0: none yet) */
     char     rds_ps[9];            /* WFM: RDS station name, "" if none */
     char     rds_rt[65];           /* WFM: RDS RadioText */
 } ui_status_t;
@@ -61,10 +62,22 @@ void ui_hw_attach(const ui_hw_t *hw);      /* app-owned, kept */
  * (not the audio scope), in dBm, as the spectrum shows it; it does nothing while the monitor
  * is off. The console reads it (ui_mon: NULL while off) and starts, stops or clears it. */
 struct sigmon;
-void ui_mon_frame(const float *db, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms);
+/* a panorama frame for the signal monitor; pos (or NULL): each column's peak bin (spec_fft_peak_pos) */
+void ui_mon_frame(const float *db, const int8_t *pos, int n, double centre_hz, double hz_per_col, double lo_hz, uint32_t now_ms);
 const struct sigmon *ui_mon(void);
+uint32_t ui_mon_now(uint32_t now_ms);   /* the time to read the table at: held during a scan's LISTEN */
 enum { UI_MON_ON = 1, UI_MON_OFF, UI_MON_CLEAR };
 void ui_mon_cmd(int op);
+/* the monitor's rows: the application gives them (heap, only while ui_mon_on(): the decoders
+ * are off then) and takes them back; returns the rows it had (NULL: none) */
+bool ui_mon_on(void);
+void *ui_mon_attach(void *rows, int cap);
+/* MONITOR > SCAN: the state and range the screen asks for; the application sweeps and gives
+ * each sweep's time (ui_mon_look) and each step's columns (ui_mon_frame) */
+enum { UI_SCAN_OFF = 0, UI_SCAN_RUN, UI_SCAN_LISTEN };
+int  ui_scan(uint32_t *from_hz, uint32_t *to_hz);
+void ui_scan_cmd(int state, uint32_t from_hz, uint32_t to_hz);   /* console; from, to 0: as set */
+void ui_mon_look(uint32_t look_ms);
 bool ui_hw_shown(void);
 void ui_hw_updated(void);
 

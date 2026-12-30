@@ -205,34 +205,72 @@ list. NCDXF goes to the beacon frequency in the amateur band you are on, else th
 ### Signal monitor
 **DECODE > MONITOR** lists the signals that the spectrum shows. Use it to see what is on a
 band, and what comes and goes, while you listen. It works in every spectrum width, from 5 kHz
-to WIDE x8 (960 kHz), but not while FT8, FT4 or WSPR show the audio scope.
+to WIDE x8 (960 kHz). With **SCAN** it sweeps a range of up to 30 MHz instead (see below).
+Opening the screen starts nothing: tap **SCAN** to sweep the range, or **START** to watch the
+spectrum as shown. While the monitor is on, the decoders are off: the title shows, for example, "FT8 paused".
+They start again when you stop the monitor.
 
-- Each row shows the frequency, the bandwidth, the best level over the noise floor (dB), the
-  time on, when it was last heard, and a state:
+- Each row shows the frequency, the mode the signal looks like, the bandwidth, the best level
+  over the noise floor (dB), the time on, when it was last heard, and a state:
   - **LIVE**: heard in the last 1.5 s, in at least half of the recent frames (a steady signal).
   - **BURST**: heard in the last 10 s, but not steady (a signal that comes and goes, or one
     that just stopped).
   - **HEARD**: heard earlier.
 - A signal must be at least the threshold over the noise floor, and be seen in 3 frames within
   2 s, before it is listed. A noise peak seldom comes back at the same place.
+- The frequency of a carrier comes from the FFT bins (78 Hz apart), refined between them, so it
+  is shown to 10 Hz: 1026.00 kHz. Other signals are shown to 100 Hz. On the x1, x2 and x4 widths
+  and in a scan; not in WIDE.
+- The mode is worked out from the signal's own spectrum over several looks:
+  - **AM**: a carrier that stays put (within 25 Hz) with sidebands on both sides.
+  - **CAR**: a steady narrow carrier that is always on (a beacon, an AM station with no audio).
+  - **CW**: a steady narrow carrier that comes and goes.
+  - **USB** / **LSB**: no steady carrier, 1.2-4.5 kHz wide, stronger in its lower (USB) or upper
+    (LSB) half. Speech is strongest at 300-800 Hz, next to the missing carrier. **SSB**: the
+    halves are level.
+  - **NFM**: no steady carrier, 6-15 kHz wide. **WFM**: 60 kHz or wider.
+  - **?**: not seen enough yet, in WIDE, or none of these. Data modes such as FT8 and RTTY are not
+    told apart; they may show as USB, LSB or SSB.
+- In AM and SAM, and for any carrier marked AM, a weaker signal within 4.5 kHz, at least 6 dB
+  under it, is taken as that station's sidebands and gets no row of its own.
 - The bandwidth is measured at the spectrum's resolution (421 Hz a column at the x1 width).
   "<" means narrower than that: a carrier shows as "<1.3k" at x1.
-- In AM and SAM, a weaker signal within 4.5 kHz of a LIVE carrier, at least 6 dB under it, is
-  taken as that station's sidebands and gets no row of its own. A pinned row still counts it.
-  In the other modes every signal gets a row, so a weak CW signal next to a strong one shows.
 - The frequencies are absolute, so the list stays when you tune or change the width.
-  The table holds 40 signals. When it is full, a new signal replaces the one heard longest ago
+  The table holds 256 signals. When it is full, a new signal replaces the one heard longest ago
   that is not LIVE or pinned.
-- Tap a row to tune to it, as a tap on the spectrum does: CW puts the tone at the filter's
-  pitch; USB and LSB put the edge of the voice at the filter's low edge; AM goes to the carrier,
+- Tap a row to tune to it in its mode: AM, USB, LSB, CW, NFM or WFM (SSB: LSB below 10 MHz,
+  USB above; CAR and ? keep your mode). Then, as a tap on the spectrum does: CW puts the tone at
+  the filter's pitch; USB and LSB put the edge of the voice at the filter's low edge; AM goes to the carrier,
   to the nearest kHz. The screen stays open, so you can try one row after another.
 - Hold a row to pin it. Pinned rows come first, are never replaced, and CLEAR keeps them.
-- Turn the tuning knob for the next page (8 rows a page). **SORT** orders by frequency, level,
+- Turn the tuning knob for the next page (7 rows a page). **SORT** orders by frequency, level,
   time on or last heard. **THR** sets the threshold: 10, 15 or 20 dB.
 - **Back** leaves the monitor running. The main screen then shows a **MON** chip with the
   number of LIVE signals. Tap the chip to open the monitor again. **STOP** ends it.
 - The table is not saved: it starts empty after a power-off. The console command `mon` lists it,
   and `mon on`, `mon off` and `mon clear` work as the buttons.
+
+**Scan.** The line under the title sets the range: tap the first or the second frequency, type
+it on the keypad and press MHz or kHz. The range can be up to 30 MHz wide. The first range is
+your dial frequency minus 1 MHz to plus 1 MHz.
+
+- **SCAN** starts the sweep. The radio steps through the range 120 kHz at a time and gives the
+  monitor each step. The audio is muted, the S-meter holds and the spectrum stands still. If the
+  spectrum was WIDE, it goes to x1 (the WIDE views mute the audio, so LISTEN would be silent).
+- Every other sweep is shifted by 60 kHz, so a signal at one step's centre (the tuner's own
+  frequency, which the monitor ignores) is seen in the next sweep.
+- The title shows the sweep time. The estimate is about 0.3 s for 2 MHz and 4 s for 30 MHz (not
+  yet measured on the radio). A signal must be seen in 3 sweeps before it is listed, and the
+  LIVE and BURST times grow with the sweep (LIVE: at least 2.5 sweeps).
+- Tap a row to tune the dial to it. The scan goes on.
+- **LISTEN** stops the sweep at the dial and turns the audio on. The table is held as it was:
+  no rows are added, and the states and Seen times stand still (the title says "table held").
+  **RESUME** mutes the audio and sweeps again, carrying on as if it had not stopped. **END** stops the scan;
+  the table stays.
+- The band filters and the preselector follow the steps, so a range across 12 MHz or 27 MHz
+  works.
+- Console: `scan 4000 6000` (kHz) starts a scan; `scan listen`, `scan resume`, `scan off`;
+  `scan` alone gives its state.
 
 BAND memory pages 3 and 4 hold the NAVTEX and radiofax frequencies (defaults, and the
 `mem` console command): page 3 is NAVTEX 490, 518 and 4209.5 kHz, then HF MSI 4210,
@@ -245,7 +283,7 @@ Bureau of Meteorology's current schedule.
 
 ### USB
 - **Console:** the serial port shows a log, and you can type commands such as
-  `status`, `tune`, `mode`, `dec`, `mem`, `mon`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
+  `status`, `tune`, `mode`, `dec`, `mem`, `mon`, `scan`, `mycall`, `qth`, `save` and `dfu`. Type `help` for
   the full list.
 - **CAT control:** a second serial port emulates a Kenwood TS-480 and replies as stock
   does. It works with logging and digital-mode programs.

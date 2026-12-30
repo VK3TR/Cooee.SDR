@@ -14,6 +14,12 @@
 void  spec_fft_init(void);
 /* iq: SPEC_FFT_N stereo int16 frames as delivered by the SAI (L=Q, R=I). */
 void  spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, float centre_hz, float *col_db);
+/* after spec_fft_columns (the same zoom and centre): where each column's strongest bin is,
+ * refined between bins, in 1/127 of a column from the column's middle (-127..127: a peak
+ * can lie a little outside its column, whose first bin is on its edge; 3.3 Hz at x1). A column is
+ * the strongest of ~5 bins (78 Hz each, 421 Hz a column at x1), so this gives a carrier's
+ * frequency to a few Hz where the columns alone gave it to 100-200 Hz (the signal monitor). */
+void  spec_fft_peak_pos(int zoom, float centre_hz, int8_t *pos);
 /* Wide view: segs x SPEC_WIDE_STEP_HZ centred on the home LO (segs <= SPEC_WIDE_SEGS_MAX), each
  * segment an I/Q block (n frames, n <= SPEC_FFT_N; a shorter one is zero-padded) taken at its own LO,
  * spec_fft_wide_seg_hz(k, segs) from home (4 segments: -180, -60, +60, +180 kHz). Only +-60 kHz

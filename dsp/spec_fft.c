@@ -224,6 +224,34 @@ void spec_fft_columns(const int16_t *iq, int iq_swap, int q_invert, int zoom, fl
     }
 }
 
+void spec_fft_peak_pos(int zoom, float centre_hz, int8_t *pos)
+{
+    if (zoom != 2 && zoom != 4) zoom = 1;
+    const int off = (int)lroundf(centre_hz * SPEC_FFT_N / (float)RX_FS_IN);
+    const int span = SPEC_FFT_N / zoom, first = (SPEC_FFT_N - span) / 2 + off;
+    const float cols_per_bin = (float)SPEC_COLS / (float)span;
+    for (int c = 0; c < SPEC_COLS; ++c) {
+        int b0 = first + c * span / SPEC_COLS, b1 = first + (c + 1) * span / SPEC_COLS;
+        if (b1 <= b0) b1 = b0 + 1;
+        pos[c] = 0;
+        if (b0 < 1 || b1 > SPEC_FFT_N - 1) continue;
+        int pb = b0; float pk = bin_pow(b0);
+        for (int b = b0 + 1; b < b1; ++b) { const float p = bin_pow(b); if (p > pk) { pk = p; pb = b; } }
+        /* the peak between bins: a parabola through the log power of it and its neighbours (the
+         * Blackman-Harris main lobe is near Gaussian, for which that is exact) */
+        const float y0 = log10f(bin_pow(pb - 1) + 1e-30f), y1 = log10f(pk + 1e-30f), y2 = log10f(bin_pow(pb + 1) + 1e-30f);
+        const float q = y0 - 2.0f * y1 + y2;
+        float d = q < 0.0f ? 0.5f * (y0 - y2) / q : 0.0f;
+        if (d > 0.5f) d = 0.5f;
+        if (d < -0.5f) d = -0.5f;
+        /* bin b is at (b - first) / span of the view; the column's middle at (c + 0.5) / SPEC_COLS */
+        float x = ((float)(pb - first) + d) * cols_per_bin - ((float)c + 0.5f);
+        if (x > 1.0f) x = 1.0f;                                    /* its first bin is on its lower edge: */
+        if (x < -1.0f) x = -1.0f;                                  /* a peak can be a little past it */
+        pos[c] = (int8_t)lroundf(x * 127.0f);
+    }
+}
+
 void spec_fft_audio_columns(const float *ring, uint32_t ring_n, uint32_t start, float fs_hz, float *col_db)
 {
     const int N = SPEC_AUD_N, M = SPEC_FFT_N;

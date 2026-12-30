@@ -250,8 +250,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ (freertos-port) Signal monitor (DECODE > MONITOR, ui/sigmon.c): the signals the spectrum
   shows in any width, with bandwidth, level over the floor, time on, last heard and
   LIVE/BURST/HEARD; a tap tunes (mode-aware, as tap to tune), a hold pins; sort, threshold
-  10/15/20 dB, runs on in the background with a MON chip; console `mon`. Its 1.5 KB table is in
-  D2 SRAM (not the AXI heap, where it could split FT8's block). An idea from a user's video of
+  10/15/20 dB, runs on in the background with a MON chip; console `mon`. Its table was 1.5 KB in
+  D2 SRAM; with the scan (below) it is 256 rows on the heap while the monitor is on. An idea from a user's video of
   a scanner for Cooee; written from screenshots, none of its code. Host-tested
   (test_sigmon: no false signal in 300 s of noise, carrier within 2 Hz at 421 Hz a column,
   steady/burst states, a 2.4 kHz voice as one entry, retune and zoom, eviction; test_ui).
@@ -259,7 +259,28 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   24.4 % with it off, 24.7 % on. That run showed AM sidebands split off as rows about 4 kHz
   from their carriers; in AM and SAM a signal within 4.5 kHz of a LIVE carrier and 6 dB under
   it now joins the carrier (host-tested, not yet on air). Taps and pins on the screen not yet
-  tried on the radio. Next, if wanted: scan memories or a range with dwell and hang times
+  tried on the radio.
+- ⏳ (freertos-port) Monitor scan (MONITOR > SCAN, app/main.c scan_*): sweeps FROM..TO, up to
+  30 MHz wide, 120 kHz a step (the wide view's ISR sweep, 8 steps a batch, the front end's
+  filters set per batch), every other sweep shifted 60 kHz past the LO's dead zone; each step's
+  columns go to the monitor, whose times stretch with the sweep (sigmon_set_look) and whose
+  floor is each step's own. 256 rows (8 KB heap while the monitor is on; its D2 table is gone,
+  760 B freed). Tap a row: the dial goes there, the scan goes on (muted); LISTEN (audio; the table held, its
+  times moved on by the pause afterwards: sigmon_shift), RESUME, END;
+  console `scan A B`. The decoders are off while the monitor is on. Host-tested (test_sigmon:
+  a 4-6 MHz scan of 48 carriers on step edges and LOs, one entry each, all LIVE, on-time,
+  states at 4 s sweeps; test_ui; test_console); not yet on the radio. Known limit: a sharp
+  step in the noise floor inside one 120 kHz step gives that step false rows (one floor a
+  step).
+- ⏳ (freertos-port) Monitor: frequency from the FFT bins, and a mode for each row. A column is the
+  strongest of ~5 bins, and a parabola through the columns put carriers 100-200 Hz off (VK3TR:
+  a 1026 kHz MW carrier read off frequency); spec_fft_peak_pos gives each column's peak bin,
+  refined between bins (worst 1.9 Hz against 124 Hz from the columns, test_display). The
+  monitor then tells AM (steady carrier, sidebands both sides), CAR, CW (narrow, keyed), USB/LSB
+  (no carrier, 1.2-4.5 kHz, the half next to the carrier stronger), NFM and WFM, shows it, and
+  a tap on a row switches to that mode. Any carrier marked AM takes its sidebands, in any mode.
+  Host-tested (test_sigmon on synthetic signals, 9 seeds; test_ui); not yet on the radio. Data
+  modes are not told apart. Next, if wanted: scan memories or a range with dwell and hang times
 - ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)
