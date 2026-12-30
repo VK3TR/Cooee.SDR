@@ -1,0 +1,32 @@
+# make -C sim check: DECODE > MONITOR with its scan and SPUR (sim_mon.c), and touch off. The
+# scan steps the synthetic band; SPUR writes the spur record into the FRAM file.
+wait 2300
+tap 24 239                # DECODE
+wait 300
+tap 381 308               # MONITOR
+wait 300
+expect 305 86 111821      # SCAN not lit: the monitor waits for START and SCAN
+tap 339 301               # START
+wait 800
+tap 320 95                # SCAN
+wait 3000
+expect 305 86 18303a      # LISTEN lit: a sweep runs
+expect 260 292 111821     # SPUR not lit: no spurs kept
+tap 278 301               # SPUR: the rows shown are the radio's own
+wait 300
+expect 260 292 18303a     # SPUR lit: spurs kept (and saved)
+tap 339 301               # STOP
+wait 300
+tap 399 301               # Back
+wait 500
+press 2 short             # the volume knob: touch off
+wait 300
+tap 24 290                # MENU: ignored
+wait 300
+expect 40 272 111821      # MENU not highlighted
+press 2 short             # touch on
+wait 300
+tap 24 290                # MENU
+wait 300
+expect 40 272 18303a      # MENU highlighted
+quit

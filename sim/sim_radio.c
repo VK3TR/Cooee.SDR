@@ -9,7 +9,27 @@
 
 #define SPEC_BOTTOM_DBM (-130.0f)          /* app/main.c: the panorama scale's bottom */
 
-int sim_dec_run(const settings_t *s) { return zoom_wide(s->zoom) ? DEC_OFF : s->decoder; }
+static bool s_monitor;                     /* DECODE > MONITOR holds its rows (sim_mon.c) */
+void sim_radio_set_monitor(bool on) { s_monitor = on; }
+bool sim_radio_monitor(void) { return s_monitor; }
+
+/* as app/main.c dec_run(): no decoder in the wide views or while the monitor is on */
+int sim_dec_run(const settings_t *s) { return zoom_wide(s->zoom) || s_monitor ? DEC_OFF : s->decoder; }
+
+/* as app/main.c rx_mode_for() */
+rx_mode_t sim_rx_mode(const settings_t *s)
+{
+    switch (s->mode) {
+    case DM_LSB: return RX_MODE_LSB;
+    case DM_USB: return RX_MODE_USB;
+    case DM_CW:  return RX_MODE_CW;
+    case DM_NFM: return RX_MODE_NFM;
+    case DM_WFM: return RX_MODE_WFM;
+    case DM_SAM: return s->sam_sb == 1 ? RX_MODE_SAMU : s->sam_sb == 2 ? RX_MODE_SAML : RX_MODE_SAM;
+    default:     return RX_MODE_AM;
+    }
+}
+
 
 bool sim_audio_scope(const settings_t *s)
 {
@@ -23,15 +43,14 @@ static uint32_t if_shift(const settings_t *s)
     return s->mode == DM_WFM || sim_dec_run(s) == DEC_MESH ? 0u : SIM_IF_SHIFT_HZ;
 }
 
-/* the receive passband relative to the dial, Hz (as retune()'s shading) */
-static void passband(const settings_t *s, float *a, float *b)
+/* the band the demodulator takes, as retune()'s shading (issue #28): RF a..b Hz from the dial,
+ * audio af0..af1 Hz, with the DSP's own clamps (rx_band) */
+static void passband(const settings_t *s, float *a, float *b, float *af0, float *af1)
 {
-    const int lo = s->bw_lo[s->mode], hi = s->bw_hi[s->mode];
-    switch (s->mode) {
-    case DM_LSB: *a = (float)-hi; *b = (float)-lo; break;
-    case DM_USB: case DM_CW: *a = (float)lo; *b = (float)hi; break;
-    default: *a = (float)-hi; *b = (float)hi; break;
-    }
+    const rx_mode_t rm = sim_rx_mode(s);
+    int lo = s->bw_lo[s->mode];
+    if ((rm == RX_MODE_SAMU || rm == RX_MODE_SAML) && lo < 100) lo = 100;   /* as set_demod */
+    rx_band(rm, (float)lo, (float)s->bw_hi[s->mode], a, b, af0, af1);
 }
 
 static float hz_per_col(const settings_t *s)
@@ -41,7 +60,7 @@ static float hz_per_col(const settings_t *s)
     return (float)RX_FS_IN / s->zoom / SPEC_COLS;      /* dsp/spec_fft.c spec_fft_hz_per_col() */
 }
 
-uint32_t sim_default_lo(const settings_t *s) { return s->freq_hz - if_shift(s); }
+uint32_t sim_default_lo(const settings_t *s) { return tuner_lo_hz(s->freq_hz, if_shift(s)); }   /* not below 38 kHz */
 
 void sim_view(const settings_t *s, uint32_t real, ui_status_t *st, spec_t *sp)
 {
@@ -49,17 +68,14 @@ void sim_view(const settings_t *s, uint32_t real, ui_status_t *st, spec_t *sp)
     const float hpc = hz_per_col(s);
     /* at 1x the whole I/Q band around the LO fills the screen; at 2x, 4x and the narrow views it is centred on the dial */
     const uint32_t centre = s->zoom == 2 || s->zoom == 4 || zoom_narrow(s->zoom) ? dial : real;
-    float a, b; passband(s, &a, &b);
+    float a, b, af0, af1; passband(s, &a, &b, &af0, &af1);
     sp->marker_x = SPEC_COLS / 2 + (int)lroundf((float)((int64_t)dial - (int64_t)centre) / hpc);
     sp->band_x0 = sp->marker_x < 0 ? -1 : sp->marker_x + (int)lroundf(a / hpc);
     sp->band_x1 = sp->marker_x < 0 ? -1 : sp->marker_x + (int)lroundf(b / hpc);
     st->centre_hz = centre; st->hz_per_col = hpc;
     st->audio_scope = sim_audio_scope(s);
     if (st->audio_scope) {                           /* audio: 0 Hz at column 0, the passband shaded, no marker */
-        const float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS;
-        float f0 = fabsf(a), f1 = fabsf(b);
-        if (f0 > f1) { float t = f0; f0 = f1; f1 = t; }
-        if (a < 0 && b > 0) { f0 = (float)s->bw_lo[s->mode]; f1 = (float)s->bw_hi[s->mode]; }
+        const float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = af0, f1 = af1;
         sp->marker_x = -1;
         sp->band_x0 = (int)lroundf(f0 / ahpc);
         sp->band_x1 = (int)lroundf(f1 / ahpc);

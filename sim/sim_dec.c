@@ -26,6 +26,8 @@
 #include "c50_rx.h"
 #include "pocsag_rx.h"
 #include "m17_rx.h"
+#include "m17_voice.h"
+#include "sim_radio.h"
 #include "ism_rx.h"
 #include "sstv_rx.h"
 #include "aprs_rx.h"
@@ -104,6 +106,9 @@ static rtty_auto_t *s_rtty;
 static sonde_iq_t s_siq;
 static pocsag_rx_t *s_pocsag;
 static m17_rx_t *s_m17;
+/* M17 voice: the decoder thread decodes into it, the main loop's audio reads it (s_m17v_lock) */
+static m17_voice_t *s_m17v;
+static pthread_mutex_t s_m17v_lock = PTHREAD_MUTEX_INITIALIZER;
 static ism_rx_t *s_ism;
 static sstv_rx_t *s_sstv;
 static wefax_rx_t *s_wefax;
@@ -129,7 +134,17 @@ static c50_rx_t *s_c50;
 static horus_rx_t *s_horus;
 #define SIQ_RING 8192u
 
-static int dec_run(void) { return zoom_wide(s_set.zoom) ? DEC_OFF : s_set.decoder; }
+static bool s_mon, s_hw_mon;                 /* DECODE > MONITOR holds its rows: no decoder (app/main.c s_mon_rows) */
+static int dec_run(void) { return zoom_wide(s_set.zoom) || s_mon ? DEC_OFF : s_set.decoder; }
+
+/* A decoder could not get its memory: say so in the log and on the decode lines (as app/main.c) */
+static void dec_failed(const char *name)
+{
+    char b[64];
+    rtt_printf("decoder: %s start failed (heap)\n", name);
+    snprintf(b, sizeof b, "%s cannot start: not enough memory", name);
+    ui_decode_line(b);
+}
 
 static void siq_set_shifts(void)
 {
@@ -400,6 +415,10 @@ static void sonde_stop(void)
     c50_rx_destroy(s_c50); s_c50 = NULL;
     pocsag_rx_destroy(s_pocsag); s_pocsag = NULL;
     m17_rx_destroy(s_m17); s_m17 = NULL; s_st.decoder_busy = false;
+    pthread_mutex_lock(&s_m17v_lock);                /* the audio lets go first (app/main.c m17_voice_stop) */
+    m17_voice_t *const v = s_m17v; s_m17v = NULL;
+    pthread_mutex_unlock(&s_m17v_lock);
+    m17_voice_destroy(v);
     ism_rx_destroy(s_ism); s_ism = NULL;
     for (int i = 0; i < 2; ++i) { ais_rx_destroy(s_ais[i]); s_ais[i] = NULL; }
     free(s_ais_names); s_ais_names = NULL;
@@ -765,12 +784,36 @@ static void on_m17(const m17_event_t *e, void *u)
     rtt_printf("M17%s, offset %+.0f Hz\n", b, (double)e->freq_offset_hz);
 }
 
+/* the receiver's events: a stream mutes the FM audio for its voice until it ends (as app/main.c) */
+static void m17_rx_event(const m17_event_t *e, void *u)
+{
+    m17_voice_t *const v = u;
+    if (v && e->kind == M17_EV_STREAM) m17_voice_begin(v);
+    if (v && e->kind == M17_EV_STREAM_END) m17_voice_end(v);
+    on_m17(e, NULL);
+}
+static void m17_rx_voice(const uint8_t payload[16], uint8_t data_type, float ber, void *u)
+{
+    m17_voice_frame((m17_voice_t *)u, payload, data_type, ber);
+}
+
 static bool m17_start(void)
 {
     sonde_stop();
-    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, on_m17, NULL);
+    m17_voice_t *v = m17_voice_create();             /* without it (heap): callsigns and packets only */
+    s_m17 = m17_rx_create((float)SONDE_IQ_FS_OUT, m17_rx_event, v);
+    if (v) { pthread_mutex_lock(&s_m17v_lock); s_m17v = v; pthread_mutex_unlock(&s_m17v_lock); }   /* sonde_stop frees it */
     if (!s_m17 || !siq_start(false)) { sonde_stop(); return false; }
+    if (v) m17_rx_set_voice_cb(s_m17, m17_rx_voice, v);
+    rtt_printf("m17: NFM channel, link setup, packets%s\n", v ? ", voice" : ", no voice (heap)");
     return true;
+}
+
+void sim_dec_m17_voice(float *audio, size_t n)
+{
+    pthread_mutex_lock(&s_m17v_lock);
+    if (s_m17v) (void)m17_voice_read(s_m17v, audio, n);
+    pthread_mutex_unlock(&s_m17v_lock);
 }
 
 static void on_ism(const char *line, void *u)
@@ -911,7 +954,7 @@ static void start_decoder(int dec)
         if (m != DM_CW) c.auto_pitch = true;
         cw_rx_init(&s_cw, &c, on_text, NULL);
     } else if (dec == DEC_WSPR) {
-        if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) rtt_printf("decoder: WSPR start failed\n");
+        if (!wspr_rx_start(RX_FS_OUT, 1500.0f)) dec_failed("WSPR");
     } else if (dec == DEC_RTTY) {
         static const float BAUD[] = { 45.45f, 50.0f, 75.0f, 0 }, SHIFT[] = { 85, 170, 425, 450, 850, 0 };
         rtty_auto_cfg_t c; rtty_auto_default_cfg(&c);
@@ -927,6 +970,7 @@ static void start_decoder(int dec)
         c.reverse_guess = usb;
         s_rtty = malloc(sizeof *s_rtty);
         if (s_rtty) rtty_auto_init(s_rtty, &c, on_text, NULL);
+        else dec_failed("RTTY");
         s_rtty_gen = ~0u;
     } else if (dec == DEC_NAVTEX) {
         navtex_rx_cfg_t c; navtex_rx_default_cfg(&c);
@@ -935,22 +979,23 @@ static void start_decoder(int dec)
     } else if (dec == DEC_NCDXF) {
         s_ncdxf = malloc(sizeof *s_ncdxf);
         if (s_ncdxf) ncdxf_rx_init(s_ncdxf, RX_FS_OUT, on_ncdxf, NULL);
+        else dec_failed("NCDXF");
     }
     if (dec == DEC_FT8 || dec == DEC_FT4) {
         const ftx_rx_proto_t p = dec == DEC_FT8 ? FTX_RX_FT8 : FTX_RX_FT4;
-        if (!ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f)) rtt_printf("decoder: start failed (heap)\n");
+        if (!ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f)) dec_failed(dec == DEC_FT8 ? "FT8" : "FT4");
     }
-    if (dec == DEC_HORUS && !horus_start()) rtt_printf("decoder: HORUS start failed (heap)\n");
-    if (dec == DEC_SONDE && !sonde_start()) rtt_printf("decoder: SONDE start failed (heap)\n");
-    if (dec == DEC_MESH && !mesh_start()) rtt_printf("decoder: MESH start failed (heap)\n");
-    if (dec == DEC_AIS && !ais_start()) rtt_printf("decoder: AIS start failed (heap)\n");
-    if (dec == DEC_APRS && !aprs_start()) rtt_printf("decoder: APRS start failed (heap)\n");
-    if (dec == DEC_SSTV && !sstv_start()) rtt_printf("decoder: SSTV start failed (heap)\n");
-    if (dec == DEC_POCSAG && !pocsag_start()) rtt_printf("decoder: POCSAG start failed (heap)\n");
-    if (dec == DEC_WWV && !wwv_start()) rtt_printf("decoder: WWV start failed (heap)\n");
-    if (dec == DEC_WEFAX && !wefax_start()) rtt_printf("decoder: WEFAX start failed (heap)\n");
-    if (dec == DEC_M17 && !m17_start()) rtt_printf("decoder: M17 start failed (heap)\n");
-    if (dec == DEC_ISM && !ism_start()) rtt_printf("decoder: ISM start failed (heap)\n");
+    if (dec == DEC_HORUS && !horus_start()) dec_failed("HORUS");
+    if (dec == DEC_SONDE && !sonde_start()) dec_failed("SONDE");
+    if (dec == DEC_MESH && !mesh_start()) dec_failed("MESH");
+    if (dec == DEC_AIS && !ais_start()) dec_failed("AIS");
+    if (dec == DEC_APRS && !aprs_start()) dec_failed("APRS");
+    if (dec == DEC_SSTV && !sstv_start()) dec_failed("SSTV");
+    if (dec == DEC_POCSAG && !pocsag_start()) dec_failed("POCSAG");
+    if (dec == DEC_WWV && !wwv_start()) dec_failed("WWV");
+    if (dec == DEC_WEFAX && !wefax_start()) dec_failed("WEFAX");
+    if (dec == DEC_M17 && !m17_start()) dec_failed("M17");
+    if (dec == DEC_ISM && !ism_start()) dec_failed("ISM");
     static const char *const NAME[DEC_COUNT] = { "off", "CW", "RTTY", "FT8", "FT4", "WSPR", "SONDE", "HORUS", "APRS", "AIS",
         "POCSAG", "SSTV", "MESH", "NAVTEX", "WEFAX", "M17", "ISM", "NCDXF", "WWV" };
     rtt_printf("decoder: %s\n", dec >= 0 && dec < DEC_COUNT ? NAME[dec] : "?");
@@ -967,7 +1012,7 @@ static int16_t (*s_iqring)[2 * BLK];
 static int64_t s_iq_utc[IQB];
 static uint32_t s_iqw, s_iqr;
 static atomic_bool s_need_iq;
-static settings_t s_cfg; static uint32_t s_cfg_lo; static bool s_cfg_pending;
+static settings_t s_cfg; static uint32_t s_cfg_lo; static bool s_cfg_pending, s_cfg_mon;
 static bool s_quit, s_busy;
 static pthread_mutex_t s_q = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_cv = PTHREAD_COND_INITIALIZER;
@@ -1004,12 +1049,12 @@ static void apply_cfg(void)
         (s_set.decoder == DEC_CW && CH(cw_deep)) || (s_set.decoder == DEC_RTTY && CH(rtty_deep)) ||
         ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
          (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(rtty_baud_i) || CH(rtty_shift_i) || CH(rtty_rev))) ||
-        (CH(zoom) && (zoom_wide(s_set.zoom) || zoom_wide(s_hw.zoom)))) {
+        (CH(zoom) && (zoom_wide(s_set.zoom) || zoom_wide(s_hw.zoom))) || (s_hw_valid && s_mon != s_hw_mon)) {
         sim_ui_lock(); start_decoder(dec_run()); sim_ui_unlock();
         if (s_hw_valid && CH(decoder)) ts_init();
     } else if (CH(mycall)) ftx_rx_set_mycall(s_set.mycall);
     siq_set_shifts();
-    s_hw = s_set; s_hw_valid = true;
+    s_hw = s_set; s_hw_valid = true; s_hw_mon = s_mon;
     atomic_store(&s_need_iq, s_siq_ring != NULL || s_wiq_ring != NULL);
 }
 #undef CH
@@ -1031,7 +1076,7 @@ static void *dec_thread(void *arg)
         if (s_quit) { pthread_mutex_unlock(&s_q); break; }
         s_busy = true;
         const bool cfg = s_cfg_pending;
-        if (cfg) { s_set = s_cfg; s_real_lo = s_cfg_lo; s_cfg_pending = false; }
+        if (cfg) { s_set = s_cfg; s_real_lo = s_cfg_lo; s_mon = s_cfg_mon; s_cfg_pending = false; }
         /* the audio, 1024 samples at a time as the firmware's main loop takes it */
         if (s_aw - s_ar > ARING) s_ar = s_aw - ARING;
         uint32_t n = s_aw - s_ar; if (n > 1024) n = 1024;
@@ -1080,6 +1125,7 @@ static void *dec_thread(void *arg)
                 if (s_ais[0]) ais_rx_process(s_ais[0], (const int16_t *)sb, k);
             }
             if (s_m17) LOCKED(s_st.decoder_busy = m17_rx_busy(s_m17) != 0);
+            if (s_m17v) while (m17_voice_work(s_m17v) > 0) {}   /* Codec 2: the frames queued (app/main.c m17v_task) */
             if (s_siq2_ring && s_ais[1])
                 for (int lim = 0; lim < 16 && (k = sonde_iq_read(&s_siq2, sb, 512)) > 0; ++lim)
                     ais_rx_process(s_ais[1], (const int16_t *)sb, k);
@@ -1122,7 +1168,7 @@ static void *dec_thread(void *arg)
 void sim_dec_apply(const settings_t *s, uint32_t lo_hz)
 {
     pthread_mutex_lock(&s_q);
-    s_cfg = *s; s_cfg_lo = lo_hz; s_cfg_pending = true;
+    s_cfg = *s; s_cfg_lo = lo_hz; s_cfg_mon = sim_radio_monitor(); s_cfg_pending = true;
     pthread_cond_signal(&s_cv);
     pthread_mutex_unlock(&s_q);
 }

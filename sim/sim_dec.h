@@ -28,12 +28,17 @@ void sim_ui_lock(void);
 void sim_ui_unlock(void);
 
 /* the settings changed (or the first time): restarts the decoder when app/main.c would,
- * and moves the I/Q taps to the dial. lo_hz: the tuner's LO. */
+ * and moves the I/Q taps to the dial. lo_hz: the tuner's LO. The monitor (sim_radio_monitor)
+ * goes with the settings: while it holds its rows no decoder runs. */
 void sim_dec_apply(const settings_t *s, uint32_t lo_hz);
 
 /* one block from the receiver: the decoders' audio (16 kHz mono, before the NR), the I/Q
  * after the noise blanker (L = Q, R = I), and the radio's UTC at the block's end */
 void sim_dec_feed(const float *audio, size_t n, const int16_t *iq, size_t frames, int64_t utc_end_ms);
+
+/* M17 voice: an M17 transmission replaces the receiver's audio (16 kHz mono, after the NR and
+ * AGC) with its decoded voice, or silence while one runs; otherwise it leaves it */
+void sim_dec_m17_voice(float *audio, size_t n);
 
 /* the decoder thread has nothing queued (for tests: the decodes so far are all in) */
 bool sim_dec_idle(void);

@@ -16,7 +16,15 @@
 /* the dial sits this far above the tuner LO (app/main.c IF_SHIFT_HZ; WFM and MESH: 0) */
 #define SIM_IF_SHIFT_HZ 12000u
 
-/* the decoder in use (none in the wide views, as dec_run()) and whether the
+/* the receiver mode for the settings (app/main.c rx_mode_for) */
+#include "rx_chain.h"
+rx_mode_t sim_rx_mode(const settings_t *s);
+
+/* DECODE > MONITOR holds its rows (set by sim_mon.c): no decoder then, the spectrum shows the RF */
+void sim_radio_set_monitor(bool on);
+bool sim_radio_monitor(void);
+
+/* the decoder in use (none in the wide views or while the monitor is on, as dec_run()) and whether the
  * spectrum shows the audio (FT8, FT4, WSPR by default; the AUDIO / RF button swaps) */
 int  sim_dec_run(const settings_t *s);
 bool sim_audio_scope(const settings_t *s);

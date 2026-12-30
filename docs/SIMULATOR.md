@@ -12,6 +12,10 @@ and decoders as a desktop program. It runs the firmware's own code:
   or RTTY-DEEP). The decoders run on their own thread, so a decode does not stop the
   screen or the sound. Their console lines (as the radio sends to RTT) go to the
   terminal.
+- the signal monitor (`ui/sigmon.c`): DECODE > MONITOR lists the signals of the spectrum, and
+  its SCAN sweeps a range in 120 kHz steps of 20 ms each (about what a step takes on the radio)
+  with no spectrum and no sound, LISTEN and RESUME as on the radio. SPUR keeps the rows shown
+  as spurs in the settings file, in the band plan's area as on the radio (`sim/sim_mon.c`).
 
 The I/Q comes from a synthetic band, a recording or a KiwiSDR. The audio plays on the
 computer's speakers. The radio's clock starts from the computer's clock and then runs
@@ -97,7 +101,10 @@ What to expect:
 
 - The synthetic band is not a real band: there is no propagation and no fading, and
   nothing in it is sent by anyone. Only FT8, FT4, WSPR, RTTY and CW carry messages; the
-  other decoders need a recording or a Kiwi.
+  other decoders need a recording or a Kiwi. M17 voice (Codec 2) plays only from a
+  recording or a Kiwi: the band has no M17 station.
+- A scan reaches the whole range only on the synthetic band. A recording or a Kiwi covers
+  just its own band: the scan's other steps are empty.
 - There is no RTC, so the clock is set again from the computer each time it starts.
 - Radio timing, RF behaviour and the hardware are not simulated. Test those on a radio.
 
@@ -122,7 +129,7 @@ build-sim/cooee-sim             # window at 2x; --scale 3 for a larger one; --mu
 | Tuning knob | Mouse wheel, or the Left and Right keys. Over a frequency digit, the wheel steps that digit |
 | Volume knob | Shift + mouse wheel, or the Down and Up keys |
 | Tuning knob press | Enter (hold 1 s for a long press) |
-| Volume knob press | Space (hold 1 s for a long press) |
+| Volume knob press | Space (hold 1 s for a long press). A short press turns touch off and on, as on the radio: while it is off, clicks are ignored |
 | Both knobs held (reset the settings) | Ctrl + Backspace |
 | | F12: a screenshot (BMP) in the current folder; Ctrl + Q: quit |
 
@@ -132,7 +139,9 @@ These are the same keys as the browser mirror page (`web/index.html`).
 
 The settings are kept in `~/.config/cooee-sim/fram.bin`, a file that stands in for the
 radio's FRAM. They save 4 s after a change, as on the radio, and when you quit. Use
-`--fram FILE` for another file. Delete the file to start from the defaults.
+`--fram FILE` for another file. Delete the file to start from the defaults. The band plan
+(0x4400) and the monitor's spurs (0x4680) are kept in the same file, at the radio's
+addresses.
 
 ## Scripts
 
@@ -171,12 +180,17 @@ SDL_VIDEODRIVER=dummy build-sim/cooee-sim --fram /tmp/sim.bin --script band.txt
 In `make test`:
 
 - `host/test_sim_radio.c`: the simulator gives the UI the same spectrum geometry as the
-  firmware (`app/main.c` `retune()`), also with a recording's fixed LO.
+  firmware (`app/main.c` `retune()`), also with a recording's fixed LO: the shading is the
+  band the demodulator takes (WFM the whole 160 kHz, NFM its channel as the DSP clamps it,
+  SAM-U one sideband), the LO stays at 38 kHz or more down to a 10 kHz dial, and while the
+  monitor is on no decoder runs and FT8's audio scope gives way to the RF.
 - `host/test_sim_rx.c`: the receiver on the synthetic band and on a recording. The
   S-meter and the panorama read a carrier's level within 3 dB, USB gives the expected
   note, a CW note follows the Morse keying, an AM station gives its music notes, an SSB
   voice stays in its passband, the WFM pilot locks and its music comes through, an NFM
-  voice stays in the audio band, and a 48 kHz recording plays at the right pitch.
+  voice stays in the audio band, and a 48 kHz recording plays at the right pitch. At a
+  17.2 kHz dial the columns below the 10 kHz floor are blank, and the I/Q band views give
+  the monitor each column's peak bin.
 - `host/test_sim_dec.c`: the decoders on the synthetic band, on simulated time. Every
   FT8 message of two slots on 20 m is read back and nothing else; the WSPR signals above
   -26 dB SNR in one slot on 30 m are read back (17 of 17 FT8 and 6 of 6 WSPR when this
@@ -185,5 +199,13 @@ In `make test`:
   checks the login, the IQ request and a retune, the S-meter, and a tone 1 kHz above the
   Kiwi's centre that must come out 1 kHz above the LO (I and Q the right way round).
 
+- `host/test_sim_mon.c`: the monitor and its scan on the synthetic band, through the
+  firmware's UI and monitor. The monitor gets its rows and stops the decoder; a 3-step
+  sweep takes 60 ms; on a 600 kHz scan every carrier above -105 dBm that is not a stronger
+  station's sideband is listed within 200 Hz (7 of 7 when this was written); a 2 s LISTEN
+  does not count in the sweep time; with the monitor off, FT8 runs again.
+
 `make -C sim check` (needs SDL2, no window) clicks MENU, then Display, through real mouse
-events at `--scale 2`, and checks that each one lands where it was aimed.
+events at `--scale 2`, and checks that each one lands where it was aimed. It then opens
+DECODE > MONITOR, starts a scan, presses SPUR and checks that the spur record is in the
+settings file, and checks that a volume-knob press turns touch off and on.

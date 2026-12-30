@@ -49,23 +49,12 @@ static int eff_gain(const settings_t *s)
 }
 static float lna_gr_db(uint32_t hz) { return hz < 250000000u ? 24.0f : hz < 1000000000u ? 7.0f : 4.5f; }
 static bool lna_on(const settings_t *s, uint32_t hz) { return s->lna_gr == 1 || (s->lna_gr == 2 && hz >= 1800000u && hz < 4500000u); }
-static float front_gain_db(const settings_t *s)
+static float front_gain_at(const settings_t *s, uint32_t hz)
 {
-    return (float)eff_gain(s) - (lna_on(s, s->freq_hz) ? lna_gr_db(s->freq_hz) : 0.0f) - (s->mix_gr ? 19.0f : 0.0f)
+    return (float)eff_gain(s) - (lna_on(s, hz) ? lna_gr_db(hz) : 0.0f) - (s->mix_gr ? 19.0f : 0.0f)
            + (s->preamp ? 15.0f : 0.0f);
 }
-static rx_mode_t rx_mode_for(const settings_t *s)
-{
-    switch (s->mode) {
-    case DM_LSB: return RX_MODE_LSB;
-    case DM_USB: return RX_MODE_USB;
-    case DM_CW:  return RX_MODE_CW;
-    case DM_NFM: return RX_MODE_NFM;
-    case DM_WFM: return RX_MODE_WFM;
-    case DM_SAM: return s->sam_sb == 1 ? RX_MODE_SAMU : s->sam_sb == 2 ? RX_MODE_SAML : RX_MODE_SAM;
-    default:     return RX_MODE_AM;
-    }
-}
+static float front_gain_db(const settings_t *s) { return front_gain_at(s, s->freq_hz); }
 static void apply_audio(const settings_t *s)
 {
     ap_config_t c;
@@ -82,6 +71,7 @@ static void apply_audio(const settings_t *s)
     c.agc_lim_db = 20.0f * log10f(s->agc_lim / 100.0f);
     c.agc_gain_db = s->agc_gain;
     c.manual_gain_db = s->man_gain;
+    c.voice_comp = s->mode == DM_NFM ? s->voice_comp : 0;      /* walkie-talkie voices: NFM only */
     c.eq = s->mode == DM_WFM ? (ap_eq_preset_t)s->eq_type : AP_EQ_OFF;
     c.sql_on = s->sql_on;
     const float thr_dbm = -127.0f + s->sql_thresh * 0.94f;
@@ -127,13 +117,30 @@ static void kiwi_follow(const settings_t *s)
     sim_kiwi_tune(s_kiwi, s_kiwi_hz);
 }
 float sim_rx_dbfs_per_dbm(const settings_t *s) { return front_gain_db(s) + SMETER_CAL_DB - (float)s->att_db; }
+float sim_rx_dbfs_per_dbm_at(const settings_t *s, uint32_t hz) { return front_gain_at(s, hz) + SMETER_CAL_DB - (float)s->att_db; }
+
+static void (*s_voice)(float *audio, size_t n);   /* M17 voice (sim_dec_m17_voice), or NULL */
+void sim_rx_set_voice(void (*fn)(float *audio, size_t n)) { s_voice = fn; }
+static bool s_mute;                      /* a scan sweeps: the tuner is elsewhere (app/main.c s_wide_mute) */
+void sim_rx_mute(bool on) { s_mute = on; }
+
+/* one block at lo_hz for a scan step (or a wide-view segment): the synthetic band anywhere; a
+ * recording or a Kiwi only within its own band, faint noise elsewhere */
+void sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg)
+{
+    if (s_file || s_kiwi) {
+        const double home = sim_rx_lo(s);
+        for (int i = 0; i < 2 * SPEC_FFT_N; ++i) seg[i] = (int16_t)((i * 7919) % 3 - 1);
+        if (fabs((double)lo_hz - home) < 80000.0) memcpy(seg, s_snap, 2 * SPEC_FFT_N * sizeof *seg);
+    } else sim_band_iq((double)lo_hz, t_s, sim_rx_dbfs_per_dbm_at(s, lo_hz), seg, SPEC_FFT_N, true);
+}
 
 void sim_rx_apply(const settings_t *s, const settings_t *p)
 {
 #define CH(f) (!p || memcmp(&s->f, &p->f, sizeof s->f))
     if (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(sam_sb)) {
         int lo = s->bw_lo[s->mode]; const int hi = s->bw_hi[s->mode];
-        const rx_mode_t rm = rx_mode_for(s);
+        const rx_mode_t rm = sim_rx_mode(s);
         if ((rm == RX_MODE_SAMU || rm == RX_MODE_SAML) && lo < 100) lo = 100;
         rx_set_mode(&s_rx, rm, (float)lo, (float)hi);
     }
@@ -183,9 +190,13 @@ size_t sim_rx_block(const settings_t *s, double t_s, float *left, float *right)
     s_dw += (uint32_t)n; s_ndec = n;
     memcpy(s_snap, s_iq, sizeof s_snap);
     if (stereo) audio_proc_run_stereo(&s_ap, left, right, n, s_level_dbfs);
-    else { audio_proc_run(&s_ap, left, n, s_level_dbfs); memcpy(right, left, n * sizeof *left); }
+    else {
+        audio_proc_run(&s_ap, left, n, s_level_dbfs);
+        if (s_voice) s_voice(left, n);                   /* an M17 transmission: its voice, or silence */
+        memcpy(right, left, n * sizeof *left);
+    }
     /* the codec's headphone volume: 6 bits, 1 dB steps, 0x39 = 0 dB (NAU88C22) */
-    const float g = zoom_wide(s->zoom) && !sim_audio_scope(s) ? 0.0f : powf(10.0f, ((float)s->volume - 57.0f) / 20.0f);
+    const float g = (zoom_wide(s->zoom) && !sim_audio_scope(s)) || s_mute ? 0.0f : powf(10.0f, ((float)s->volume - 57.0f) / 20.0f);
     for (size_t i = 0; i < n; ++i) { left[i] *= g; right[i] *= g; }
     return n;
 }
@@ -218,28 +229,28 @@ static void audio_to_scale(spec_t *sp, float *cols)
     for (int i = 0; i < SPEC_COLS; ++i) cols[i] += g;
 }
 
-void sim_rx_columns(const settings_t *s, spec_t *sp, double t_s, float *cols)
+bool sim_rx_columns(const settings_t *s, spec_t *sp, const ui_status_t *st, double t_s, float *cols, int8_t *pos)
 {
+    bool have_pos = false;
     const float to_dbm = front_gain_db(s) + SMETER_CAL_DB;           /* spec_to_dbm() */
     sp->au_c0 = sp->au_c1 = 0;
     if (sim_audio_scope(s)) {
         spec_fft_audio_columns(s_dring, DRING, s_dw - SPEC_AUD_N, RX_FS_OUT, cols);
         audio_to_scale(sp, cols);
-        return;
+        return false;
     }
     if (zoom_wide(s->zoom)) {                                        /* one I/Q block at each segment's LO */
         static int16_t seg[2 * SPEC_FFT_N];
         const int n = zoom_wide_segs(s->zoom);
-        const double home = sim_rx_lo(s);
+        const uint32_t home = sim_rx_lo(s);
         spec_fft_dc_reject(!s->dc_show);
         for (int i = 0; i < SPEC_COLS; ++i) cols[i] = SPEC_NO_DATA_DB;
         for (int k = 0; k < n; ++k) {
-            const double seg_lo = home + spec_fft_wide_seg_hz(k, n);
-            if (s_file || s_kiwi) {                                  /* a recording or a Kiwi: only its own band */
-                for (int i = 0; i < 2 * SPEC_FFT_N; ++i) seg[i] = (int16_t)((i * 7919) % 3 - 1);
-                if (fabs(seg_lo - home) < 80000.0) memcpy(seg, s_snap, sizeof seg);
-            } else sim_band_iq(seg_lo, t_s, sim_rx_dbfs_per_dbm(s), seg, SPEC_FFT_N, true);
-            spec_fft_columns_wide(seg, SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)spec_fft_wide_seg_hz(k, n), cols);
+            /* as app/main.c wide_start(): a segment's LO not below 38 kHz, the FFT told the LO used */
+            const uint32_t seg_lo = tuner_seg_lo_hz(home, spec_fft_wide_seg_hz(k, n));
+            if (s_file || s_kiwi) sim_rx_scan_iq(s, seg_lo, t_s, seg);
+            else sim_band_iq((double)seg_lo, t_s, sim_rx_dbfs_per_dbm(s), seg, SPEC_FFT_N, true);
+            spec_fft_columns_wide(seg, SPEC_FFT_N, s_rx.iq_swap, s_rx.q_invert, n, -(float)((int64_t)seg_lo - home), cols);
         }
     } else if (zoom_narrow(s->zoom)) {
         const uint32_t end = atomic_load_explicit(&s_siq.head, memory_order_acquire);
@@ -251,8 +262,11 @@ void sim_rx_columns(const settings_t *s, spec_t *sp, double t_s, float *cols)
         const uint32_t centre = s->zoom == 2 || s->zoom == 4 ? s->freq_hz : lo;
         spec_fft_dc_reject(!s->dc_show);
         spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, s->zoom, (float)((int64_t)centre - (int64_t)lo), cols);
+        if (pos) { spec_fft_peak_pos(s->zoom, (float)((int64_t)centre - (int64_t)lo), pos); have_pos = true; }   /* the monitor */
     }
+    spec_fft_blank_below(cols, st->centre_hz, st->hz_per_col, SET_FREQ_MIN_HZ);   /* nothing to see below the floor */
     for (int i = 0; i < SPEC_COLS; ++i) if (cols[i] > SPEC_NO_DATA_DB) cols[i] -= to_dbm;
+    return have_pos;
 }
 
 void sim_rx_status(const settings_t *s, ui_status_t *st)

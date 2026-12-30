@@ -42,8 +42,20 @@ size_t sim_rx_block(const settings_t *s, double t_s, float *left, float *right);
 const float *sim_rx_dec_audio(size_t *n);
 const int16_t *sim_rx_iq(void);
 
-/* the panorama frame for the current view in dBm (the audio scope: relative, as on the radio) */
-void sim_rx_columns(const settings_t *s, spec_t *sp, double t_s, float *cols);
+/* the panorama frame for the current view in dBm (the audio scope: relative, as on the radio),
+ * blank below the dial's floor; st: the view's centre and Hz per column (sim_view). pos (or NULL):
+ * each column's peak bin for the monitor; returns whether pos was written (the I/Q band views) */
+bool sim_rx_columns(const settings_t *s, spec_t *sp, const ui_status_t *st, double t_s, float *cols, int8_t *pos);
+
+/* a scan step's (or a wide-view segment's) block at lo_hz: the synthetic band anywhere, a recording
+ * or a Kiwi only in its own band */
+void sim_rx_scan_iq(const settings_t *s, uint32_t lo_hz, double t_s, int16_t *seg);
+/* dBm to dBFS with the front end set for hz (the LNA's reduction depends on it) */
+float sim_rx_dbfs_per_dbm_at(const settings_t *s, uint32_t hz);
+/* the receiver's audio off (a scan sweeps) */
+void sim_rx_mute(bool on);
+/* where M17 voice replaces the audio after the NR and AGC (sim_dec_m17_voice); NULL: nowhere */
+void sim_rx_set_voice(void (*fn)(float *audio, size_t n));
 
 /* the status the main loop shows, every 250 ms: S-meter, AGC, squelch, stereo, RDS */
 void sim_rx_status(const settings_t *s, ui_status_t *st);

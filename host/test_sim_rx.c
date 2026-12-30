@@ -108,7 +108,7 @@ int main(int argc, char **argv)
         const float f = peak_hz(s_na / 2, s_na, 300.0f, 2500.0f);
         CHECK(fabsf(f - 1000.0f) <= 10.0f, "USB 1 kHz below the carrier: a %.0f Hz note", f);
         float cols[SPEC_COLS];
-        sim_rx_columns(&S, &SP, s_t, cols);
+        sim_rx_columns(&S, &SP, &ST, s_t, cols, NULL);
         const int x = SPEC_COLS / 2 + (int)lround((c->hz - ST.centre_hz) / ST.hz_per_col);
         float pk = -300; int px = 0;
         for (int i = x - 3; i <= x + 3; ++i) if (i >= 0 && i < SPEC_COLS && cols[i] > pk) { pk = cols[i]; px = i; }
@@ -220,6 +220,28 @@ int main(int argc, char **argv)
             sim_iqfile_close(r);
         }
         remove(path);
+    }
+
+    /* VLF: at a 17.2 kHz dial the columns below the 10 kHz floor are blank (app/main.c
+     * spec_fft_blank_below), the others not; the x1 view gives the monitor its peak bins */
+    {
+        tune(17200.0, DM_USB); run(0.3);
+        float cols[SPEC_COLS]; int8_t pos[SPEC_COLS];
+        const bool have = sim_rx_columns(&S, &SP, &ST, s_t, cols, pos);
+        int below = 0, blank_below = 0, blank_above = 0;
+        for (int c = 0; c < SPEC_COLS; ++c) {
+            const double f0 = ST.centre_hz + (c - SPEC_COLS / 2) * (double)ST.hz_per_col;   /* the column's lower edge */
+            if (f0 < 10000.0) { below++; blank_below += cols[c] <= SPEC_NO_DATA_DB; }
+            else blank_above += cols[c] <= SPEC_NO_DATA_DB;
+        }
+        CHECK(below > 50 && blank_below == below && blank_above == 0, "17.2 kHz dial: %d of %d columns below 10 kHz blank, %d above",
+              blank_below, below, blank_above);
+        CHECK(have, "x1: the peak bins for the monitor");
+        S.zoom = 4; apply(); run(0.2);
+        CHECK(sim_rx_columns(&S, &SP, &ST, s_t, cols, pos), "x4: the peak bins too");
+        S.zoom = ZOOM_N5; apply(); run(0.5);
+        CHECK(!sim_rx_columns(&S, &SP, &ST, s_t, cols, pos), "5 kHz view: none (the firmware gives them only for the I/Q band)");
+        S.zoom = 1; apply();
     }
 
     if (!fails) printf("sim_rx: all passed\n");

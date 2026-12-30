@@ -54,6 +54,33 @@ int main(void)
     CHECK(!ST.audio_scope && SP.marker_x >= 0, "FT8, RF: the RF view");
     S.scope_flip = 0;
 
+    /* the shading is the band the demodulator takes (issue #28, rx_band): WFM the whole +-80 kHz (it
+     * shaded +-FILTER, which WFM ignores), NFM its channel as the DSP clamps it, SAM-U one sideband */
+    S.decoder = DEC_OFF; S.freq_hz = 101900000; S.mode = DM_WFM; S.zoom = 1; S.bw_hi[DM_WFM] = 15000;
+    sim_view(&S, sim_default_lo(&S), &ST, &SP);
+    CHECK(SP.band_x0 <= SP.marker_x - (int)lroundf(80000.0f / hpc1) + 1 && SP.band_x1 >= SP.marker_x + (int)lroundf(80000.0f / hpc1) - 1,
+          "WFM: shaded %d..%d, the whole window around %d", SP.band_x0, SP.band_x1, SP.marker_x);
+    S.freq_hz = 29600000; S.mode = DM_NFM; S.bw_lo[DM_NFM] = 300; S.bw_hi[DM_NFM] = 2000;
+    sim_view(&S, sim_default_lo(&S), &ST, &SP);
+    CHECK(SP.band_x1 - SP.marker_x == (int)lroundf(2500.0f / hpc1), "NFM, FILTER to 2 kHz: shaded to +%d columns (the 2.5 kHz the DSP keeps)", SP.band_x1 - SP.marker_x);
+    S.freq_hz = 9580000; S.mode = DM_SAM; S.sam_sb = 1; S.bw_lo[DM_SAM] = 0; S.bw_hi[DM_SAM] = 4500;
+    sim_view(&S, sim_default_lo(&S), &ST, &SP);
+    CHECK(SP.band_x0 >= SP.marker_x && SP.band_x1 == SP.marker_x + (int)lroundf(4500.0f / hpc1), "SAM-U: one sideband, %d..%d", SP.band_x0, SP.band_x1);
+    S.sam_sb = 0;
+
+    /* the dial down to 10 kHz: the LO stays at 38 kHz or more (tuner_lo_hz; it wrapped below 12 kHz) */
+    S.freq_hz = 10000; S.mode = DM_USB;
+    CHECK(sim_default_lo(&S) >= SET_LO_MIN_HZ && sim_default_lo(&S) < 100000u, "a 10 kHz dial: LO %lu Hz", (unsigned long)sim_default_lo(&S));
+    S.freq_hz = 17200;
+    CHECK(sim_default_lo(&S) == 38000u, "a 17.2 kHz dial: LO %lu Hz", (unsigned long)sim_default_lo(&S));
+
+    /* the monitor holding its rows: no decoder, the RF view (FT8's audio scope goes) */
+    S.freq_hz = 14074000; S.mode = DM_USB; S.decoder = DEC_FT8;
+    sim_radio_set_monitor(true); sim_view(&S, sim_default_lo(&S), &ST, &SP);
+    CHECK(sim_dec_run(&S) == DEC_OFF && !ST.audio_scope && SP.marker_x >= 0, "monitor on: no decoder, RF view");
+    sim_radio_set_monitor(false); sim_view(&S, sim_default_lo(&S), &ST, &SP);
+    CHECK(sim_dec_run(&S) == DEC_FT8 && ST.audio_scope, "monitor off: FT8 and its audio scope again");
+
     /* decoder preset: FT8 picked on 20 m moves to 14.074 USB (band plan) */
     S.freq_hz = 14250000; S.mode = DM_LSB; S.decoder = DEC_FT8; sim_decoder_preset(&S);
     CHECK(S.freq_hz == 14074000 && S.mode == DM_USB, "FT8 preset on 20 m: %u Hz, mode %d", S.freq_hz, S.mode);

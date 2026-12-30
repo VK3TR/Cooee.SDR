@@ -38,6 +38,8 @@
 #include "sim_iqfile.h"
 #include "sim_kiwi.h"
 #include "sim_dec.h"
+#include "sim_mon.h"
+#include "spurs.h"
 #include "utc_clock.h"
 
 #define SPLASH_MS     2000u            /* app/main.c */
@@ -113,6 +115,7 @@ static spec_t SP;
 static ui_hw_t HW;
 static uint32_t s_changed_at;
 static bool s_hw_valid;
+static bool s_plan_stored, s_plan_save_ok, s_spur_save_ok;   /* the band plan's FRAM area (as app/main.c) */
 
 static int64_t utc_ms(void)
 {
@@ -126,11 +129,25 @@ static void save_settings(const char *why)
     else printf("settings: not saved (%s)\n", why);
 }
 
-/* what apply_settings() does with a changed setting, for the parts the screen shows */
+/* MONITOR > SPUR: the list to the FRAM file (as app/main.c spurs_store): with no band plan record
+ * yet the defaults go first, so the area is ours to firmware without spurs too */
+static void spurs_store(void)
+{
+    const sigmon_spur_t *sp;
+    const int n = ui_spurs(&sp);
+    if (!s_spur_save_ok) { printf("spurs: %d, not saved (FRAM area not ours)\n", n); return; }
+    if (!s_plan_stored && s_plan_save_ok && band_plan_save(fram_wr)) s_plan_stored = true;
+    printf("spurs: %d, %s\n", n, spurs_save(fram_wr, sp, n) ? "saved" : "not saved (FRAM file error)");
+}
+
+/* what apply_settings() does with a changed setting, for the parts the screen shows; force: the
+ * monitor came on or went off (the view and the decoder follow it) */
+static bool s_force_apply;
 static void apply_settings(void)
 {
     settings_sanitize(&S);
-    if (s_hw_valid && !memcmp(&S, &S_hw, sizeof S)) return;
+    if (s_hw_valid && !s_force_apply && !memcmp(&S, &S_hw, sizeof S)) return;
+    s_force_apply = false;
 #define CH(f) (!s_hw_valid || memcmp(&S.f, &S_hw.f, sizeof S.f))
     if (s_hw_valid && CH(decoder)) { sim_decoder_preset(&S); S.scope_flip = 0; }
     const uint32_t df = S.freq_hz > S_hw.freq_hz ? S.freq_hz - S_hw.freq_hz : S_hw.freq_hz - S.freq_hz;
@@ -165,6 +182,7 @@ static void do_action(ui_action_t a)
     case UIA_SET_CLOCK: printf("Set Clock: the simulator shows the computer's clock\n"); break;
     case UIA_SAVE_NOW: save_settings("volume knob held"); break;
     case UIA_TOUCH_CAL: save_settings("touch calibration"); break;
+    case UIA_SAVE_SPURS: spurs_store(); break;
     default: break;
     }
 }
@@ -338,6 +356,18 @@ int main(int argc, char **argv)
         S.freq_hz = 7074000u; S.mode = DM_USB; S.zoom = 1;
     }
     printf("settings: %s (%s)\n", ld == SET_LOADED ? "loaded" : "defaults", s_fram_path);
+    {   /* the band plan, then the monitor's spurs inside its area (as app/main.c at boot) */
+        const set_load_t pl = band_plan_load(fram_rd);
+        s_plan_save_ok = pl == SET_LOADED || pl == SET_BLANK || pl == SET_BAD_CRC;
+        s_plan_stored = pl == SET_LOADED;
+        if (pl == SET_BAD_CRC) band_plan_reset();
+        static sigmon_spur_t sp[SIGMON_SPUR_CAP];
+        int nsp = 0;
+        const set_load_t sl = s_plan_save_ok ? spurs_load(fram_rd, sp, &nsp) : SET_FOREIGN;
+        s_spur_save_ok = sl == SET_LOADED || sl == SET_BLANK || sl == SET_BAD_CRC;
+        ui_spurs_set(sp, nsp);
+        printf("band plan: %s; monitor spurs: %d\n", pl == SET_LOADED ? "from the FRAM file" : "defaults", nsp);
+    }
     S_saved = S;
 
     const uint32_t t0 = SDL_GetTicks();
@@ -345,6 +375,8 @@ int main(int argc, char **argv)
     spec_init(&SP);
     ili9488_init();
     sim_dec_init(&ST, &SP);
+    sim_mon_init(&ST);
+    sim_rx_set_voice(sim_dec_m17_voice);
     sim_ui_lock();                                       /* the decoder thread's first UI call waits for ui_init() */
     apply_settings();
     if (S.invert) ili9488_invert(true);
@@ -419,6 +451,7 @@ int main(int argc, char **argv)
             if (scripted || s_was_scripted) mouse_down = scripted;   /* the script's finger, while it lasts */
             s_was_scripted = scripted;
             x = x < 0 ? 0 : x >= LCD_W ? LCD_W - 1 : x; y = y < 0 ? 0 : y >= LCD_H ? LCD_H - 1 : y;
+            if (ui_touch_off()) mouse_down = false;      /* touch off (a volume-knob press): the panel's touches are dropped */
             if (mouse_down || was_down) {
                 const bool two = mouse_down && (SDL_GetModState() & KMOD_CTRL);
                 ui_touch_second(two, LCD_W - 1 - x, y);
@@ -427,6 +460,12 @@ int main(int argc, char **argv)
             was_down = mouse_down;
         }
 
+        {   /* DECODE > MONITOR on or off, SCAN (app/main.c monitor_sync) */
+            const bool was = sim_mon_rows();
+            sim_mon_sync();
+            if (sim_mon_rows() != was) s_force_apply = true;
+            sim_rx_mute(sim_mon_scanning());
+        }
         apply_settings();
         if (s_changed_at && now - s_changed_at >= SAVE_DELAY_MS) { s_changed_at = 0; if (memcmp(&S, &S_saved, sizeof S)) save_settings("auto"); }
         ST.dirty_settings = memcmp(&S, &S_saved, sizeof S) != 0;
@@ -444,6 +483,7 @@ int main(int argc, char **argv)
             for (tick_acc += SIM_RX_FRAMES; tick_acc >= 160u; tick_acc -= 160u) utc_tick_1khz();
             size_t nd; const float *da = sim_rx_dec_audio(&nd);
             sim_dec_feed(da, nd, sim_rx_iq(), SIM_RX_FRAMES, utc_now_ms());
+            sim_mon_scan_work(&S, SDL_GetTicks() - t0 + 1, t_start + (double)frames_done / 160000.0);   /* the scan's steps due */
             if (audio) {
                 for (size_t i = 0; i < n; ++i) { lr[2 * i] = l[i]; lr[2 * i + 1] = r[i]; }
                 SDL_QueueAudio(audio, lr, (Uint32)(n * 2 * sizeof lr[0]));
@@ -451,10 +491,13 @@ int main(int argc, char **argv)
         }
 
         /* the panorama, about 10 a second ("WTF delay" skips waterfall rows) */
-        if (now - last_spec >= 100) {
+        if (now - last_spec >= 100 && !sim_mon_scanning()) {    /* a scan sweeping: no spectrum */
             static float cols[SPEC_W];
+            static int8_t pos[SPEC_W];
             last_spec = now;
-            sim_rx_columns(&S, &SP, t_start + (double)frames_done / 160000.0, cols);
+            const bool have_pos = sim_rx_columns(&S, &SP, &ST, t_start + (double)frames_done / 160000.0, cols, pos);
+            if (!sim_audio_scope(&S))                    /* DECODE > MONITOR; the bins' peaks where the I/Q band was the source */
+                ui_mon_frame(cols, have_pos ? pos : NULL, SPEC_W, ST.centre_hz, ST.hz_per_col, sim_rx_lo(&S), now);
             if (wf_skip++ >= S.wtf_delay) { spec_push(&SP, cols); wf_skip = 0; ui_spectrum_updated(); }
             if (!zoom_wide(S.zoom)) ST.snr_db = sim_snr_db(&SP, cols);   /* wide: held, as on the radio */
             sim_spec_settings(&S, &SP);

@@ -459,8 +459,8 @@ make settime      # set the radio's clock and date from the PC
 make sim          # the screen on the desktop: build-sim/cooee-sim (needs SDL2)
 ```
 
-**Desktop simulator:** `make sim` builds the radio's own screen, menus, receive DSP and
-decoders as a desktop program, with the audio on the computer's speakers. The mouse is
+**Desktop simulator:** `make sim` builds the radio's own screen, menus, receive DSP,
+decoders and signal monitor (with its scan) as a desktop program, with the audio on the computer's speakers. The mouse is
 the touch screen; the wheel and the arrow keys are the knobs. The I/Q comes from a
 synthetic band (with real FT8, FT4, WSPR, RTTY and CW messages), an I/Q recording (WAV)
 or a KiwiSDR (`--kiwi host:port`). See `docs/SIMULATOR.md`.
