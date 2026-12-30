@@ -224,6 +224,16 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   the bottom, the strong signals under the top (35-70 dB), waterfall colours from the noise;
   Range / Waterfall gain / gamma show "Auto" and changing one turns it off; after a band, zoom
   or gain change the floor is taken at once for 15 rows (no band of bright rows)
+- ✅ (freertos-port) Auto level and Sharp (issue #29, ulcaf). A fast spin of the knob moved more
+  than 50 kHz between main-loop passes, so the floor was retaken again and again and jumped; now
+  a retune settles once, when the dial rests (3 rows) off the span the scale was set on. The
+  trace's top followed the 4th strongest column, so an AM carrier (1-3 columns) ran off the top:
+  now the strongest, with a span of 35-100 dB (was 70); the colours keep the 4th strongest.
+  MENU > Spectrum > Sharp (off by default; the record's last padding byte, still 924 bytes): no
+  1-2-1 softening of the waterfall, a 1 px trace, darker auto colours (dark 5 dB, noise level 24,
+  span 14-24 dB, ulcaf's values). Host-tested (test_ui, test_settings). On the radio (power-on and
+  battery tested): a fast knob spin 144-168 MHz kept the floor, then one re-level at rest; a -61 dBm
+  MW carrier under the top; Sharp toggles; FT8 starts (6,820 bytes of heap spare)
 - ✅ (freertos-port) Spectrum shading shows what the demodulator takes (issue #28, oh6ux): WFM had
   shaded +-its FILTER setting, which its discriminator ignores; it now shades the whole +-80 kHz.
   NFM shades its channel as the DSP clamps it (2.5-8 kHz), SAM-U/SAM-L one sideband, and the

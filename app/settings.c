@@ -211,6 +211,7 @@ void settings_sanitize(settings_t *s)
     if (s->wtf_gamma == 0) s->wtf_gamma = 10;                 /* older records: linear */
     CLAMP(s->wtf_gamma, 5, 20);
     s->wtf_auto_off &= 1;
+    s->spec_sharp &= 1;
     s->smeter_dial &= 1;
     if (s->voice_comp > 3) s->voice_comp = 0;
     if (s->enc_full > 1) s->enc_full = 0;

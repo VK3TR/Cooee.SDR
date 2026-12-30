@@ -88,8 +88,14 @@ on air. `docs/ROADMAP.md` has the full status.
   quiet band and down at once when a strong signal would clip (console `gain 60`).
 - MENU > Spectrum > Auto level (on by default, by DL8LDN) sets the scale and the waterfall
   colours from the noise floor and the signals, and follows band, zoom and gain changes.
+  The strongest signal stays under the top of the trace, with a span of up to 100 dB. While
+  you turn the tuning knob the floor stays; once the dial rests off the span it was set on (a
+  keypad, memory or band jump), the floor follows at once.
   Off, Range, Waterfall gain and Waterfall gamma (0.5–2.0) set them by hand; changing one of
   them turns Auto level off.
+- MENU > Spectrum > Sharp (off by default; after ulcaf, issue #29): a look nearer the stock
+  firmware's. The trace is 1 px instead of 2, the waterfall is not softened across the
+  frequency, and with Auto level the noise is darker and signals reach full colour sooner.
 - MENU > Spectrum > DC reject (on by default) levels the scope at the tuner's frequency
   (the LO): it fills the narrow dip (about +-150 Hz) that the tuner's DC calibration leaves
   there, and removes a noise hump; a signal there still shows. In the 1x to 4x views; the
@@ -531,6 +537,8 @@ GPL v3 (see `LICENSE`).
     GPL-2.0-or-later), USB audio buffers on the heap only while USB audio is on, the USB audio
     fill control, the audio scope's noise floor inside the filter, the colour themes, and the
     `__ror` fix for older toolchains; Auto level for the spectrum and waterfall (issue #24)
+  - ulcaf (issue #29): the Sharp look's values, and the reports that led to the auto level's
+    headroom and its steady floor while tuning
   - The EiBi shortwave schedule (by Eike Bierwirth, www.eibispace.de: free to use, copy and
     distribute, also in other software): packed into `ui/stations_gen.c` by `tools/eibi_pack.py`
   - DeepSDR 101 open firmware (by gmtii): the ideas for tap-to-snap, the NCDXF beacon mode,

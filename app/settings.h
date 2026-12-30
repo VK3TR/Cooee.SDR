@@ -207,6 +207,11 @@ typedef struct {
      * builds, 2026-12-29) and an HFDY v3 with encoder board V1.2 (issue #23, fix found by
      * vladisslav2011); with 4 they took two clicks per step. */
     uint8_t  enc_full;
+    /* MENU > Spectrum > Sharp: 0 = off (the default; older records hold 0 here): the waterfall
+     * softened 1-2-1 across the frequency, a flat trace 2 px thick, the auto level's colours over a
+     * wide span. 1 = on, nearer the stock 1.10d look: no softening, a 1 px trace, harder colours
+     * (values from ulcaf, issue #29). Fills the record's last padding byte: still 924 bytes. */
+    uint8_t  spec_sharp;
 } settings_t;
 #define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };

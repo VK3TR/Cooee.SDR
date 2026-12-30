@@ -209,6 +209,49 @@ int main(void)
         for (int k = 0; k < 10; ++k) spec_push(&A, c);
         CHECK(A.ref_db >= -40.0f + 3.0f, "auto, a narrow carrier 70 dB up: the top %.1f dB over it (3 or more)", A.ref_db + 40.0f);
         CHECK(A.au_head < 5.0f, "auto, a narrow carrier: the colours' span stays (%.1f)", A.au_head);
+        /* Sharp (issue #29): each waterfall column as it is (no 1-2-1), darker noise; a flat trace 1 px, not 2 */
+        {
+            static spec_t B;
+            for (int sh = 0; sh < 2; ++sh) {
+                spec_init(&B); B.auto_on = true; B.avg_k = 1.0f; B.sharp = sh;
+                for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;
+                c[200] = -60.0f;
+                for (int k = 0; k < 10; ++k) spec_push(&B, c);
+                const uint8_t *wr = B.wf[B.wf_head];
+                if (sh) CHECK(wr[199] == wr[50] && wr[201] == wr[50] && wr[200] == 255, "sharp: a one-column signal stays one column (%d %d %d, noise %d)", wr[199], wr[200], wr[201], wr[50]);
+                else    CHECK(wr[199] > wr[50] + 20, "soft: a one-column signal spreads 1-2-1 (%d, noise %d)", wr[199], wr[50]);
+                static uint8_t noise[2]; noise[sh] = wr[50];
+                if (sh) CHECK(noise[1] < noise[0], "sharp: the noise darker (%d, soft %d)", noise[1], noise[0]);
+                /* two flat traces at different heights: the rows of column 300 that differ are both traces */
+                static uint8_t keep[100][3];
+                B.auto_on = false; B.ref_db = -20.0f; B.range_db = 100.0f; B.marker_x = -1; B.band_x0 = B.band_x1 = -1;
+                for (int i = 0; i < SPEC_W; ++i) B.avg_db[i] = -70.0f;
+                spec_draw(&B, 0, 20, 100, 0);
+                for (int r = 0; r < 100; ++r) memcpy(keep[r], fb[20 + r][300], 3);
+                for (int i = 0; i < SPEC_W; ++i) B.avg_db[i] = -40.0f;
+                spec_draw(&B, 0, 20, 100, 0);
+                int n = 0;
+                for (int r = 0; r < 100; ++r) n += memcmp(keep[r], fb[20 + r][300], 3) != 0;
+                CHECK(n == (sh ? 2 : 4), "%s: a flat trace %d px thick (%d)", sh ? "sharp" : "soft", n / 2, sh ? 1 : 2);
+                /* to look at: a noisy band with AM carriers and weaker signals, auto level (ui_spectrum_soft/sharp.ppm) */
+                spec_init(&B); B.auto_on = true; B.sharp = sh; B.marker_x = -1; B.band_x0 = B.band_x1 = -1;
+                srand(29);
+                for (int r = 0; r < WF_ROWS + 20; ++r) {
+                    for (int i = 0; i < SPEC_W; ++i) {
+                        float v = -118.0f + 6.0f * (float)rand() / (float)RAND_MAX;
+                        if (i % 45 == 10) v = -45.0f + 3.0f * (float)rand() / (float)RAND_MAX;          /* carriers */
+                        if (i % 45 == 9 || i % 45 == 11) v = -70.0f + 6.0f * (float)rand() / (float)RAND_MAX;
+                        if (i > 300 && i < 330 && (r / 9) % 2) v = -100.0f + 8.0f * (float)rand() / (float)RAND_MAX;   /* SSB */
+                        if (i == 250 + (r / 4) % 3) v = -95.0f;                                          /* weak CW */
+                        c[i] = v;
+                    }
+                    spec_push(&B, c);
+                }
+                memset(fb, 0, sizeof fb);
+                spec_draw(&B, 0, 0, 120, 200);
+                ppm(sh ? "spectrum_sharp" : "spectrum_soft");
+            }
+        }
         /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;
@@ -406,13 +449,16 @@ int main(void)
         S.font = f0; ui_draw(); ui_splash_show(); ppm("splash"); ui_splash_end(); ui_draw();
         CHECK(gfx_font_get() == f0, "font back to %d", f0);
     }
-    {   /* MENU > Spectrum: 11 rows, more than the 8 that fit: page 1 = rows 0-6 + More, page 2 = Back + rows 7-10 */
+    {   /* MENU > Spectrum: 12 rows, more than the 8 that fit: page 1 = rows 0-6 + More, page 2 = Back + rows 7-11 */
         CAT(MENU_SPECTRUM); ppm("menu_spectrum_p1");
         const uint8_t j0 = S.stn_jump;
         ROWT(7); CHECK(S.stn_jump == j0, "slot 7 is More, not a setting");
         ppm("menu_spectrum_p2");
         ROWT(4); CHECK(S.stn_jump == !j0, "page 2, slot 4: Station knob toggles (%d)", S.stn_jump);
         ROWT(4); CHECK(S.stn_jump == j0, "and back");
+        const uint8_t sh0 = S.spec_sharp;                /* issue #29 */
+        ROWT(5); CHECK(S.spec_sharp == !sh0, "page 2, slot 5: Sharp toggles (%d)", S.spec_sharp);
+        ROWT(5); CHECK(S.spec_sharp == sh0, "and back");
         const int g0 = S.wtf_gamma;
         S.wtf_auto_off = 0;
         ROWT(1); ui_encoders(0, 2); CHECK(S.wtf_gamma == g0 + 2, "page 2, slot 1: Waterfall gamma +2 by the knob (%d)", S.wtf_gamma);

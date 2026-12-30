@@ -90,6 +90,8 @@ int main(void)
     CHECK(d.smeter_dial == 0, "S-meter: the bar by default (older records hold 0)");
     CHECK(d.voice_comp == 0, "voice compressor: off by default (older records hold 0)");
     CHECK(d.enc_full == 0, "knob detents: Half cycle by default (older records hold 0)");
+    CHECK(d.spec_sharp == 0, "Sharp spectrum: off by default (older records hold 0)");
+    CHECK(sizeof(settings_t) == 924, "spec_sharp fills a padding byte: the record stays 924 bytes (%u)", (unsigned)sizeof(settings_t));
 
     s.freq_hz = 14074000u; s.mode = DM_USB; settings_mem(&s, 3)->used = 1; settings_mem(&s, 3)->freq_hz = 7074000u;
     strcpy(s.mycall, "VK3TR");
@@ -145,6 +147,9 @@ int main(void)
     s.enc_full = 1; settings_sanitize(&s); CHECK(s.enc_full == 1, "sanitize: Full cycle stays");
     s.enc_full = 7; settings_sanitize(&s); CHECK(s.enc_full == 0, "sanitize: knob detents out of range is Half cycle");
     s.enc_full = 0;
+    s.spec_sharp = 1; settings_sanitize(&s); CHECK(s.spec_sharp == 1, "sanitize: Sharp stays on");
+    s.spec_sharp = 5; settings_sanitize(&s); CHECK(s.spec_sharp == 1, "sanitize: Sharp is 0 or 1 (5 -> %d)", s.spec_sharp);
+    s.spec_sharp = 0;
     for (int z = 0; z < 3; ++z) {                     /* the narrow widths are kept */
         static const uint8_t ZN[3] = { ZOOM_N20, ZOOM_N10, ZOOM_N5 };
         s.zoom = ZN[z]; settings_sanitize(&s);

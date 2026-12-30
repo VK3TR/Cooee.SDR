@@ -37,11 +37,16 @@ static uint8_t level(const spec_t *s, float db)
 #define AU_SETTLE 15                  /* rows after spec_auto_settle() that take the floor at once */
 #define AU_STILL  3                   /* rows the dial rests before a move off the span settles the scale */
 /* waterfall colours in automatic mode (instead of "Waterfall gain" and "gamma"): 0 from
- * AU_DARK under the floor, AU_NOISE_LV at the top of the noise, 255 at the strong signals */
+ * AU_DARK under the floor, AU_NOISE_LV at the top of the noise, 255 at the strong signals.
+ * Sharp: darker noise and a narrower span, nearer the stock look (ulcaf's values, issue #29) */
 #define AU_DARK     3.0f
 #define AU_NOISE_LV 40.0f
 #define AU_COL_MIN  25.0f             /* noise only: the colours still span this much */
 #define AU_COL_MAX  50.0f             /* stronger signals saturate, the weak keep their colour */
+#define AU_SH_DARK     5.0f
+#define AU_SH_NOISE_LV 24.0f
+#define AU_SH_COL_MIN  14.0f
+#define AU_SH_COL_MAX  24.0f
 #define AU_GAMMA    0.7f
 
 static int au_nth(const uint16_t *h, int nth)        /* the bin of the nth smallest, from 0 */
@@ -85,14 +90,16 @@ static void auto_scale(spec_t *s, const float *col_db)
 
 static uint8_t auto_level(const spec_t *s, float db)
 {
-    const float lo = s->au_floor - AU_DARK, nt = s->au_floor + s->au_spread;
+    const float dark = s->sharp ? AU_SH_DARK : AU_DARK, nlv = s->sharp ? AU_SH_NOISE_LV : AU_NOISE_LV;
+    const float cmin = s->sharp ? AU_SH_COL_MIN : AU_COL_MIN, cmax = s->sharp ? AU_SH_COL_MAX : AU_COL_MAX;
+    const float lo = s->au_floor - dark, nt = s->au_floor + s->au_spread;
     float head = s->au_head;
-    if (head < AU_COL_MIN) head = AU_COL_MIN; else if (head > AU_COL_MAX) head = AU_COL_MAX;
+    if (head < cmin) head = cmin; else if (head > cmax) head = cmax;
     if (db <= lo) return 0;
-    if (db <= nt) return (uint8_t)(AU_NOISE_LV * (db - lo) / (nt - lo));
+    if (db <= nt) return (uint8_t)(nlv * (db - lo) / (nt - lo));
     float v = (db - nt) / (s->au_floor + head - nt);
     if (v > 1) v = 1;
-    return (uint8_t)(AU_NOISE_LV + (255.0f - AU_NOISE_LV) * powf(v, AU_GAMMA));
+    return (uint8_t)(nlv + (255.0f - nlv) * powf(v, AU_GAMMA));
 }
 
 void spec_auto_settle(spec_t *s) { s->au_settle = AU_SETTLE; s->au_pend = false; s->au_hz = s->au_now_hz; }
@@ -120,7 +127,7 @@ void spec_push(spec_t *s, const float *col_db)
      * sandpaper. (From GALENA SDR by Selenium2106.) */
     for (int i = 0; i < SPEC_W; ++i) {
         const float l = s->avg_db[i > 0 ? i - 1 : i], c = s->avg_db[i], r = s->avg_db[i < SPEC_W - 1 ? i + 1 : i];
-        const float db = 0.25f * l + 0.5f * c + 0.25f * r;
+        const float db = s->sharp ? c : 0.25f * l + 0.5f * c + 0.25f * r;   /* sharp: each column as it is */
         s->wf[s->wf_head][i] = s->auto_on && s->au_valid ? auto_level(s, db) : s->wf_lut[level(s, db + s->wf_gain_db)];
     }
 }
@@ -277,7 +284,7 @@ void spec_draw_at(spec_t *s, int x, int y, int h_spec, int y_wf, int h_wf)
     for (int i = 0; i < SPEC_W; ++i) {
         int a = t.top[i], b = i ? t.top[i - 1] : a;
         int lo = a < b ? a : b, hi = a < b ? b : a;
-        if (hi == lo) lo = lo > 0 ? lo - 1 : 0;              /* flat: 2 px thick */
+        if (hi == lo && !s->sharp) lo = lo > 0 ? lo - 1 : 0;   /* flat: 2 px thick (sharp: 1 px) */
         t.lo[i] = (uint8_t)lo; t.hi[i] = (uint8_t)hi;
     }
     t.f = gfx_font(&font_tiny);

@@ -249,6 +249,7 @@ static const row_t R_SPECTRUM[] = {
     ROW("DC reject", T_ENUM, 1, dc_show, 0, 1, 1, DCN, NULL, 0),   /* dc_show 0 = on */
     ROW("Stations", T_ENUM, 1, stn_mode, 0, 2, 1, STNN, NULL, 0),  /* the EiBi schedule */
     TOG("Station knob", stn_jump),                                 /* the tuning knob: station to station */
+    TOG("Sharp", spec_sharp),                                      /* 1 px trace, no softening, harder colours */
 };
 static const row_t R_DECODERS[] = {
     ROW("Min SNR", T_INT, 2, min_snr, -30, 30, 1, NULL, "dB", 0),

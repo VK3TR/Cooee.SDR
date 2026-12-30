@@ -2427,6 +2427,7 @@ static void apply_settings(void)
     if (CH(fft_ave)) s_spec.avg_k = 1.0f / (1.0f + s_set.fft_ave);
     if (CH(fft_scale) || CH(wtf_auto_off)) spec_scale();
     if (CH(wtf_auto_off)) s_spec.auto_on = !s_set.wtf_auto_off;
+    if (CH(spec_sharp)) s_spec.sharp = s_set.spec_sharp;
     if (CH(fft_color)) s_spec.pal_id = s_set.fft_color;
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
     if (CH(wtf_gamma)) spec_set_wf_gamma(&s_spec, (float)s_set.wtf_gamma / 10.0f);
