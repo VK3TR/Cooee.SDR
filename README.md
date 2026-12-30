@@ -259,9 +259,10 @@ your dial frequency minus 1 MHz to plus 1 MHz.
   spectrum was WIDE, it goes to x1 (the WIDE views mute the audio, so LISTEN would be silent).
 - Every other sweep is shifted by 60 kHz, so a signal at one step's centre (the tuner's own
   frequency, which the monitor ignores) is seen in the next sweep.
-- The title shows the sweep time. The estimate is about 0.3 s for 2 MHz and 4 s for 30 MHz (not
-  yet measured on the radio). A signal must be seen in 3 sweeps before it is listed, and the
-  LIVE and BURST times grow with the sweep (LIVE: at least 2.5 sweeps).
+- The title shows the sweep time. Measured on the radio: 4.9-5.0 s for 30 MHz (1-31 MHz,
+  250 steps) and 0.65 s for 4 MHz (144-148 MHz), about 20 ms a step. A signal must be seen in
+  3 sweeps before it is listed (about 15 s on a 30 MHz scan), and the LIVE and BURST times grow
+  with the sweep (LIVE: at least 2.5 sweeps).
 - Tap a row to tune the dial to it. The scan goes on.
 - **LISTEN** stops the sweep at the dial and turns the audio on. The table is held as it was:
   no rows are added, and the states and Seen times stand still (the title says "table held").

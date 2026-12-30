@@ -269,7 +269,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   times moved on by the pause afterwards: sigmon_shift), RESUME, END;
   console `scan A B`. The decoders are off while the monitor is on. Host-tested (test_sigmon:
   a 4-6 MHz scan of 48 carriers on step edges and LOs, one entry each, all LIVE, on-time,
-  states at 4 s sweeps; test_ui; test_console); not yet on the radio. Known limit: a sharp
+  states at 4 s sweeps; test_ui; test_console). On the radio (2026-12-30): 1-31 MHz, 250 steps,
+  a sweep of 4.87-5.01 s (~20 ms a step), 110 signals after 8 sweeps; 144-148 MHz 0.65 s; MW
+  scanned. Known limit: a sharp
   step in the noise floor inside one 120 kHz step gives that step false rows (one floor a
   step).
 - ⏳ (freertos-port) Monitor: frequency from the FFT bins, and a mode for each row. A column is the
