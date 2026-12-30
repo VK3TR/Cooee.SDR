@@ -75,6 +75,10 @@ int64_t  rtc_steps_ms(void);
 /* ---- crash/hang recovery (hal/fault.c) ---- */
 bool     fault_last_crashed(void);         /* after fault_report(): last reset was a fault or the watchdog */
 const char *fault_report(void);             /* last reset cause / recorded fault; clears it */
+const char *fault_last2(void);              /* a stalled tick's second line, or "" */
+const char *fault_last3(void);              /* and its third (two lines of text) */
+const char *fault_last(void);               /* fault_report's line again, for "status" (a terminal opened late misses the boot) */
+void     fault_regs(uint32_t r[5]);         /* the backup registers a fault or hang left (BKP3-7): kept across resets */
 unsigned long heap_unclaimed(void);          /* heap above the current break (syscalls.c) */
 /* the heap's blocks in address order (newlib-nano's chunks, a snapshot under the malloc lock):
  * offset from _heap_start, size with its header, used; returns how many (at most max), -1 if the
@@ -92,6 +96,14 @@ uint32_t fault_stack_size(void);
 #define FAULT_RTOS_ASSERT 0xFEu
 #define FAULT_RTOS_STACK  0xFDu
 #define FAULT_RTOS_HANG   0xFCu
+#define FAULT_TICK_STALL  0xFBu
+/* SysTick saw the RTOS tick (KTICK, the lowest priority) stall: what it interrupted, then reset */
+void     fault_tick_stall(uint32_t late_ms, const uint32_t *frame, uint32_t irq_state);
+bool     rtos_tick_stalled(uint32_t now_ms, uint32_t *late_ms);
+uint32_t rtos_tick_irq_state(void);
+uint32_t rtos_tick_runs(void);
+uint32_t rtos_tick_runs_at50(void);
+uint32_t rtos_current_name4(void);
 void     fault_task_hang(uint32_t name4, uint32_t late_ms, uint32_t pc, uint32_t lr);
 void     rtos_checkin(void);              /* wdg_kick() under FreeRTOS */
 void     rtos_sleep_ms(uint32_t ms);      /* in a task only */

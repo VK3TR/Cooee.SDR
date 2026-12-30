@@ -29,7 +29,20 @@ void board_delay_us(uint32_t us)
 void board_delay_ms(uint32_t ms) { if (ms && rtos_delay_ms(ms)) return; while (ms--) board_delay_us(1000); }   /* a task sleeps */
 uint32_t board_millis(void) { return s_ms; }
 
-void SysTick_Handler(void) { s_ms++; app_tick_1khz(); usb_tick_1khz(); rtos_systick(); }
+/* SysTick: the frame it interrupted is passed on, so that a stalled RTOS tick can be recorded with
+ * where the CPU was (fault_tick_stall) */
+__attribute__((naked)) void SysTick_Handler(void)
+{
+    __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n mov r1, lr\n b systick_c\n");
+}
+void systick_c(const uint32_t *frame, uint32_t exc_return);
+__attribute__((used)) void systick_c(const uint32_t *frame, uint32_t exc_return)
+{
+    s_ms++; app_tick_1khz(); usb_tick_1khz(); rtos_systick();
+    uint32_t late;
+    (void)exc_return;
+    if (rtos_tick_stalled(s_ms, &late)) fault_tick_stall(late, frame, rtos_tick_irq_state());
+}
 
 void board_init(void)
 {

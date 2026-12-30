@@ -36,6 +36,7 @@
 extern uint32_t _ebss, _estack;
 static volatile bool s_kt_on;
 static uint32_t s_kt;               /* board_millis() the kernel has counted up to */
+static volatile uint32_t s_kt_runs;  /* KTICK entries (a stalled tick: did it run at all?) */
 static StaticTask_t s_main_tcb;
 static TaskHandle_t s_main;
 static uint32_t *s_msp_floor;       /* the lowest address of the main stack (MSP) */
@@ -216,9 +217,29 @@ void rtos_task_remove(void *task)
 }
 
 void rtos_systick(void) { if (s_kt_on) NVIC_SetPendingIRQ(KTICK_IRQn); }
+static uint32_t s_runs_at50;        /* KTICK entries when a stall was 50 ms old */
+uint32_t rtos_tick_runs_at50(void) { return s_runs_at50; }
+bool rtos_tick_stalled(uint32_t now_ms, uint32_t *late_ms)
+{
+    if (!s_kt_on) return false;
+    *late_ms = now_ms - s_kt;
+    if (*late_ms == 50u) s_runs_at50 = s_kt_runs;
+    return *late_ms > 3000u;                         /* the IWDG would reset at ~8 s with no record */
+}
+uint32_t rtos_tick_irq_state(void)
+{
+    return (uint32_t)NVIC_GetEnableIRQ(KTICK_IRQn) | (uint32_t)NVIC_GetPendingIRQ(KTICK_IRQn) << 1 |
+           (uint32_t)NVIC_GetActive(KTICK_IRQn) << 2 | (NVIC_GetPriority(KTICK_IRQn) & 0xffu) << 8 | (uint32_t)s_kt_on << 16;
+}
 
+uint32_t rtos_tick_runs(void) { return s_kt_runs; }
+uint32_t rtos_current_name4(void)                /* the running task's name, packed (a read only: from any interrupt) */
+{
+    return xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED ? 0u : task_name_pack(pcTaskGetName(NULL));
+}
 void KTICK_IRQHandler(void)
 {
+    s_kt_runs++;
     const uint32_t now = board_millis();
     bool sw = false;
     while (s_kt != now) {

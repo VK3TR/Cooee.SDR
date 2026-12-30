@@ -2904,6 +2904,12 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
     case CMD_STATUS:
         /* two lines: rtt_printf formats into 160 bytes */
+        {   /* the boot's reset line again, and what the last fault or hang left (BKP3-7 survive a reset) */
+            uint32_t r[5]; fault_regs(r);
+            if (fault_last2()[0]) { rtt_printf("%s\n", fault_last2()); rtt_printf("%s\n", fault_last3()); }
+            rtt_printf("%s\nfault registers (last fault or hang): %08lx %08lx %08lx %08lx %08lx\n", fault_last(),
+                       (unsigned long)r[0], (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3], (unsigned long)r[4]);
+        }
         rtt_printf("stack: interrupts %lu of %lu bytes, ui task %lu of %lu, decode task %lu of %lu,\n",
                    (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size(),
                    (unsigned long)rtos_task_stack_used(), (unsigned long)rtos_task_stack_size(),
@@ -3214,6 +3220,7 @@ int main(void)
                (unsigned long)(clock_cpu_hz() / 1000000u), (unsigned long)HAL_SAI_FS_HZ);
     rtt_printf("%s\n", clock_report());
     rtt_printf("%s\n", fault_report());
+    if (fault_last2()[0]) { rtt_printf("%s\n", fault_last2()); rtt_printf("%s\n", fault_last3()); }
     if (board_off_report()) rtt_printf("%s\n", board_off_report());
     rtt_printf("boot: DFU check read PA1 %s (0 = knob held)\n", dfu_boot_pa1_reads());
 

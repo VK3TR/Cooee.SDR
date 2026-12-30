@@ -61,6 +61,42 @@ void fault_task_hang(uint32_t name4, uint32_t late_ms, uint32_t pc, uint32_t lr)
     NVIC_SystemReset();
 }
 
+/* The watchdog task wakes on the RTOS tick, which KTICK (the lowest priority) advances; SysTick
+ * (priority 2) only pends it. If KTICK cannot run (a critical section left on, or the interrupts
+ * above it busy all the time) the RTOS stops and the IWDG resets the radio 8 s later with no record
+ * (on the radio, 2026-12-30: "watchdog (hang)", the fault registers unchanged, while CAT still
+ * answered from the USB interrupt). SysTick notices first and records what it interrupted, KTICK's
+ * state and the USB core's interrupts: that record found the endless TXFE interrupt of the mirror
+ * endpoint (hal/cdc_tx_guard.h). */
+void fault_tick_stall(uint32_t late_ms, const uint32_t *frame, uint32_t irq_state)
+{
+    const uint32_t icsr = SCB->ICSR;
+    __disable_irq();
+    bkp();
+    RTC->BKP2R = FAULT_MAGIC | FAULT_TICK_STALL;
+    RTC->BKP3R = frame[6];                          /* PC */
+    RTC->BKP4R = icsr;                              /* VECTPENDING, RETTOBASE, ISRPENDING */
+    RTC->BKP5R = irq_state;                         /* KTICK: bit 0 enabled, 1 pending, 2 active, 8-15 priority, 16 on (rtos.c) */
+    RTC->BKP6R = late_ms;
+    RTC->BKP7R = (frame[7] & 0x1ffu) | (__get_BASEPRI() & 0xffu) << 16;   /* the interrupted exception number, BASEPRI */
+    RTC->BKP16R = rtos_tick_runs();                 /* KTICK entries: did it run at all? */
+    RTC->BKP17R = rtos_tick_runs_at50();             /* the same 50 ms into the stall: equal = never entered since */
+    RTC->BKP18R = board_millis();
+    RTC->BKP19R = __get_CONTROL() | __get_FAULTMASK() << 8 | (uint32_t)(SCB->AIRCR & 0x700u) << 8;
+    RTC->BKP20R = rtos_current_name4();
+    for (int i = 0; i < 5; ++i) { (&RTC->BKP21R)[i] = NVIC->IABR[i]; }   /* active interrupts */
+    {   /* the USB core (OTG_FS, priority 2): which of its interrupts is asserted and unmasked */
+        const volatile uint32_t *u = (const volatile uint32_t *)USB2_OTG_FS_PERIPH_BASE;
+        RTC->BKP26R = u[0x14 / 4];                  /* GINTSTS */
+        RTC->BKP27R = u[0x18 / 4];                  /* GINTMSK */
+        RTC->BKP28R = u[0x818 / 4];                 /* DAINT */
+        RTC->BKP29R = u[0x81C / 4];                 /* DAINTMSK */
+        RTC->BKP30R = NVIC->ISPR[0] | NVIC->ISPR[3];   /* pending: IRQs 0-31 and 96-127 folded */
+    }
+    __DSB();
+    NVIC_SystemReset();
+}
+
 #define FAULT_ENTRY(name) \
     __attribute__((naked)) void name(void) { \
         __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n mrs r1, ipsr\n b fault_record\n"); }
@@ -70,9 +106,18 @@ FAULT_ENTRY(BusFault_Handler)
 FAULT_ENTRY(UsageFault_Handler)
 
 static char s_why[160];
+static char s_why2[100];   /* a second line for a stalled tick */
+static char s_why3[220];   /* and a third */
 static bool s_crashed;
 
 bool fault_last_crashed(void) { return s_crashed; }
+const char *fault_last(void) { return s_why[0] ? s_why : "last reset: not reported yet"; }
+const char *fault_last2(void) { return s_why2; }
+const char *fault_last3(void) { return s_why3; }
+void fault_regs(uint32_t r[5])
+{
+    r[0] = RTC->BKP3R; r[1] = RTC->BKP4R; r[2] = RTC->BKP5R; r[3] = RTC->BKP6R; r[4] = RTC->BKP7R;
+}
 
 const char *fault_report(void)
 {
@@ -95,6 +140,18 @@ const char *fault_report(void)
                  (unsigned long)RTC->BKP6R, (unsigned long)RTC->BKP3R, (unsigned long)RTC->BKP4R);
         RTC->BKP2R = 0;
         s_crashed = true;
+    } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_TICK_STALL) {
+        snprintf(s_why, sizeof s_why, "last reset: RTOS tick stalled %lu ms; interrupted PC %08lx ICSR %08lx, exception %lu, BASEPRI %02lx, KTICK %08lx",
+                 (unsigned long)RTC->BKP6R, (unsigned long)RTC->BKP3R, (unsigned long)RTC->BKP4R, (unsigned long)(RTC->BKP7R & 0x1ffu),
+                 (unsigned long)((RTC->BKP7R >> 16) & 0xffu), (unsigned long)RTC->BKP5R);
+        RTC->BKP2R = 0;
+        s_crashed = true;
+        char nm[5]; task_name_unpack(RTC->BKP20R, nm);
+        snprintf(s_why2, sizeof s_why2, "  KTICK runs %lu (%lu at 50 ms), ms %lu, CONTROL/FAULTMASK/PRIGROUP %06lx, task %s",
+                 (unsigned long)RTC->BKP16R, (unsigned long)RTC->BKP17R, (unsigned long)RTC->BKP18R, (unsigned long)RTC->BKP19R, nm);
+        snprintf(s_why3, sizeof s_why3, "  IABR %08lx %08lx %08lx %08lx %08lx\n  USB GINTSTS %08lx GINTMSK %08lx DAINT %08lx DAINTMSK %08lx  ISPR %08lx",
+                 (unsigned long)RTC->BKP21R, (unsigned long)RTC->BKP22R, (unsigned long)RTC->BKP23R, (unsigned long)RTC->BKP24R, (unsigned long)RTC->BKP25R,
+                 (unsigned long)RTC->BKP26R, (unsigned long)RTC->BKP27R, (unsigned long)RTC->BKP28R, (unsigned long)RTC->BKP29R, (unsigned long)RTC->BKP30R);
     } else if ((RTC->BKP2R & 0xffffff00u) == FAULT_MAGIC && kind == FAULT_RTOS_STACK) {
         char nm[5]; task_name_unpack(RTC->BKP3R, nm);
         snprintf(s_why, sizeof s_why, "last reset: stack overflow in task %s", nm);
