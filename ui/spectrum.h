@@ -28,7 +28,8 @@ typedef struct {
     /* automatic scale: each row sets ref_db and range_db from the noise floor and
      * the strongest signals; au_c0..au_c1 are the columns the floor is taken from (c1 <= c0: all) */
     bool    auto_on, au_valid;
-    float   au_floor, au_head;        /* smoothed noise floor (dB) and the peaks above it */
+    float   au_floor, au_head;        /* smoothed noise floor (dB) and the peaks above it (the 4th strongest column) */
+    float   au_peak;                  /* the strongest column above the floor (dB): the trace's top */
     float   au_spread;                /* how far the noise reaches above the floor (dB) */
     uint8_t au_settle;                /* rows left that take the floor at once (spec_auto_settle) */
     uint8_t au_still;                 /* rows since the dial last moved (spec_auto_tuned) */

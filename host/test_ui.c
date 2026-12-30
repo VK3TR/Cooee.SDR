@@ -148,7 +148,7 @@ int main(void)
         CHECK(abs(SP.wf[SP.wf_head][100] - 16) <= 1, "gamma 2.0 applied to a waterfall row: %d (16)", SP.wf[SP.wf_head][100]);
         spec_set_wf_gamma(&SP, 1.0f);
     }
-    {   /* automatic scale: noise floor 6 dB above the bottom, range from the signals, 35..70 dB */
+    {   /* automatic scale: noise floor 6 dB above the bottom, range from the signals, 35..100 dB */
         static spec_t A;
         float c[SPEC_W];
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f;
@@ -160,7 +160,7 @@ int main(void)
         CHECK(fabsf(A.range_db - 60) < 1.0f, "auto, a signal 50 dB up: range %.1f (60)", A.range_db);
         for (int i = 100; i < 110; ++i) c[i] = -10.0f;
         for (int k = 0; k < 60; ++k) spec_push(&A, c);
-        CHECK(fabsf(A.range_db - 70) < 0.1f, "auto, a very strong signal: range %.1f (70)", A.range_db);
+        CHECK(fabsf(A.range_db - 100) < 0.1f, "auto, a very strong signal: range %.1f (100)", A.range_db);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -80.0f;
         spec_push(&A, c);
         CHECK(fabsf(A.ref_db - A.range_db - (-85.5f)) < 0.1f, "auto, the floor jumps: bottom %.1f at once", A.ref_db - A.range_db);
@@ -201,6 +201,14 @@ int main(void)
             for (int k = 0; k < 4; ++k) spec_push(&A, c);
             CHECK(fabsf(A.au_floor - (-91.5f)) < 0.1f, "auto, a keypad jump: the floor at once (%.1f)", A.au_floor);
         }
+        /* an AM carrier two columns wide, 70 dB up (issue #29): under the top, with room; the colours
+         * still span from the 4th strongest column, so the noise keeps its shade */
+        spec_init(&A); A.auto_on = true; A.avg_k = 1.0f;
+        for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;
+        c[150] = c[151] = -40.0f;
+        for (int k = 0; k < 10; ++k) spec_push(&A, c);
+        CHECK(A.ref_db >= -40.0f + 3.0f, "auto, a narrow carrier 70 dB up: the top %.1f dB over it (3 or more)", A.ref_db + 40.0f);
+        CHECK(A.au_head < 5.0f, "auto, a narrow carrier: the colours' span stays (%.1f)", A.au_head);
         /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;

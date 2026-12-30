@@ -22,15 +22,17 @@ static uint8_t level(const spec_t *s, float db)
 }
 
 /* Automatic scale: the noise floor (40th percentile of the columns with data) sits AU_BELOW
- * above the bottom, the 4th strongest column (a single birdie does not count) AU_ABOVE under the
- * top. A floor jump (band, attenuator) is taken at once; the span opens fast and closes slowly. */
+ * above the bottom, the strongest column AU_ABOVE under the top: an AM carrier is one to three
+ * columns wide, and with the 4th strongest (as before) it ran off the top (issue #29). The
+ * waterfall colours still take the 4th strongest, so that a single birdie does not dim them.
+ * A floor jump (band, attenuator) is taken at once; the span opens fast and closes slowly. */
 #define AU_LO     (-200)
 #define AU_BINS   256                 /* 1 dB each */
 #define AU_NODATA (-139.5f)           /* above SPEC_NO_DATA_DB (dsp/spec_fft.h) */
 #define AU_BELOW  6.0f
 #define AU_ABOVE  4.0f
 #define AU_MIN    35.0f
-#define AU_MAX    70.0f
+#define AU_MAX    100.0f                /* 1 dB a pixel on a 100 px trace; a -10 dBm carrier over a -120 dBm floor still clips */
 #define AU_JUMP   12.0f
 #define AU_SETTLE 15                  /* rows after spec_auto_settle() that take the floor at once */
 #define AU_STILL  3                   /* rows the dial rests before a move off the span settles the scale */
@@ -64,17 +66,19 @@ static void auto_scale(spec_t *s, const float *col_db)
     if (n_all < 8 || n_part < 8) return;
     const float nf = (float)(AU_LO + au_nth(part, n_part * 2 / 5)) + 0.5f;
     const float head = (float)(AU_LO + au_nth(all, n_all - 4)) + 0.5f - nf;
+    const float peak = (float)(AU_LO + au_nth(all, n_all - 1)) + 0.5f - nf;
     float spread = 2.0f * (nf - 0.5f - (float)(AU_LO + au_nth(part, n_part / 10)));
     if (spread < 2.0f) spread = 2.0f; else if (spread > 8.0f) spread = 8.0f;
     if (!s->au_valid || s->au_settle || fabsf(nf - s->au_floor) > AU_JUMP) {
         if (s->au_settle) s->au_settle--;
-        s->au_floor = nf; s->au_head = head; s->au_spread = spread; s->au_valid = true;
+        s->au_floor = nf; s->au_head = head; s->au_peak = peak; s->au_spread = spread; s->au_valid = true;
     } else {
         s->au_floor += 0.1f * (nf - s->au_floor);
         s->au_spread += 0.1f * (spread - s->au_spread);
         s->au_head += (head > s->au_head ? 0.3f : 0.03f) * (head - s->au_head);
+        s->au_peak += (peak > s->au_peak ? 0.3f : 0.03f) * (peak - s->au_peak);
     }
-    float range = AU_BELOW + s->au_head + AU_ABOVE;
+    float range = AU_BELOW + s->au_peak + AU_ABOVE;
     if (range < AU_MIN) range = AU_MIN; else if (range > AU_MAX) range = AU_MAX;
     s->range_db = range; s->ref_db = s->au_floor - AU_BELOW + range;
 }
