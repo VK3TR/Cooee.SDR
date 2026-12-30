@@ -154,6 +154,7 @@ static volatile bool    s_tone;
 /* the AR prosign on the speaker at power-off (power_off_ar); played by the SAI ISR in place of
  * the receiver audio. D3: DTCM is full, AXI is the decoders' heap. */
 __attribute__((section(".d3_ram"))) static cw_beep_t s_beep;
+static volatile bool s_off_mute;                 /* power-off: no receiver audio, only the AR (issue #27) */
 static int16_t  s_tone_tab[160];
 static uint32_t s_tone_ph;
 /* HARD > Haptic, audio: a "tap" added to the output, 2.5 kHz decaying in ~3 ms (160 kHz) */
@@ -356,7 +357,7 @@ void app_sai_block(const int16_t *iq, int16_t *out, uint32_t frames)
         }
         s_click_i = k + 1;
     }
-    if (s_wide_mute) memset(out, 0, frames * 2 * sizeof out[0]);
+    if (s_wide_mute || s_off_mute) memset(out, 0, frames * 2 * sizeof out[0]);
     if (s_beep.active) cw_beep_render(&s_beep, out, frames);   /* after the wide view's mute: it plays there too */
     int32_t op = s_out_peak;
     for (uint32_t i = 0; i < frames * 2; i += 4) { int32_t v = out[i] < 0 ? -out[i] : out[i]; if (v > op) op = v; }
@@ -2728,6 +2729,13 @@ static void do_action(ui_action_t a)
 #define AR_MIN_VOL  40
 static void power_off_ar(void)
 {
+    /* Issue #27 (OH6UX, confirmed by VK3TR on freertos-port f9c3cc9): a short burst of receiver
+     * audio after the AR. The ISR went back to the receiver when the AR ended, and the speaker
+     * stayed on until board_power_off, 50 ms later; under FreeRTOS the waits sleep and the ISR runs
+     * at the raised volume throughout. Now the output is silent but for the AR from here to the
+     * power-off (also the 20 ms while the amplifier wakes), and the speaker goes off when the AR
+     * ends. */
+    s_off_mute = true;
     codec_set_output(CODEC_OUT_SPK);
     codec_set_volume(s_set.volume > AR_MIN_VOL ? s_set.volume : AR_MIN_VOL);
     board_speaker(true);                              /* also when the screen page muted it */
@@ -2736,6 +2744,8 @@ static void power_off_ar(void)
     const uint32_t limit = cw_beep_ms(&s_beep, (float)HAL_SAI_FS_HZ) + 300u;
     for (uint32_t t = 0; s_beep.active && t < limit; ++t) board_delay_ms(1);
     s_beep.active = false;
+    board_delay_ms(30);                               /* the AR's last blocks leave the DMA buffers (2 x 12.8 ms) */
+    board_speaker(false);
 }
 
 static float snr_from_columns(const float *cols)
@@ -2923,6 +2933,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
 #endif
     case CMD_AR:                                      /* the power-off prosign, then the audio as set */
         power_off_ar();
+        s_off_mute = false;                           /* the receiver again */
         codec_set_output((codec_out_t)s_set.out); codec_set_volume(s_set.volume);
         board_speaker(!mirror_speaker_muted());
         rtt_printf("AR played (%.0f wpm, %.0f Hz)\n> ", (double)AR_WPM, (double)AR_PITCH_HZ);
