@@ -61,7 +61,9 @@ on air. `docs/ROADMAP.md` has the full status.
   clock, battery and a noise-reduction box: a tap steps NR OFF, NR, NR N), and between them the frequency (orange, the step
   digit underlined), an S-meter to S9+60 with SNR, chips for the mode, filter, AGC and
   whatever else is on, the spectrum (a green line) with frequency scale, the waterfall and
-  the decoder lines. Text is white for legibility.
+  the decoder lines. The spectrum shades the band the demodulator takes: the filter in SSB,
+  CW and AM, the channel in NFM, and in WFM the whole 160 kHz, because its discriminator has
+  no channel filter. Text is white for legibility.
 - S-meter in dBm with S units (IARU HF scale, S9 = −73 dBm) and SNR, calibrated against a
   signal generator (tinySA) on 80, 40, 20 and 10 m; the panorama's dBm scale and the
   squelch threshold use the same calibration.
@@ -102,7 +104,7 @@ on air. `docs/ROADMAP.md` has the full status.
   the same character cells, so the layout does not change.
 - FT8, FT4 and WSPR start on the audio scope: the scope and waterfall show the
   receiver's audio from 0 to 3 kHz (6.25 Hz per pixel, one FT8 tone spacing), as
-  WSJT-X's wide graph does, with the receive filter shaded (its noise floor, measured inside
+  WSJT-X's wide graph does, with the receiver's audio band shaded (its noise floor, measured inside
   the filter, sits near the bottom, so a narrow CW filter stays on scale). Two more views, chosen on
   the info line (or a long press on the scope):
   - **MAP:** a world map (centred on the Pacific; MENU > Decoders > Map centre moves the middle to

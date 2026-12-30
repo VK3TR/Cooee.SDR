@@ -104,6 +104,36 @@ static float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ?
 
 /* ------------------------------------------------------------------ setup */
 
+/* the edges the filters are designed for, per mode (rx_design_mode and rx_band share them) */
+static void clamp_edges(rx_mode_t mode, float *lo, float *hi)
+{
+    switch (mode) {
+    case RX_MODE_USB: case RX_MODE_CW: case RX_MODE_LSB: case RX_MODE_SAMU: case RX_MODE_SAML:
+        *lo = clampf(*lo, 0.0f, 4900.0f); *hi = clampf(*hi, *lo + 50.0f, 5000.0f); break;
+    case RX_MODE_AM: case RX_MODE_SAM:
+        /* 6 kHz: the decimators and the audio interpolator are within 1 dB there, and
+         * a channel 9 kHz away aliases to 7 kHz (DEC2 -23 dB), outside the filter */
+        *hi = clampf(*hi, 500.0f, 6000.0f); *lo = clampf(*lo, 0.0f, *hi - 100.0f); break;
+    case RX_MODE_NFM:
+        *hi = clampf(*hi, 2500.0f, 8000.0f); *lo = clampf(*lo, 0.0f, 1000.0f); break;
+    case RX_MODE_WFM: default:
+        *lo = 0.0f; *hi = 0.0f; break;
+    }
+}
+
+void rx_band(rx_mode_t mode, float lo, float hi, float *rf_lo, float *rf_hi, float *af_lo, float *af_hi)
+{
+    clamp_edges(mode, &lo, &hi);
+    *af_lo = lo; *af_hi = hi;
+    switch (mode) {
+    case RX_MODE_USB: case RX_MODE_CW: case RX_MODE_SAMU: *rf_lo = lo; *rf_hi = hi; break;
+    case RX_MODE_LSB: case RX_MODE_SAML: *rf_lo = -hi; *rf_hi = -lo; break;
+    case RX_MODE_NFM: *rf_lo = -hi; *rf_hi = hi; *af_hi = RX_NFM_AUDIO_HZ; break;
+    case RX_MODE_WFM: *rf_lo = -RX_FS_IN / 2.0f; *rf_hi = RX_FS_IN / 2.0f; *af_lo = 0.0f; *af_hi = RX_WFM_AUDIO_HZ; break;
+    default: *rf_lo = -hi; *rf_hi = hi; break;                 /* AM, SAM: both sidebands */
+    }
+}
+
 void rx_design_mode(rx_modecfg_t *m, rx_mode_t mode, float lo, float hi)
 {
     const double BW_4TH = 1.3160740129524924;   /* 3^(1/4): 2nd-order Butterworth -6 dB / -3 dB */
@@ -113,8 +143,7 @@ void rx_design_mode(rx_modecfg_t *m, rx_mode_t mode, float lo, float hi)
     switch (mode) {
     case RX_MODE_USB: case RX_MODE_CW: case RX_MODE_LSB:
     case RX_MODE_SAMU: case RX_MODE_SAML: {
-        lo = clampf(lo, 0.0f, 4900.0f);
-        hi = clampf(hi, lo + 50.0f, 5000.0f);
+        clamp_edges(mode, &lo, &hi);
         double c = (lo + hi) * 0.5;
         if (mode == RX_MODE_LSB || mode == RX_MODE_SAML) c = -c;
         design_bandpass(m, RX_FS_OUT, c, (hi - lo) * 0.5, 150.0);
@@ -122,18 +151,14 @@ void rx_design_mode(rx_modecfg_t *m, rx_mode_t mode, float lo, float hi)
         break;
     }
     case RX_MODE_AM: case RX_MODE_SAM:
-        /* 6 kHz: the decimators and the audio interpolator are within 1 dB there, and
-         * a channel 9 kHz away aliases to 7 kHz (DEC2 -23 dB), outside the filter */
-        hi = clampf(hi, 500.0f, 6000.0f);
-        lo = clampf(lo, 0.0f, hi - 100.0f);
+        clamp_edges(mode, &lo, &hi);                           /* +-6 kHz at most */
         design_bandpass(m, RX_FS_OUT, 0.0, hi, 500.0);
         break;
     case RX_MODE_NFM: {
-        hi = clampf(hi, 2500.0f, 8000.0f);
-        lo = clampf(lo, 0.0f, 1000.0f);
+        clamp_edges(mode, &lo, &hi);
         design_bandpass(m, 32000.0, 0.0, hi, 1500.0);          /* real taps (centre 0) */
         m->lpf_on = 1;
-        m->lpf = bq_design(BQ_LP, 3000.0, 0.70710678);
+        m->lpf = bq_design(BQ_LP, RX_NFM_AUDIO_HZ, 0.70710678);
         /* 750 us de-emphasis (one pole); output 0.5 for a 1 kHz tone at 5 kHz deviation */
         double a = exp(-1.0 / (750e-6 * RX_FS_OUT));
         double w = 2.0 * M_PI * 1000.0 / RX_FS_OUT;
@@ -143,7 +168,7 @@ void rx_design_mode(rx_modecfg_t *m, rx_mode_t mode, float lo, float hi)
         break;
     }
     case RX_MODE_WFM: default:
-        lo = 0.0f; hi = 0.0f; m->ntaps = 0;
+        clamp_edges(mode, &lo, &hi); m->ntaps = 0;
         break;
     }
     if ((mode == RX_MODE_AM || mode == RX_MODE_SAM || mode == RX_MODE_NFM) && lo > 20.0f) {

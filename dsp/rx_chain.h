@@ -145,6 +145,12 @@ void   rx_set_shift(rx_t *rx, float shift_hz);
  *   WFM          : bw ignored.
  * Edges are the -6 dB points. bw_hi is limited to 5 kHz by the 16 kHz path. */
 void   rx_set_mode(rx_t *rx, rx_mode_t mode, float bw_lo_hz, float bw_hi_hz);
+/* The band a mode takes, with the edges clamped as rx_set_mode() clamps them. RF: Hz from the
+ * dial (WFM: the whole window, its discriminator has no channel filter). Audio: Hz (NFM: up to
+ * its fixed low-pass; WFM: up to where the 16 kHz audio path ends). For the screen's shading. */
+#define RX_NFM_AUDIO_HZ 3000.0f
+#define RX_WFM_AUDIO_HZ 7000.0f
+void   rx_band(rx_mode_t mode, float bw_lo_hz, float bw_hi_hz, float *rf_lo, float *rf_hi, float *af_lo, float *af_hi);
 /* Copy the demod configuration (mode, passband, filter taps) from a staging rx_t
  * prepared with rx_set_mode(): lets the slow filter design run outside the ISR
  * and the swap happen in a short critical section. Same mode: history is kept

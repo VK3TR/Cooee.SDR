@@ -634,6 +634,41 @@ static void bench(void)
     free(lr);
 }
 
+/* the band the screen shades (issue #28): what the demodulator takes, clamped as its filters are */
+static void test_band(void)
+{
+    printf("shaded band (rx_band):\n");
+    struct { rx_mode_t m; float lo, hi, r0, r1, a0, a1; const char *what; } B[] = {
+        { RX_MODE_WFM, 0, 15000, -80000, 80000, 0, 7000, "WFM: the whole window, not +-FILTER" },
+        { RX_MODE_NFM, 300, 6000, -6000, 6000, 300, 3000, "NFM: channel +-6 kHz, audio to 3 kHz" },
+        { RX_MODE_NFM, 300, 2000, -2500, 2500, 300, 3000, "NFM: channel clamped to 2.5 kHz" },
+        { RX_MODE_AM, 0, 9000, -6000, 6000, 0, 6000, "AM: clamped to +-6 kHz" },
+        { RX_MODE_LSB, 300, 2700, -2700, -300, 300, 2700, "LSB" },
+        { RX_MODE_USB, 300, 2700, 300, 2700, 300, 2700, "USB" },
+        { RX_MODE_SAMU, 100, 4500, 100, 4500, 100, 4500, "SAM-U: the upper sideband only" },
+        { RX_MODE_SAML, 100, 4500, -4500, -100, 100, 4500, "SAM-L: the lower sideband only" },
+    };
+    for (unsigned i = 0; i < sizeof B / sizeof B[0]; ++i) {
+        float r0, r1, a0, a1;
+        rx_band(B[i].m, B[i].lo, B[i].hi, &r0, &r1, &a0, &a1);
+        CHECK(r0 == B[i].r0 && r1 == B[i].r1 && a0 == B[i].a0 && a1 == B[i].a1,
+              "%s: RF %+.0f..%+.0f, audio %.0f..%.0f Hz", B[i].what, r0, r1, a0, a1);
+    }
+    /* the shading's edges are the filter's: the same clamps as rx_design_mode for every mode */
+    static rx_modecfg_t cfg;
+    int bad = 0;
+    for (int m = 0; m < RX_MODE_COUNT; ++m)
+        for (float lo = 0; lo <= 1500; lo += 250)
+            for (float hi = 1000; hi <= 16000; hi += 1500) {
+                float r0, r1, a0, a1;
+                rx_band((rx_mode_t)m, lo, hi, &r0, &r1, &a0, &a1);
+                rx_design_mode(&cfg, (rx_mode_t)m, lo, hi);
+                const float e = m == RX_MODE_WFM ? 0.0f : fabsf(r1 - r0) > 0 ? (m == RX_MODE_LSB || m == RX_MODE_SAML ? -r0 : r1) : 0.0f;
+                if (m != RX_MODE_WFM && (e != cfg.bw_hi_hz || a0 != cfg.bw_lo_hz)) bad++;
+            }
+    CHECK(bad == 0, "edges as the filters are designed: %d of %d differ", bad, RX_MODE_COUNT * 7 * 11);
+}
+
 int main(void)
 {
     clock_t c0 = clock();
@@ -646,6 +681,7 @@ int main(void)
     test_notch();
     test_smeter();
     test_mode_switch();
+    test_band();
     bench();
     printf("test_rx_modes: %s (%d failures, %.1f s)\n", failures ? "FAIL" : "PASS", failures,
            (double)(clock() - c0) / CLOCKS_PER_SEC);

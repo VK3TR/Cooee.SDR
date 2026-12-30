@@ -224,6 +224,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   the bottom, the strong signals under the top (35-70 dB), waterfall colours from the noise;
   Range / Waterfall gain / gamma show "Auto" and changing one turns it off; after a band, zoom
   or gain change the floor is taken at once for 15 rows (no band of bright rows)
+- ✅ (freertos-port) Spectrum shading shows what the demodulator takes (issue #28, oh6ux): WFM had
+  shaded +-its FILTER setting, which its discriminator ignores; it now shades the whole +-80 kHz.
+  NFM shades its channel as the DSP clamps it (2.5-8 kHz), SAM-U/SAM-L one sideband, and the
+  audio scope the audio (NFM to its 3 kHz low-pass, WFM to ~7 kHz). The edges come from
+  rx_band(), which shares the filter design's clamps (test_rx_modes: 693 cases agree). On the
+  radio: WFM shaded edge to edge, NFM and LSB as before; SAM-U/L and the audio scope host-tested.
 - ✅ Number rows in MENU / DSP: a second tap on a selected row opens the keypad (OK, +/-; Freq
   correction typed in ppm); a fast knob turn moves 10 or 100 steps on wide rows (Freq correction
   was 0.01 ppm a click; issue #22)

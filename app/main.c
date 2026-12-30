@@ -611,14 +611,13 @@ static void retune(void)
     uint32_t centre = s_set.zoom == 2 || s_set.zoom == 4 || zoom_narrow(s_set.zoom) ? dial : real;
     s_spec_off_hz = (float)((int64_t)centre - (int64_t)real);
     s_spec.marker_x = SPEC_COLS / 2 + (int)lroundf((float)((int64_t)dial - (int64_t)centre) / hpc);
-    /* passband shading */
-    int lo_e = s_set.bw_lo[s_set.mode], hi_e = s_set.bw_hi[s_set.mode];
-    float a, b;
-    switch (s_set.mode) {
-    case DM_LSB: a = -hi_e; b = -lo_e; break;
-    case DM_USB: case DM_CW: a = lo_e; b = hi_e; break;
-    default: a = -hi_e; b = hi_e; break;
-    }
+    /* passband shading: the band the demodulator takes, as the DSP clamps it (issue #28: WFM
+     * shaded +-its FILTER setting, which the discriminator ignores; it takes the whole window) */
+    const rx_mode_t rm = rx_mode_for(s_set.mode);
+    int lo_e = s_set.bw_lo[s_set.mode];
+    if ((rm == RX_MODE_SAMU || rm == RX_MODE_SAML) && lo_e < 100) lo_e = 100;   /* as set_demod */
+    float a, b, af0, af1;
+    rx_band(rm, (float)lo_e, (float)s_set.bw_hi[s_set.mode], &a, &b, &af0, &af1);
     s_spec.band_x0 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(a / hpc);
     s_spec.band_x1 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(b / hpc);
     s_st.centre_hz = centre; s_st.hz_per_col = hpc;
@@ -626,9 +625,7 @@ static void retune(void)
     spec_scale();
     s_wide_mute = (zoom_wide(s_set.zoom) && !s_st.audio_scope) || s_scan.st == UI_SCAN_RUN;
     if (s_st.audio_scope) {                          /* audio: 0 Hz at column 0, the passband shaded, no marker */
-        float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = fabsf(a), f1 = fabsf(b);
-        if (f0 > f1) { float t = f0; f0 = f1; f1 = t; }
-        if (a < 0 && b > 0) { f0 = (float)lo_e; f1 = (float)hi_e; }   /* AM, FM, SAM: the audio is lo..hi */
+        const float ahpc = SPEC_AUD_SPAN_HZ / SPEC_COLS, f0 = af0, f1 = af1;
         s_spec.marker_x = -1;
         s_spec.band_x0 = (int)lroundf(f0 / ahpc);
         s_spec.band_x1 = (int)lroundf(f1 / ahpc);
