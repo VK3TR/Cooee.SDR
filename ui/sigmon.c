@@ -112,6 +112,23 @@ static bool mw_channel(double hz, double tol)
     return r9 <= tol || r9 >= 9000.0 - tol || r10 <= tol || r10 >= 10000.0 - tol;
 }
 
+/* The shortwave broadcast bands (ITU Radio Regulations, Article 5), where a carrier sits on a whole
+ * multiple of 5 kHz (Appendix 11). Left out: the tropical bands (120, 90, 60 m) and 75 m, which are
+ * shared with SSB utility or amateur stations, and 7200-7300 kHz, an amateur band in Region 2 and in
+ * Australia. On the radio (2026-12-30, 11880 kHz) stations' carriers on 11814.99, 11825.00 and
+ * 11940.00 kHz showed as CW or CAR, and weak stations as SSB or LSB. */
+static const uint16_t SWBC_KHZ[][2] = {
+    { 5900, 6200 }, { 7300, 7450 }, { 9400, 9900 }, { 11600, 12100 }, { 13570, 13870 },
+    { 15100, 15800 }, { 17480, 17900 }, { 18900, 19020 }, { 21450, 21850 }, { 25670, 26100 },
+};
+static bool in_swbc(uint32_t hz)
+{
+    for (size_t k = 0; k < sizeof SWBC_KHZ / sizeof SWBC_KHZ[0]; ++k)
+        if (hz >= SWBC_KHZ[k][0] * 1000u && hz <= SWBC_KHZ[k][1] * 1000u) return true;
+    return false;
+}
+static bool swbc_channel(double hz, double tol) { const double r = fmod(hz, 5000.0); return r <= tol || r >= 5000.0 - tol; }
+
 static sigmon_state_t state_of(const sigmon_t *m, const sigmon_ent_t *e, uint32_t now)
 {
     if (!(e->flags & SIGMON_USED)) return SM_NONE;
@@ -367,6 +384,7 @@ sigmon_class_t sigmon_class(const sigmon_t *m, int i)
              * (on the radio, 2026-12-30: 594.00, 636.00, 1269.00 kHz as CW in a scan). On the 9 or 10
              * kHz channels (within 60 Hz) it is AM; off them a carrier. */
             if (in_mw(e->hz)) return mw_channel((double)e->hz, 60.0) ? SC_AM : SC_CARRIER;
+            if (in_swbc(e->hz)) return swbc_channel((double)e->hz, 60.0) ? SC_AM : SC_CARRIER;   /* the same on shortwave */
             return e->duty >= 200 ? SC_CARRIER : SC_CW;         /* steady, or keyed */
         }
         return SC_AM;                                           /* a carrier with something beside it */
@@ -378,6 +396,12 @@ sigmon_class_t sigmon_class(const sigmon_t *m, int i)
          * the 1467 kHz station) */
         const double c9 = ceil((double)e->lo_hz / 9000.0) * 9000.0, c10 = ceil((double)e->lo_hz / 10000.0) * 10000.0;
         return (c9 <= (double)e->hi_hz || c10 <= (double)e->hi_hz) ? SC_AM : SC_UNKNOWN;
+    }
+    if (in_swbc(e->hz)) {
+        /* nor do the shortwave broadcast bands: a 5 kHz channel inside it is AM. Wider than 7 kHz with
+         * no carrier is not AM (its carrier is its strongest part) but likely DRM, 10 kHz wide: ? */
+        const double c5 = ceil((double)e->lo_hz / 5000.0) * 5000.0;
+        return (w < 7000.0 && c5 <= (double)e->hi_hz) ? SC_AM : SC_UNKNOWN;
     }
     if (w >= 6000.0 && w < SIGMON_WFM_HZ / 4) return SC_NFM;    /* no steady carrier, 6-15 kHz */
     if (w >= 1200.0 && w < 4500.0) {                            /* a voice's width */

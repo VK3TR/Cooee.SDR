@@ -222,20 +222,25 @@ They start again when you stop the monitor.
   is shown to 10 Hz: 1026.00 kHz. Other signals are shown to 100 Hz. On the x1, x2 and x4 widths
   and in a scan; not in WIDE.
 - The mode is worked out from the signal's own spectrum over several looks:
-  - **AM**: a carrier that stays put (within 25 Hz) with sidebands on both sides. On the MW
-    broadcast band (520-1710 kHz), also a narrow carrier on a 9 or 10 kHz channel: a station
-    whose audio is too weak to show.
+  - **AM**: a carrier that stays put (within 25 Hz) with sidebands on both sides. On the
+    broadcast bands (below), also a narrow carrier on a channel: a station whose audio is too
+    weak to show.
   - **CAR**: a steady narrow carrier that is always on (a beacon, an AM station with no audio).
-  - **CW**: a steady narrow carrier that comes and goes. Not on the MW broadcast band: a fading
+  - **CW**: a steady narrow carrier that comes and goes. Not on the broadcast bands: a fading
     station there is AM or CAR.
   - **USB** / **LSB**: no steady carrier, 1.2-4.5 kHz wide, stronger in its lower (USB) or upper
     (LSB) half. Speech is strongest at 300-800 Hz, next to the missing carrier. **SSB**: the
     halves are level.
   - **NFM**: no steady carrier, 6-15 kHz wide. **WFM**: 60 kHz or wider.
   - **?**: not seen enough yet, in WIDE, or none of these.
-  - On the MW broadcast band (520-1710 kHz) there is no SSB, NFM or CW: a signal without a
-    steady carrier is AM if a 9 or 10 kHz channel lies inside it, else **?**. Data modes such as FT8 and RTTY are not
-    told apart; they may show as USB, LSB or SSB.
+  - On the broadcast bands there is no SSB, NFM or CW: a narrow carrier is AM on a channel and
+    CAR off it, and a signal without a steady carrier is AM if a channel lies inside it, else
+    **?**. On shortwave a signal wider than 7 kHz with no carrier (probably DRM) is **?**. The
+    bands: MW, 520-1710 kHz (9 and 10 kHz channels), and the shortwave bands 49, 41 (7300-7450
+    kHz), 31, 25, 22, 19, 16, 15, 13 and 11 m (5 kHz channels). The tropical bands (120, 90 and
+    60 m) and 75 m are left out, because SSB stations share them, and so is 7200-7300 kHz, an
+    amateur band in Region 2 and in Australia. Data modes such as FT8 and RTTY are not told
+    apart; they may show as USB, LSB or SSB.
 - In AM and SAM, and for any carrier marked AM, a weaker signal within 4.5 kHz, at least 6 dB
   under it, is taken as that station's sidebands and gets no row of its own. On the MW band the
   reach is 10 kHz, because many stations send audio that wide, but a carrier on a 9 or 10 kHz

@@ -295,7 +295,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   joined out to 10 kHz (the near edge; never a peak on a 9/10 kHz channel), and in a scan from a
   carrier in the neighbouring step; no SSB/NFM there (a channel inside: AM, else ?). On the radio:
   a 531-1701 kHz scan (threshold 10 dB, 30 s) went from 196 rows (73 AM, 26 CAR, 73
-  SSB/USB/LSB/NFM, 24 ?) to 158 (97 AM, 23 CAR, 38 ?, none of the others); 40 m unchanged. Next, if wanted: scan memories or a range with dwell and hang times
+  SSB/USB/LSB/NFM, 24 ?) to 158 (97 AM, 23 CAR, 38 ?, none of the others); 40 m unchanged.
+  Then the shortwave broadcast bands the same way, on their 5 kHz channels (49-11 m, 41 m from
+  7300 kHz; not the shared tropical bands or 75 m); wider than 7 kHz with no carrier (DRM) is ?.
+  On the radio (2026-12-30): an 11880 kHz view had shown stations' carriers as CW and CAR and weak
+  stations as SSB, LSB and NFM; a 25 m scan then gave 27 AM, 10 ?, 2 CAR and none of the others,
+  and 40 m still SSB, LSB and CW. Next, if wanted: scan memories or a range with dwell and hang times
 - ⏳ (freertos-port) Monitor: SPUR hides the radio's own signals. Into a 50 ohm load a 1-30 MHz
   scan showed 47 rows (2026-12-30): carriers on multiples of 80 kHz (14720 kHz +41 dB), a comb of
   about 32.8 kHz around 22.72 MHz, and noise humps at 4.5, 13.7 and 22.9 MHz. SPUR takes the rows

@@ -348,6 +348,9 @@ int main(void)
                 { 600000.0, 594000.0, SC_AM, "MW 594 kHz, fading" },
                 { 600000.0, 597300.0, SC_CARRIER, "MW 597.3 kHz (off the raster), fading" },
                 { lo, f, SC_CW, "7 MHz, keyed, in a scan" },
+                { 11880000.0, 11814990.0, SC_AM, "25 m 11814.99 kHz, fading" },     /* on the radio: CW */
+                { 11800000.0, 11794140.0, SC_CARRIER, "25 m 11794.14 kHz (off the 5 kHz raster)" },
+                { 14100000.0, 14060137.0, SC_CW, "20 m 14060.1 kHz, keyed (not a broadcast band)" },
             };
             for (unsigned q = 0; q < sizeof W / sizeof W[0]; ++q) {
                 sigmon_init(&m, 0); sigmon_set_look(&m, 4000);
@@ -403,6 +406,24 @@ int main(void)
                 n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
                 const sigmon_class_t got = n ? sigmon_class(&m, ix[0]) : SC_N;
                 CHECK(n == 1 && got == B[q].want, "MW %.1f-%.1f kHz, no carrier: %d rows, %s (expect %s)", B[q].lo / 1e3, B[q].hi / 1e3, n,
+                      got == SC_N ? "-" : sigmon_class_name(got), sigmon_class_name(B[q].want));
+            }
+        }
+        /* the shortwave broadcast bands without a steady carrier: no SSB or NFM. A voice's width with the
+         * 11875 kHz channel inside: AM (on the radio: 11875.1 SSB); none inside: ?; 10 kHz wide (DRM, on
+         * the radio 11839.5 NFM): ?. Beside them on 20 m, the same width is still SSB */
+        {
+            struct { double c, lo, hi; sigmon_class_t want; } B[] = {
+                { 11880000.0, 11873900.0, 11876100.0, SC_AM }, { 11880000.0, 11876600.0, 11878600.0, SC_UNKNOWN },
+                { 11880000.0, 11835000.0, 11844900.0, SC_UNKNOWN }, { 14230000.0, 14198900.0, 14201100.0, SC_SSB },
+            };
+            for (unsigned q = 0; q < sizeof B / sizeof B[0]; ++q) {
+                sigmon_init(&m, 0);
+                const sg_t bb = { 0, 18, B[q].lo, B[q].hi, 0 };
+                for (int i = 0; i < 60; ++i, t += 100) { frame2(db, pos, B[q].c, X1, &bb, 1); sigmon_push(&m, db, pos, N, B[q].c, X1, B[q].c, t); }
+                n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
+                const sigmon_class_t got = n ? sigmon_class(&m, ix[0]) : SC_N;
+                CHECK(n == 1 && got == B[q].want, "%.1f-%.1f kHz, no carrier: %d rows, %s (expect %s)", B[q].lo / 1e3, B[q].hi / 1e3, n,
                       got == SC_N ? "-" : sigmon_class_name(got), sigmon_class_name(B[q].want));
             }
         }
