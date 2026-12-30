@@ -40,6 +40,7 @@
 #include "geo.h"
 #include "band_plan.h"
 #include "spurs.h"
+#include "scan_time.h"
 #include "battery.h"
 #include "sonde_iq.h"
 #include "rs41_rx.h"
@@ -262,7 +263,7 @@ static struct {
     uint32_t from, to;           /* Hz */
     uint32_t lo[SPEC_WIDE_SEGS_MAX];   /* each step's LO as the tuner made it (F correct taken off) */
     float    gain_db;            /* the batch's front-end gain (as front_gain_db) */
-    uint32_t sweep_t0, sweep_ms, sweeps;
+    scan_time_t tm;                                     /* the sweep time (scan_time.h) */
     float   *cols;               /* SPEC_WIDE_SEGS_MAX x SPEC_COLS from the heap while a scan is on, */
     int8_t  *pos;                /* then each column's peak bin (spec_fft_peak_pos), in the same block */
 } s_scan;
@@ -1258,8 +1259,7 @@ static void scan_take(void)
     s_scan.next = (uint16_t)(s_scan.next + s_scan.n);
     if (s_scan.next >= scan_steps()) {
         s_scan.next = 0; s_scan.plan ^= 1u;
-        if (s_scan.sweep_t0) { s_scan.sweep_ms = now - s_scan.sweep_t0; s_st.scan_sweep_ms = s_scan.sweep_ms; ui_mon_look(s_scan.sweep_ms); }
-        s_scan.sweep_t0 = now; s_scan.sweeps++;
+        if (scan_time_sweep_end(&s_scan.tm, now)) { s_st.scan_sweep_ms = s_scan.tm.ms; ui_mon_look(s_scan.tm.ms); }
     }
 }
 /* the screen's scan state and range -> the sweep; blocks (the wide view's, 56 KB) and columns
@@ -1287,15 +1287,16 @@ static void scan_sync(void)
     wide_cancel();
     if (range || s_scan.st == UI_SCAN_OFF) {                    /* a new scan: from the start */
         s_scan.from = f0; s_scan.to = f1; s_scan.plan = 0; s_scan.next = 0;
-        s_scan.sweep_t0 = 0; s_scan.sweep_ms = 0; s_scan.sweeps = 0; s_st.scan_sweep_ms = 0;
+        scan_time_reset(&s_scan.tm); s_st.scan_sweep_ms = 0;
     }
     s_scan.st = (uint8_t)want;
     if (want == UI_SCAN_RUN) {
         s_wide_mute = true;
         /* until a sweep is timed: 8 steps take ~130 ms (8 blocks of 12.8 ms, the FFTs, a block to start) */
-        ui_mon_look(s_scan.sweep_ms ? s_scan.sweep_ms : (uint32_t)scan_steps() * 17u);
+        ui_mon_look(s_scan.tm.ms ? s_scan.tm.ms : (uint32_t)scan_steps() * 17u);
         rtt_printf("scan: %lu-%lu kHz, %d steps\n", (unsigned long)(f0 / 1000u), (unsigned long)(f1 / 1000u), scan_steps());
     } else {
+        scan_time_pause(&s_scan.tm);                            /* LISTEN: this sweep is not timed */
         retune();                                               /* the dial: LO, filters, audio */
         if (want == UI_SCAN_OFF) {
             pan_lock(); free(s_scan.cols); s_scan.cols = NULL; s_scan.pos = NULL; pan_unlock();
@@ -3052,7 +3053,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         const int n = mon ? sigmon_count(mon, ui_mon_now(board_millis()), &live) : 0;
         rtt_printf("scan: %s, %lu-%lu kHz, %d steps; sweep %lu ms, %lu sweeps; monitor %s, %d signals, %d live\n> ",
                    SN[s_scan.st < 3 ? s_scan.st : 0], (unsigned long)(s_scan.from / 1000u), (unsigned long)(s_scan.to / 1000u),
-                   s_scan.st ? scan_steps() : 0, (unsigned long)s_scan.sweep_ms, (unsigned long)s_scan.sweeps,
+                   s_scan.st ? scan_steps() : 0, (unsigned long)s_scan.tm.ms, (unsigned long)s_scan.tm.sweeps,
                    mon ? "on" : "off", n, live);
         return; }
     case CMD_FRAMSCAN:
