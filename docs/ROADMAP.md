@@ -240,6 +240,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   audio scope the audio (NFM to its 3 kHz low-pass, WFM to ~7 kHz). The edges come from
   rx_band(), which shares the filter design's clamps (test_rx_modes: 693 cases agree). On the
   radio: WFM shaded edge to edge, NFM and LSB as before; SAM-U/L and the audio scope host-tested.
+  Then (issue #30, oh6ux): SAM -> SAM-U -> SAM-L switched the audio but kept the first shading,
+  because the retune that redraws it did not look at the SAM sideband; now one rule
+  (settings_demod_changed) starts both. On the radio (power-on tested): SAM, SAM-U, SAM-L, SAM by the MODE tile on
+  774 kHz: both sides, upper, lower, both.
 - ✅ Number rows in MENU / DSP: a second tap on a selected row opens the keypad (OK, +/-; Freq
   correction typed in ppm); a fast knob turn moves 10 or 100 steps on wide rows (Freq correction
   was 0.01 ppm a click; issue #22)

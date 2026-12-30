@@ -35,6 +35,17 @@ int main(void)
         settings_defaults(&a); a.mode = DM_USB; a.decoder = DEC_FT8; p = a; a.mode = DM_LSB; settings_m17_rule(&a, &p);
         CHECK(a.mode == DM_LSB && a.decoder == DEC_FT8, "other decoders are left alone");
     }
+    {   /* the demodulator changed (issue #30): SAM -> SAM-U -> SAM-L must retune, so the shading follows */
+        settings_t a, p; settings_defaults(&a);
+        a.mode = DM_SAM; a.sam_sb = 0; p = a;
+        CHECK(!settings_demod_changed(&a, &p), "nothing changed: no retune");
+        a.sam_sb = 1; CHECK(settings_demod_changed(&a, &p), "SAM -> SAM-U: retune (the shading)");
+        p = a; a.sam_sb = 2; CHECK(settings_demod_changed(&a, &p), "SAM-U -> SAM-L: retune (the shading)");
+        p = a; a.mode = DM_AM; CHECK(settings_demod_changed(&a, &p), "a mode change");
+        p = a; a.bw_hi[DM_AM] += 500; CHECK(settings_demod_changed(&a, &p), "a filter edge");
+        p = a; a.freq_hz += 1000; CHECK(!settings_demod_changed(&a, &p), "a retune of the dial alone is not a demodulator change");
+        CHECK(settings_demod_changed(&a, NULL), "nothing applied yet: set it");
+    }
     {   /* one Brightness: the dimmed level follows it */
         settings_t a; settings_defaults(&a);
         CHECK(settings_dim_level(&a) == 20, "default 50 %% dims to 20 %% (%d)", settings_dim_level(&a));

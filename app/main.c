@@ -2403,8 +2403,9 @@ static void apply_settings(void)
     }
     if (s_hw_valid && CH(decoder)) decoder_preset(s_set.decoder);
     if (s_hw_valid && CH(decoder)) s_set.scope_flip = 0;   /* a new decoder starts on its own scope */
-    bool tune_needed = CH(decoder) || CH(scope_flip) || CH(freq_hz) || CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(fcorr_hz) || CH(zoom) || CH(mode) || CH(bw_lo) || CH(bw_hi);
-    if (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(sam_sb)) {
+    const bool demod = settings_demod_changed(&s_set, s_hw_valid ? &s_hw : NULL);   /* the retune redraws the shading */
+    bool tune_needed = CH(decoder) || CH(scope_flip) || CH(freq_hz) || CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(fcorr_hz) || CH(zoom) || demod;
+    if (demod) {
         set_demod(s_set.mode, s_set.bw_lo[s_set.mode], s_set.bw_hi[s_set.mode]);
         if (s_hw_valid && (CH(mode) || CH(sam_sb)))
             rtt_printf("mode %s\n", s_set.mode == DM_SAM ? ui_sam_name(s_set.sam_sb) : ui_mode_name(s_set.mode));

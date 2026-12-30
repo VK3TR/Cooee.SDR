@@ -148,6 +148,14 @@ void settings_m17_rule(settings_t *s, const settings_t *prev)
     else s->mode = DM_NFM;
 }
 
+/* One list for both the demodulator and the retune: the retune's list had left out the SAM
+ * sideband, so SAM -> SAM-U -> SAM-L switched the audio but kept the first shading (issue #30) */
+bool settings_demod_changed(const settings_t *s, const settings_t *prev)
+{
+    return !prev || s->mode != prev->mode || s->sam_sb != prev->sam_sb ||
+           memcmp(s->bw_lo, prev->bw_lo, sizeof s->bw_lo) != 0 || memcmp(s->bw_hi, prev->bw_hi, sizeof s->bw_hi) != 0;
+}
+
 uint8_t settings_dim_level(const settings_t *s)
 {
     const unsigned d = (unsigned)s->bright_max * 2u / 5u;

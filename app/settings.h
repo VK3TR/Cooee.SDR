@@ -252,6 +252,10 @@ uint8_t  settings_dim_level(const settings_t *s);
  * NFM leaves it (decoder off); M17 chosen another way (console `dec m17`, a record from before the
  * MODE tile) brings NFM. prev: the settings before the change, or NULL (at load). */
 void     settings_m17_rule(settings_t *s, const settings_t *prev);
+/* The demodulator changed: the mode, a filter edge or the SAM sideband (SAM, SAM-U, SAM-L). The
+ * main loop then sets the demodulator and retunes, which also redraws the passband shading.
+ * prev NULL (nothing applied yet): true. */
+bool     settings_demod_changed(const settings_t *s, const settings_t *prev);
 
 /* storage: blob = magic, version, length, CRC32, payload */
 typedef bool (*set_read_fn)(uint16_t addr, void *dst, uint32_t n);
