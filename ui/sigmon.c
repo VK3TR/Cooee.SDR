@@ -57,6 +57,14 @@ static uint32_t evict_ms(const sigmon_t *m) { return at_least(500, m->look_ms, 2
 
 void sigmon_set_am(sigmon_t *m, bool on) { m->am = on; }
 
+/* the MW broadcast band, and its channels (9 kHz, 10 kHz in the Americas): within tol Hz of one */
+static bool in_mw(uint32_t hz) { return hz >= SIGMON_MW_LO_HZ && hz <= SIGMON_MW_HI_HZ; }
+static bool mw_channel(double hz, double tol)
+{
+    const double r9 = fmod(hz, 9000.0), r10 = fmod(hz, 10000.0);
+    return r9 <= tol || r9 >= 9000.0 - tol || r10 <= tol || r10 >= 10000.0 - tol;
+}
+
 static sigmon_state_t state_of(const sigmon_t *m, const sigmon_ent_t *e, uint32_t now)
 {
     if (!(e->flags & SIGMON_USED)) return SM_NONE;
@@ -206,8 +214,20 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
             int c = 0;
             for (; c < m->cap; ++c) {
                 const sigmon_ent_t *e = &m->e[c];
-                if (c == best || !hit[c] || state_of(m, e, now) != SM_LIVE || !(m->am || e->car >= SIGMON_STEADY)) continue;
-                if (fabs(dhz - (double)e->hz) <= SIGMON_SB_HZ && e->snr10 >= (int)lrintf((d[k].snr + SIGMON_SB_DB) * 10.0f)) break;
+                /* heard in this frame; in a scan, within the last sweep (a sideband and its carrier can
+                 * fall in neighbouring 120 kHz steps: 765.6 beside 774.00 on the radio) */
+                const bool now_on = hit[c] || (m->look_ms && now - e->last_ms <= m->look_ms);
+                if (c == best || !now_on || state_of(m, e, now) != SM_LIVE || !(m->am || e->car >= SIGMON_STEADY)) continue;
+                if (e->snr10 < (int)lrintf((d[k].snr + SIGMON_SB_DB) * 10.0f)) continue;
+                const double dd = fabs(dhz - (double)e->hz);
+                if (dd <= SIGMON_SB_HZ) break;
+                /* MW: wideband stations' audio reaches 9-10 kHz (on the radio, 2026-12-30: 1018.2 and
+                 * 1034.1 beside 1026.00, 1233.0 beside 1224.00, as rows of their own). Further out than
+                 * 4.5 kHz only for a carrier marked AM, and never a peak on a 9 or 10 kHz channel: that is
+                 * the next station's carrier (the bins' peak puts it within a few Hz) */
+                const double near = fabs((dhz > (double)e->hz ? dlo : dhi) - (double)e->hz);   /* its near edge: the peak wanders */
+                if (fine && (dd <= SIGMON_SB_MW_HZ || near <= SIGMON_SB_MW_HZ) && in_mw(e->hz) && !mw_channel(dhz, 100.0) &&
+                    (m->am || sigmon_class(m, c) == SC_AM)) break;
             }
             if (c < m->cap) {                                   /* AM evidence for the carrier: a sideband this side */
                 sigmon_ent_t *const ce = &m->e[c];
@@ -220,7 +240,10 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
                  * own, and kept a row of its own (1030.0) */
                 if (m->am || sigmon_class(m, c) == SC_AM) {
                     const sigmon_ent_t *be = best >= 0 ? &m->e[best] : NULL;   /* a row it had before the carrier was known as AM */
-                    if (be && fabs((double)be->hz - (double)ce->hz) <= SIGMON_SB_HZ && be->best10 + (int)(SIGMON_SB_DB * 10.0f) <= ce->best10)
+                    const double reach = in_mw(ce->hz) ? SIGMON_SB_MW_HZ : SIGMON_SB_HZ;
+                    const double bnear = be ? fabs(((double)be->hz > (double)ce->hz ? (double)be->lo_hz : (double)be->hi_hz) - (double)ce->hz) : 1e9;
+                    if (be && (fabs((double)be->hz - (double)ce->hz) <= reach || (in_mw(ce->hz) && bnear <= reach)) && be->best10 + (int)(SIGMON_SB_DB * 10.0f) <= ce->best10 &&
+                        !(be->car >= SIGMON_STEADY && in_mw(be->hz) && mw_channel((double)be->hz, 60.0)))   /* never the next station */
                         memset(&m->e[best], 0, sizeof m->e[best]);
                     continue;
                 }
@@ -295,13 +318,18 @@ sigmon_class_t sigmon_class(const sigmon_t *m, int i)
              * the threshold, and fading took it under the threshold now and then, which looked keyed
              * (on the radio, 2026-12-30: 594.00, 636.00, 1269.00 kHz as CW in a scan). On the 9 or 10
              * kHz channels (within 60 Hz) it is AM; off them a carrier. */
-            if (e->hz >= SIGMON_MW_LO_HZ && e->hz <= SIGMON_MW_HI_HZ) {
-                const uint32_t r9 = e->hz % 9000u, r10 = e->hz % 10000u;
-                return (r9 <= 60u || r9 >= 8940u || r10 <= 60u || r10 >= 9940u) ? SC_AM : SC_CARRIER;
-            }
+            if (in_mw(e->hz)) return mw_channel((double)e->hz, 60.0) ? SC_AM : SC_CARRIER;
             return e->duty >= 200 ? SC_CARRIER : SC_CW;         /* steady, or keyed */
         }
         return SC_AM;                                           /* a carrier with something beside it */
+    }
+    if (in_mw(e->hz)) {
+        /* the MW broadcast band has no SSB or NFM either: without a steady carrier it is a station whose
+         * carrier did not stand out from its audio (a channel inside it: AM), or a piece of a sideband
+         * (on the radio, 2026-12-30: 42 rows of SSB/USB/LSB/NFM in a 531-1701 kHz scan, 1466.8 NFM for
+         * the 1467 kHz station) */
+        const double c9 = ceil((double)e->lo_hz / 9000.0) * 9000.0, c10 = ceil((double)e->lo_hz / 10000.0) * 10000.0;
+        return (c9 <= (double)e->hi_hz || c10 <= (double)e->hi_hz) ? SC_AM : SC_UNKNOWN;
     }
     if (w >= 6000.0 && w < SIGMON_WFM_HZ / 4) return SC_NFM;    /* no steady carrier, 6-15 kHz */
     if (w >= 1200.0 && w < 4500.0) {                            /* a voice's width */

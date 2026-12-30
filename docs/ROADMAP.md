@@ -291,7 +291,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   On the radio (2026-12-30): MW scan 531-1701 kHz, 1026.00 AM and most strong stations on their
   channel. Then fixed: weak MW stations that fade showed as CW (no CW on 520-1710 kHz: a narrow
   carrier is AM on the 9/10 kHz raster, else CAR), and a one-sided sideband kept its own row
-  (1030.0 by 1026.00; a sideband now joins any carrier marked AM). Host-tested. Next, if wanted: scan memories or a range with dwell and hang times
+  (1030.0 by 1026.00; a sideband now joins any carrier marked AM). Then, MW only: sidebands
+  joined out to 10 kHz (the near edge; never a peak on a 9/10 kHz channel), and in a scan from a
+  carrier in the neighbouring step; no SSB/NFM there (a channel inside: AM, else ?). On the radio:
+  a 531-1701 kHz scan (threshold 10 dB, 30 s) went from 196 rows (73 AM, 26 CAR, 73
+  SSB/USB/LSB/NFM, 24 ?) to 158 (97 AM, 23 CAR, 38 ?, none of the others); 40 m unchanged. Next, if wanted: scan memories or a range with dwell and hang times
 - ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)

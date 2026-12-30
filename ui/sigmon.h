@@ -59,6 +59,7 @@
 #define SIGMON_SB_SEEN  3        /* sb: sidebands seen this often on each side make a carrier AM */
 #define SIGMON_MW_LO_HZ 520000u    /* the MW broadcast band (9 kHz channels 531-1602/1701, 10 kHz 530-1700): no CW there */
 #define SIGMON_MW_HI_HZ 1710000u
+#define SIGMON_SB_MW_HZ 10000    /* MW: an AM carrier's sidebands reach this far (audio to ~9-10 kHz on the radio) */
 #define SIGMON_WFM_HZ   60000    /* this wide or wider: broadcast FM */
 
 enum { SIGMON_USED = 1, SIGMON_PIN = 2, SIGMON_FINE = 4 };   /* FINE: its peak was measured finely enough to judge car */

@@ -371,6 +371,60 @@ int main(void)
             n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
             CHECK(n == 1 && sigmon_class(&m, ix[0]) == SC_AM, "AM by its width, a sideband on one side: %d entries (expect 1, AM)", n);
         }
+        /* MW, a wideband station: sidebands out to 9-10 kHz (gaps from its core; the peak of one wanders
+         * past 10 kHz), and the next station on its channel 9 or 18 kHz up, 12 dB weaker: two rows, both
+         * AM (on the radio: 1018.2, 1034.1 beside 1026.00, 936.7 beside 927.00, as rows of their own) */
+        for (int v = 0; v < 2; ++v) {
+            const double fc = 1026000.0, nx = v ? 18000.0 : 9000.0;
+            const sg_t mw[5] = { { fc, 34, 0, 0, 0 }, { 0, 16, fc - 2000, fc + 2000, 0 },
+                                 { 0, 18, fc - 8200, fc - 5200, 0 },
+                                 v ? (sg_t){ 0, 18, fc + 8800, fc + 10300, 0 } : (sg_t){ 0, 18, fc + 4800, fc + 7600, 0 },
+                                 { fc + nx, 22, 0, 0, 0 } };
+            sigmon_init(&m, 0);
+            for (int i = 0; i < 80; ++i, t += 100) { frame2(db, pos, fc - 30137.0, X1, mw, 5); sigmon_push(&m, db, pos, N, fc - 30137.0, X1, fc - 30137.0, t); }
+            n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+            int am = 0; bool next = false;
+            for (int k = 0; k < n; ++k) {
+                am += sigmon_class(&m, ix[k]) == SC_AM;
+                if (fabs((double)m.e[ix[k]].hz - (fc + nx)) <= 20.0) next = true;
+            }
+            CHECK(n == 2 && am == 2 && next, "MW wideband station, sidebands to %s kHz, the next one %.0f kHz up: %d rows, %d AM, next %s (expect 2, 2, yes)",
+                  v ? "10.3" : "8", nx / 1000.0, n, am, next ? "yes" : "no");
+            for (int k = 0; k < n; ++k) { char ln[64]; sigmon_line(&m, ix[k], t, ln, sizeof ln); printf("  %s\n", ln); }
+        }
+        /* MW without a steady carrier: no SSB or NFM there. 1462.5-1471.5 kHz (the 1467 channel inside):
+         * AM; 1471.6-1473.4 kHz (no channel inside): ? (on the radio: 1466.8 NFM, many SSB rows) */
+        {
+            struct { double lo, hi; sigmon_class_t want; } B[] = { { 1462500.0, 1471500.0, SC_AM }, { 1471600.0, 1473400.0, SC_UNKNOWN } };
+            for (unsigned q = 0; q < 2; ++q) {
+                sigmon_init(&m, 0);
+                const sg_t bb = { 0, 18, B[q].lo, B[q].hi, 0 };
+                for (int i = 0; i < 60; ++i, t += 100) { frame2(db, pos, 1440000.0, X1, &bb, 1); sigmon_push(&m, db, pos, N, 1440000.0, X1, 1440000.0, t); }
+                n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
+                const sigmon_class_t got = n ? sigmon_class(&m, ix[0]) : SC_N;
+                CHECK(n == 1 && got == B[q].want, "MW %.1f-%.1f kHz, no carrier: %d rows, %s (expect %s)", B[q].lo / 1e3, B[q].hi / 1e3, n,
+                      got == SC_N ? "-" : sigmon_class_name(got), sigmon_class_name(B[q].want));
+            }
+        }
+        /* a scan: the carrier at the top of one 120 kHz step, its sideband 8 kHz up at the bottom of the
+         * next (another frame, 4 s looks): no row of its own (on the radio: 765.6 beside 774.00) */
+        {
+            const double fc = 774000.0, l0 = fc - 57000.0, l1 = fc + 63000.0;   /* two steps' LOs */
+            const sg_t a1[2] = { { fc, 34, 0, 0, 0 }, { 0, 16, fc - 2000, fc + 2000, 0 } };
+            const sg_t a2[1] = { { 0, 18, fc + 5400, fc + 8600, 0 } };
+            sigmon_init(&m, 0); sigmon_set_look(&m, 300);
+            for (int i = 0; i < 60; ++i, t += 300) {
+                frame2(db, pos, l0, X1, a1, 2);
+                for (int c = 0; c < N; ++c) if (fabs(l0 + (c - N / 2 + 0.5) * X1 - l0) > 60000.0) db[c] = -140.0f;
+                sigmon_push(&m, db, pos, N, l0, X1, l0, t);
+                frame2(db, pos, l1, X1, a2, 1);
+                for (int c = 0; c < N; ++c) if (fabs(l1 + (c - N / 2 + 0.5) * X1 - l1) > 60000.0) db[c] = -140.0f;
+                sigmon_push(&m, db, pos, N, l1, X1, l1, t + 20);
+            }
+            n = sigmon_list(&m, SM_BY_FREQ, t, ix, SIGMON_CAP);
+            CHECK(n == 1 && sigmon_class(&m, ix[0]) == SC_AM, "scan: a sideband in the next step: %d rows (expect 1, AM)", n);
+            sigmon_set_look(&m, 0);
+        }
         /* without the bins' peaks, at x1: no mode (test_display: the columns alone missed by up to 124 Hz) */
         sigmon_init(&m, 0);
         const sg_t car = { f, 22, 0, 0, 0 };

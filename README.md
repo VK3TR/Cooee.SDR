@@ -232,10 +232,14 @@ They start again when you stop the monitor.
     (LSB) half. Speech is strongest at 300-800 Hz, next to the missing carrier. **SSB**: the
     halves are level.
   - **NFM**: no steady carrier, 6-15 kHz wide. **WFM**: 60 kHz or wider.
-  - **?**: not seen enough yet, in WIDE, or none of these. Data modes such as FT8 and RTTY are not
+  - **?**: not seen enough yet, in WIDE, or none of these.
+  - On the MW broadcast band (520-1710 kHz) there is no SSB, NFM or CW: a signal without a
+    steady carrier is AM if a 9 or 10 kHz channel lies inside it, else **?**. Data modes such as FT8 and RTTY are not
     told apart; they may show as USB, LSB or SSB.
 - In AM and SAM, and for any carrier marked AM, a weaker signal within 4.5 kHz, at least 6 dB
-  under it, is taken as that station's sidebands and gets no row of its own.
+  under it, is taken as that station's sidebands and gets no row of its own. On the MW band the
+  reach is 10 kHz, because many stations send audio that wide, but a carrier on a 9 or 10 kHz
+  channel is never taken: that is the next station.
 - The bandwidth is measured at the spectrum's resolution (421 Hz a column at the x1 width).
   "<" means narrower than that: a carrier shows as "<1.3k" at x1.
 - The frequencies are absolute, so the list stays when you tune or change the width.
