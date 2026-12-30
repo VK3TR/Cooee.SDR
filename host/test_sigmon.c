@@ -341,6 +341,36 @@ int main(void)
             char ln[64]; if (n) sigmon_line(&m, ix[0], t, ln, sizeof ln);
             printf("%-22s %s\n", M[q].what, n ? ln : "(none)");
         }
+        /* MW in a scan (4 s looks): a weak station, fading under the threshold now and then, is not CW
+         * (on the radio: 594.00, 636.00 as CW). On the 9 kHz raster AM, off it CAR; on 40 m, CW */
+        {
+            struct { double c, f; sigmon_class_t want; const char *what; } W[] = {
+                { 600000.0, 594000.0, SC_AM, "MW 594 kHz, fading" },
+                { 600000.0, 597300.0, SC_CARRIER, "MW 597.3 kHz (off the raster), fading" },
+                { lo, f, SC_CW, "7 MHz, keyed, in a scan" },
+            };
+            for (unsigned q = 0; q < sizeof W / sizeof W[0]; ++q) {
+                sigmon_init(&m, 0); sigmon_set_look(&m, 4000);
+                const sg_t c1 = { W[q].f, 18, 0, 0, 0 };
+                for (int i = 0; i < 40; ++i, t += 4000) {
+                    frame2(db, pos, W[q].c, X1, &c1, (i / 2) % 2 == 0 ? 1 : 0);
+                    sigmon_push(&m, db, pos, N, W[q].c, X1, W[q].c, t);
+                }
+                n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
+                const sigmon_class_t got = n ? sigmon_class(&m, ix[0]) : SC_UNKNOWN;
+                CHECK(n == 1 && got == W[q].want, "%s: %d entries, %s (expect %s)", W[q].what, n, sigmon_class_name(got), sigmon_class_name(W[q].want));
+            }
+            sigmon_set_look(&m, 0);
+        }
+        /* a sideband on one side of a carrier marked AM (by its width), the radio not in AM: no row of
+         * its own (on the radio: 1030.0 beside 1026.00) */
+        {
+            sigmon_init(&m, 0);
+            const sg_t am[3] = { { f, 34, 0, 0, 0 }, { 0, 16, f - 2000, f + 2000, 0 }, { 0, 14, f + 3600, f + 4300, 0 } };
+            for (int i = 0; i < 60; ++i, t += 100) { frame2(db, pos, lo, X1, am, 3); sigmon_push(&m, db, pos, N, lo, X1, lo, t); }
+            n = sigmon_list(&m, SM_BY_LEVEL, t, ix, SIGMON_CAP);
+            CHECK(n == 1 && sigmon_class(&m, ix[0]) == SC_AM, "AM by its width, a sideband on one side: %d entries (expect 1, AM)", n);
+        }
         /* without the bins' peaks, at x1: no mode (test_display: the columns alone missed by up to 124 Hz) */
         sigmon_init(&m, 0);
         const sg_t car = { f, 22, 0, 0, 0 };

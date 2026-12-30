@@ -214,7 +214,11 @@ void sigmon_push(sigmon_t *m, const float *db, const int8_t *pos, int n, double 
                 const unsigned lo4 = ce->sb & 15u, hi4 = ce->sb >> 4;
                 if (dhz < (double)ce->hz) ce->sb = (uint8_t)((hi4 << 4) | (lo4 < 15u ? lo4 + 1u : 15u));
                 else ce->sb = (uint8_t)(((hi4 < 15u ? hi4 + 1u : 15u) << 4) | lo4);
-                if (m->am || ((ce->sb & 15u) >= SIGMON_SB_SEEN && (ce->sb >> 4) >= SIGMON_SB_SEEN)) {   /* joins it */
+                /* joins it: in AM/SAM, or when the carrier is marked AM (by sidebands both sides, its
+                 * width, or the MW raster). Not only by sidebands seen both sides: on the radio
+                 * (2026-12-30) 1026 kHz was AM by its width, its upper sideband 4 kHz up showed on its
+                 * own, and kept a row of its own (1030.0) */
+                if (m->am || sigmon_class(m, c) == SC_AM) {
                     const sigmon_ent_t *be = best >= 0 ? &m->e[best] : NULL;   /* a row it had before the carrier was known as AM */
                     if (be && fabs((double)be->hz - (double)ce->hz) <= SIGMON_SB_HZ && be->best10 + (int)(SIGMON_SB_DB * 10.0f) <= ce->best10)
                         memset(&m->e[best], 0, sizeof m->e[best]);
@@ -286,7 +290,17 @@ sigmon_class_t sigmon_class(const sigmon_t *m, int i)
     if (e->car >= SIGMON_STEADY) {                              /* a carrier */
         if (((e->sb & 15u) >= SIGMON_SB_SEEN && (e->sb >> 4) >= SIGMON_SB_SEEN) ||
             (w >= 2500.0 && left >= 0.3 * w && right >= 0.3 * w)) return SC_AM;   /* sidebands both sides */
-        if (w < 2500.0) return e->duty >= 200 ? SC_CARRIER : SC_CW;   /* narrow (its own spread: 3-4 columns at x1): steady, or keyed */
+        if (w < 2500.0) {                                       /* narrow (its own spread: 3-4 columns at x1) */
+            /* The MW broadcast band has no CW: a narrow carrier there is a station whose audio is under
+             * the threshold, and fading took it under the threshold now and then, which looked keyed
+             * (on the radio, 2026-12-30: 594.00, 636.00, 1269.00 kHz as CW in a scan). On the 9 or 10
+             * kHz channels (within 60 Hz) it is AM; off them a carrier. */
+            if (e->hz >= SIGMON_MW_LO_HZ && e->hz <= SIGMON_MW_HI_HZ) {
+                const uint32_t r9 = e->hz % 9000u, r10 = e->hz % 10000u;
+                return (r9 <= 60u || r9 >= 8940u || r10 <= 60u || r10 >= 9940u) ? SC_AM : SC_CARRIER;
+            }
+            return e->duty >= 200 ? SC_CARRIER : SC_CW;         /* steady, or keyed */
+        }
         return SC_AM;                                           /* a carrier with something beside it */
     }
     if (w >= 6000.0 && w < SIGMON_WFM_HZ / 4) return SC_NFM;    /* no steady carrier, 6-15 kHz */

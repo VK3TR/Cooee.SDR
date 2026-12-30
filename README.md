@@ -222,9 +222,12 @@ They start again when you stop the monitor.
   is shown to 10 Hz: 1026.00 kHz. Other signals are shown to 100 Hz. On the x1, x2 and x4 widths
   and in a scan; not in WIDE.
 - The mode is worked out from the signal's own spectrum over several looks:
-  - **AM**: a carrier that stays put (within 25 Hz) with sidebands on both sides.
+  - **AM**: a carrier that stays put (within 25 Hz) with sidebands on both sides. On the MW
+    broadcast band (520-1710 kHz), also a narrow carrier on a 9 or 10 kHz channel: a station
+    whose audio is too weak to show.
   - **CAR**: a steady narrow carrier that is always on (a beacon, an AM station with no audio).
-  - **CW**: a steady narrow carrier that comes and goes.
+  - **CW**: a steady narrow carrier that comes and goes. Not on the MW broadcast band: a fading
+    station there is AM or CAR.
   - **USB** / **LSB**: no steady carrier, 1.2-4.5 kHz wide, stronger in its lower (USB) or upper
     (LSB) half. Speech is strongest at 300-800 Hz, next to the missing carrier. **SSB**: the
     halves are level.

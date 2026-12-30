@@ -287,7 +287,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   (no carrier, 1.2-4.5 kHz, the half next to the carrier stronger), NFM and WFM, shows it, and
   a tap on a row switches to that mode. Any carrier marked AM takes its sidebands, in any mode.
   Host-tested (test_sigmon on synthetic signals, 9 seeds; test_ui); not yet on the radio. Data
-  modes are not told apart. Next, if wanted: scan memories or a range with dwell and hang times
+  modes are not told apart.
+  On the radio (2026-12-30): MW scan 531-1701 kHz, 1026.00 AM and most strong stations on their
+  channel. Then fixed: weak MW stations that fade showed as CW (no CW on 520-1710 kHz: a narrow
+  carrier is AM on the 9/10 kHz raster, else CAR), and a one-sided sideband kept its own row
+  (1030.0 by 1026.00; a sideband now joins any carrier marked AM). Host-tested. Next, if wanted: scan memories or a range with dwell and hang times
 - ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)
