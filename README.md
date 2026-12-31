@@ -20,6 +20,10 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.2** (2026-12-31): touch off (a volume-knob press) now puts the touch panel's
+controller to sleep, as the screen-off does, so it stops scanning the panel (from
+vladisslav2011, PR #32). Settings are as in 1.0.1.
+
 **Release 1.0.1** (2026-12-31) adds MENU > Radio > **PGA boost**: the codec's +20 dB boost
 on the I/Q input can now be turned off, for strong signals that overload the receiver
 (from vladisslav2011, PR #31). Its settings record is 928 bytes; 1.0 does not read it.

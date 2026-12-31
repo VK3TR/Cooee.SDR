@@ -11,7 +11,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## After 1.0.1
+## Release 1.0.2 (2026-12-31)
+- Tagged `v1.0.2`; the image in `firmware/` is built from the tag.
 - ✅ Touch off (volume-knob press) hibernates the touch controller (A5 = 03), as the screen-off
   does, so it stops scanning the panel: on a clone its drive showed as peaks on 160 m with a
   telescopic antenna (vladisslav2011, PR #32). Touch on wakes it with a reset (300 ms boot); a
