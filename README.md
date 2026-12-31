@@ -12,7 +12,7 @@ interface of its own, and to add new digital-mode decoders. All of the code is n
 The codec start-up settings, which make the codec the receiver's I/Q converter, were
 taken from the original firmware.
 
-This firmware has no activation or licence mechanism.
+This firmware is free to use under the provisions of the GPL 3.0 license.
 
 **User guide:** the [wiki](https://github.com/VK3TR/Cooee.SDR/wiki) explains how to
 install the firmware, use the radio and each decoder, and connect it to a computer,
