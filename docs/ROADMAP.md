@@ -11,7 +11,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## After 1.0
+## Release 1.0.1 (2026-12-31)
+- Tagged `v1.0.1`; the image in `firmware/` is built from the tag.
 - ✅ MENU > Radio > PGA boost (console `pgaboost on|off`): the codec's +20 dB I/Q boost
   (NAU88C22 R47/R48 bit 8), on from reset as stock leaves it; off takes 20 dB off the level at
   the ADC, and the S-meter, panorama and scan levels take it into account. Idea and first patch

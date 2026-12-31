@@ -20,9 +20,14 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.1** (2026-12-31) adds MENU > Radio > **PGA boost**: the codec's +20 dB boost
+on the I/Q input can now be turned off, for strong signals that overload the receiver
+(from vladisslav2011, PR #31). Its settings record is 928 bytes; 1.0 does not read it.
+
 **Release 1.0** (2026-12-31) is the first numbered release. It runs on FreeRTOS: the
-receiver, the screen, the decoders and USB each have a task of their own, so a long FT8
-decode or a busy screen no longer holds up the audio. The port was measured against the
+receiver runs in the audio interrupt, above everything else, and the screen, the decoders,
+the panorama and USB each have a task of their own, so a long FT8 decode or a busy screen
+no longer holds up the audio. The port was measured against the
 earlier single-loop firmware (`docs/FREERTOS-PORT.md`, `docs/FREERTOS-CHECKLIST.md`) and
 is what `main` builds from 1.0 on. New in 1.0 since the last image in `firmware/` (0d37fec):
 the signal monitor with its scan and spur list, colour themes, the analogue S-meter, the
@@ -469,8 +474,8 @@ audio, and the speaker mute works.
 - The screen on a PC needs Chrome or Edge (Web Serial). Colours are sent at 16 bits per
   pixel, so the copy can differ very slightly from the radio's 18-bit panel.
 - The USB ID `1209:0001` is a test ID.
-- Settings carry forward from older images, but not back: an image from before 1.0 does not
-  read the 1.0 settings record and starts with its defaults.
+- Settings carry forward from older images, but not back: an older image does not read a
+  newer settings record (924 bytes in 1.0, 928 in 1.0.1) and starts with its defaults.
 
 ## Build and flash
 

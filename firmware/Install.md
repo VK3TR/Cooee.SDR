@@ -8,15 +8,17 @@ These instructions install a ready-built firmware image on the Malahit receiver
 - **Recommended:** download the files from the latest release on the repository's
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
-- **Alternative:** the repository's `firmware/` directory has the **1.0** image, built from
-  the tag `v1.0` with `arm-none-eabi-gcc` 14.2.1. Release 1.0 is the first on FreeRTOS. New since
+- **Alternative:** the repository's `firmware/` directory has the **1.0.1** image, built from
+  the tag `v1.0.1` with `arm-none-eabi-gcc` 14.2.1. New in 1.0.1: MENU > Radio > PGA boost.
+  Release 1.0 was the first on FreeRTOS. New in it since
   the previous image there (0d37fec): the signal monitor with its scan and spur list, colour
   themes, the analogue S-meter, the NFM voice compressor, tuning down to 10 kHz, the 500 Hz
   tuning step, the knob detent setting, Sharp spectrum, and many fixes. Later images in this
   directory can be newer than the latest release.
 
-> **Settings after an update to 1.0** carry over from the older image. They do not carry
-> back: if you install an image from before 1.0 again, it starts with its default settings.
+> **Settings after an update** carry over from the older image. They do not carry back: if
+> you install an older image again (1.0, or one from before it), it starts with its default
+> settings.
 
 > **Boot loop in images `6698478` to `2748282` (issue #21).** Those images start once
 > after flashing, then loop at the splash screen from every power-on. `a8b2de1` and
@@ -33,10 +35,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 >      wire. A switch in the battery wire makes this easier.
 > 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
 >    mode. The screen stays dark; this is correct.
-> 3. Flash `cooee-sdr-v1.0.bin` (or any later image) as described below.
+> 3. Flash `cooee-sdr-v1.0.1.bin` (or any later image) as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v1.0`.
+example `v1.0.1`.
 
 | File | Use |
 |---|---|
