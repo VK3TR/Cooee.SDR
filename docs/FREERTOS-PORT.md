@@ -1,7 +1,9 @@
 # FreeRTOS port: survey and plan
 
-Branch `freertos-port` (local only, from `main` 3e8c479). Goal: the same function as the
-bare-metal firmware or better, measured, before the branch is shared.
+Branch `freertos-port` (from `main` 3e8c479). Goal: the same function as the bare-metal
+firmware or better, measured, before the branch is shared. It was shared on 2026-12-28, became
+`main` on 2026-12-31 (46e522d) and was released as 1.0 (tag `v1.0`). This document is kept as
+the record of the design and the measurements.
 
 ## 1. What the firmware does now (survey, 2026-12-27)
 

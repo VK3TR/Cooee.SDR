@@ -8,15 +8,15 @@ These instructions install a ready-built firmware image on the Malahit receiver
 - **Recommended:** download the files from the latest release on the repository's
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
-- **Alternative:** the repository's `firmware/` directory has an image built from
-  commit `0d37fec` with `arm-none-eabi-gcc` 14.2.1 (Auto level for the spectrum and waterfall,
-  by DL8LDN; menu numbers typed on the keypad with a
-  second tap on the row, and a faster knob on Freq correction; a quieter display: backlight dimming at
-  1 kHz and a fully off screen with the power button; waterfall gamma; Sync time on the
-  browser page; Freq correction shown in ppm;
-  DL8LDN's band plan and memories editors on the browser page and the map centre; AR in Morse at power-off; the narrow
-  20 / 10 / 5 kHz spectrum widths; before them tap-to-snap, the NCDXF and WWV decoders,
-  station names, the RTC drift trim). It can be older than the latest release.
+- **Alternative:** the repository's `firmware/` directory has the **1.0** image, built from
+  the tag `v1.0` with `arm-none-eabi-gcc` 14.2.1. Release 1.0 is the first on FreeRTOS. New since
+  the previous image there (0d37fec): the signal monitor with its scan and spur list, colour
+  themes, the analogue S-meter, the NFM voice compressor, tuning down to 10 kHz, the 500 Hz
+  tuning step, the knob detent setting, Sharp spectrum, and many fixes. Later images in this
+  directory can be newer than the latest release.
+
+> **Settings after an update to 1.0** carry over from the older image. They do not carry
+> back: if you install an image from before 1.0 again, it starts with its default settings.
 
 > **Boot loop in images `6698478` to `2748282` (issue #21).** Those images start once
 > after flashing, then loop at the splash screen from every power-on. `a8b2de1` and
@@ -33,10 +33,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 >      wire. A switch in the battery wire makes this easier.
 > 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
 >    mode. The screen stays dark; this is correct.
-> 3. Flash `cooee-sdr-0d37fec.bin` as described below.
+> 3. Flash `cooee-sdr-v1.0.bin` (or any later image) as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v0.1` or `0d37fec`.
+example `v1.0`.
 
 | File | Use |
 |---|---|
@@ -45,7 +45,7 @@ example `v0.1` or `0d37fec`.
 | `cooee-sdr-<version>.elf` | Releases only. With debug symbols, for an ST-Link debugger. You do not need it to install. |
 | `SHA256SUMS` | Checksums of the `.bin` and `.hex` images. |
 
-The image is approximately 650 KB. It uses only the first sectors of flash bank 1,
+The image is approximately 840 KB. It uses only the first sectors of flash bank 1,
 from `0x08000000`. Flash outside those sectors is not erased. The radio shows the
 version in its boot log and in the console command `ver`.
 
@@ -162,8 +162,8 @@ Do not remove the protection: that erases the chip.
 
 The original firmware keeps its settings and memory channels in the FRAM chip, not in
 the flash. The flash backup does not include them, but the Cooee SDR firmware does not
-change them. It keeps its own settings at FRAM address `0x4000`, which the original
-firmware does not use. It writes there only if that area is blank or already holds
+change them. It keeps its own records at FRAM addresses `0x4000` to `0x47FF` (settings,
+band plan and the monitor's spur list), which the original firmware does not use. It writes there only if that area is blank or already holds
 Cooee SDR settings. If you go back to the original firmware, your original settings
 are still there.
 

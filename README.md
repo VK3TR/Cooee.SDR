@@ -20,6 +20,15 @@ with screenshots.
 
 ## Status
 
+**Release 1.0** (2026-12-31) is the first numbered release. It runs on FreeRTOS: the
+receiver, the screen, the decoders and USB each have a task of their own, so a long FT8
+decode or a busy screen no longer holds up the audio. The port was measured against the
+earlier single-loop firmware (`docs/FREERTOS-PORT.md`, `docs/FREERTOS-CHECKLIST.md`) and
+is what `main` builds from 1.0 on. New in 1.0 since the last image in `firmware/` (0d37fec):
+the signal monitor with its scan and spur list, colour themes, the analogue S-meter, the
+NFM voice compressor, tuning down to 10 kHz, the 500 Hz tuning step, the knob detent setting,
+Sharp spectrum, and many fixes (see `docs/ROADMAP.md`).
+
 The firmware runs on the owner's Malahit DSP1 radio. "On the bench" below means verified
 on that radio. "Host-tested" means verified on a PC with synthetic signals, but not yet
 on air. `docs/ROADMAP.md` has the full status.
@@ -457,6 +466,8 @@ audio, and the speaker mute works.
 - The screen on a PC needs Chrome or Edge (Web Serial). Colours are sent at 16 bits per
   pixel, so the copy can differ very slightly from the radio's 18-bit panel.
 - The USB ID `1209:0001` is a test ID.
+- Settings carry forward from older images, but not back: an image from before 1.0 does not
+  read the 1.0 settings record and starts with its defaults.
 
 ## Build and flash
 
@@ -486,7 +497,7 @@ with jumpers JP1 and JP3 (BOOT0) fitted.
 ## Repository layout
 
 ```
-app/        main loop, radio control, settings (FRAM), CAT, USB descriptors
+app/        main loop and FreeRTOS tasks, radio control, settings (FRAM), CAT, USB descriptors
 hal/        STM32 clocks, GPIO, SAI/DMA, MPU, USB (TinyUSB CDC + UAC1), DFU, FRAM, RTC,
             fault capture and watchdog
 drivers/    portable chip drivers: MSI001, NAU88C22, front end, ILI9488, FT6x36, encoders
@@ -499,7 +510,7 @@ decoders/   FT8/FT4, WSPR, CW, RTTY, NAVTEX, WEFAX, RS41, iMet-4, SRS-C50, Horus
 host/       PC tests (make test)
 web/        browser pages: screen mirror (index.html) and firmware update (flash.html), with their tests
 tools/      filter design, font generation, Unicorn boot test
-third_party/  pinned copies: ft8_lib, TinyUSB, CMSIS (see third_party/VERSIONS.txt)
+third_party/  pinned copies: FreeRTOS-Kernel, ft8_lib, TinyUSB, CMSIS, codec2 (see third_party/VERSIONS.txt)
 docs/       verified stock findings, roadmap, bench bring-up guide
 ```
 
@@ -508,6 +519,8 @@ docs/       verified stock findings, roadmap, bench bring-up guide
   the radio, decoders, USB connections, building).
 - `docs/BENCH-BRINGUP.md`: back up, flash, controls, console commands, decoders.
 - `docs/ROADMAP.md`: feature status.
+- `docs/FREERTOS-PORT.md` and `docs/FREERTOS-CHECKLIST.md`: the FreeRTOS design, its
+  measurements, and the regression checklist against the earlier firmware.
 - `docs/stock-1.10d-verified-findings.md`: hardware facts recovered from the stock
   firmware. Where older documents disagree with it, this document is correct.
 

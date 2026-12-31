@@ -1,7 +1,8 @@
 # FreeRTOS port: regression checklist
 
 The port is ready to share when it does everything `main` does, at least as well. This list covers
-every feature in the README. `docs/FREERTOS-PORT.md` has the design and the measurements so far.
+every feature in the README. (The port became `main` on 2026-12-31 and was released as 1.0; "main"
+below means the single-loop firmware at 3e8c479.) `docs/FREERTOS-PORT.md` has the design and the measurements so far.
 
 ## How to use it
 

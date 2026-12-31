@@ -2,6 +2,15 @@
 
 Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜ to do
 
+## Release 1.0 (2026-12-31)
+- ✅ The FreeRTOS port (`docs/FREERTOS-PORT.md`) became `main` (46e522d) and is tagged `v1.0`,
+  the first numbered release. Its regression checklist against the single-loop firmware is
+  `docs/FREERTOS-CHECKLIST.md`. Before the merge: a 7.5 h VHF/UHF soak and the HF soak on the
+  radio, no resets; CI passed on the merged tree. The image in `firmware/` is built from the tag.
+- Settings carry forward from older images, not back: an image from before 1.0 rejects the
+  1.0 settings record (924 bytes) and starts with its defaults.
+- Everything below that was on the freertos-port branch is in 1.0.
+
 ## M1 — foundation (done)
 - ✅ Stock facts recovered: Fs 160 kHz, SAI/DMA, clocks, codec init, MSI001 tuning,
   band lines, LF preselector, attenuator (`docs/stock-1.10d-verified-findings.md`)
@@ -203,9 +212,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Narrow spectrum widths 20 / 10 / 5 kHz from the 32 kHz I/Q tap (shared with its decoders),
   15.6 / 15.6 / 7.8 Hz bins, the scale bottom lowered 7 / 10 dB so the noise floor stays put;
   snap works in ~105 Hz groups then the fine peak or edge; on air 2026-12-26 (+3 % DSP load)
-- ✅ (freertos-port) FT8/FT4 and WSPR share their largest DTCM buffers (a linker overlay, cleared
+- ✅ FT8/FT4 and WSPR share their largest DTCM buffers (a linker overlay, cleared
   at each decoder start): DTCM 23 KB freer (129.7 KB -> 106.4 KB used); host-tested
-- ✅ (freertos-port) Colour themes from DL8LDN (issue #16): MENU > Display > Theme, Dark teal
+- ✅ Colour themes from DL8LDN (issue #16): MENU > Display > Theme, Dark teal
   (as before), Blue, Amber, Light, Red night; hold MENU for the next. They replace Inverted
 - ✅ From DL8LDN (issue #16): the decoders' standard frequencies (band plan) and the 64 BAND
   memories read, edited and written back from the browser page (mirror version 3, frames
@@ -224,7 +233,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   the bottom, the strong signals under the top (35-70 dB), waterfall colours from the noise;
   Range / Waterfall gain / gamma show "Auto" and changing one turns it off; after a band, zoom
   or gain change the floor is taken at once for 15 rows (no band of bright rows)
-- ✅ (freertos-port) Auto level and Sharp (issue #29, ulcaf). A fast spin of the knob moved more
+- ✅ Auto level and Sharp (issue #29, ulcaf). A fast spin of the knob moved more
   than 50 kHz between main-loop passes, so the floor was retaken again and again and jumped; now
   a retune settles once, when the dial rests (3 rows) off the span the scale was set on. The
   trace's top followed the 4th strongest column, so an AM carrier (1-3 columns) ran off the top:
@@ -234,7 +243,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   span 14-24 dB, ulcaf's values). Host-tested (test_ui, test_settings). On the radio (power-on and
   battery tested): a fast knob spin 144-168 MHz kept the floor, then one re-level at rest; a -61 dBm
   MW carrier under the top; Sharp toggles; FT8 starts (6,820 bytes of heap spare)
-- ✅ (freertos-port) Spectrum shading shows what the demodulator takes (issue #28, oh6ux): WFM had
+- ✅ Spectrum shading shows what the demodulator takes (issue #28, oh6ux): WFM had
   shaded +-its FILTER setting, which its discriminator ignores; it now shades the whole +-80 kHz.
   NFM shades its channel as the DSP clamps it (2.5-8 kHz), SAM-U/SAM-L one sideband, and the
   audio scope the audio (NFM to its 3 kHz low-pass, WFM to ~7 kHz). The edges come from
@@ -252,11 +261,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   506 MHz; calibration in the wiki
 - ✅ CI: the image size against the 1 MB ROM DFU limit in each run's summary, a warning past
   950 KB (895 KB on 2026-12-26)
-- ✅ (freertos-port) Station schedule packed smaller (2026-12-29): each entry a 32-bit word that
+- ✅ Station schedule packed smaller (2026-12-29): each entry a 32-bit word that
   points into programme (1,511) and time (1,770) tables, frequencies in their own table, the names
   in one block of text; labels that start their name share its text. B26: 125 KB → 73 KB, the
   image 52 KB smaller. Host test: every entry decodes to what the packer read (a checksum)
-- ✅ (freertos-port) Fonts packed smaller (2026-12-29): each glyph keeps only its ink box
+- ✅ Fonts packed smaller (2026-12-29): each glyph keeps only its ink box
   (tools/fontpack.py): the glyph data of both font sets 131 KB → 66 KB, the image 65 KB smaller
   (827 KB). Lossless: every glyph reads back as drawn (a checksum), and all 108 test screens are
   the same to the pixel
@@ -265,9 +274,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ Power-off sends AR (.-.-.) at 20 wpm, 700 Hz, on the speaker (volume floor 40), raised-cosine
   keying (dsp/cw_beep.c, host/test_cw_beep); console `ar` plays it, on the radio 2026-12-26
 - ✅ Neural decoders out of the default build (`make NN=1` adds them); image 535 KB
-- ✅ (freertos-port) `NN=1` retired: with the FreeRTOS port it reached 1 MB. The neural decoders
+- ✅ `NN=1` retired: with the FreeRTOS port it reached 1 MB. The neural decoders
   stay host-tested; CI no longer builds an NN image
-- ✅ (freertos-port) Signal monitor (DECODE > MONITOR, ui/sigmon.c): the signals the spectrum
+- ✅ Signal monitor (DECODE > MONITOR, ui/sigmon.c): the signals the spectrum
   shows in any width, with bandwidth, level over the floor, time on, last heard and
   LIVE/BURST/HEARD; a tap tunes (mode-aware, as tap to tune), a hold pins; sort, threshold
   10/15/20 dB, runs on in the background with a MON chip; console `mon`. Its table was 1.5 KB in
@@ -280,7 +289,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   from their carriers; in AM and SAM a signal within 4.5 kHz of a LIVE carrier and 6 dB under
   it now joins the carrier (host-tested, not yet on air). Taps and pins on the screen not yet
   tried on the radio.
-- ⏳ (freertos-port) Monitor scan (MONITOR > SCAN, app/main.c scan_*): sweeps FROM..TO, up to
+- ⏳ Monitor scan (MONITOR > SCAN, app/main.c scan_*): sweeps FROM..TO, up to
   30 MHz wide, 120 kHz a step (the wide view's ISR sweep, 8 steps a batch, the front end's
   filters set per batch), every other sweep shifted 60 kHz past the LO's dead zone; each step's
   columns go to the monitor, whose times stretch with the sweep (sigmon_set_look) and whose
@@ -294,12 +303,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   scanned. Known limit: a sharp
   step in the noise floor inside one 120 kHz step gives that step false rows (one floor a
   step).
-- ⏳ (freertos-port) FT8 after the monitor, a scan or the wide view: newlib-nano's malloc never
+- ⏳ FT8 after the monitor, a scan or the wide view: newlib-nano's malloc never
   grows the free chunk at the top of the heap, so after a feature had grown the heap and freed it,
   FT8's ~328 KB did not fit (on the radio: 81,784 bytes free on top + 259,956 unclaimed, "FT8 start
   failed (heap)"). start_decoder now gives the top chunk back first (heap_trim); console `heap`
   lists the blocks. On the radio: the same sequence from a fresh heap, FT8 started and decoded.
-- ⏳ (freertos-port) Monitor: frequency from the FFT bins, and a mode for each row. A column is the
+- ⏳ Monitor: frequency from the FFT bins, and a mode for each row. A column is the
   strongest of ~5 bins, and a parabola through the columns put carriers 100-200 Hz off (VK3TR:
   a 1026 kHz MW carrier read off frequency); spec_fft_peak_pos gives each column's peak bin,
   refined between bins (worst 1.9 Hz against 124 Hz from the columns, test_display). The
@@ -334,7 +343,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   two stations 200 kHz apart stay two). Not changed: weak rows about 200 kHz from strong stations
   (some distant stations, some likely the strong one's far modulation), and the radio's own
   carriers 320 kHz apart, which SPUR hides. Next, if wanted: scan memories or a range with dwell and hang times
-- ⏳ (freertos-port) Monitor: SPUR hides the radio's own signals. Into a 50 ohm load a 1-30 MHz
+- ⏳ Monitor: SPUR hides the radio's own signals. Into a 50 ohm load a 1-30 MHz
   scan showed 47 rows (2026-12-30): carriers on multiples of 80 kHz (14720 kHz +41 dB), a comb of
   about 32.8 kHz around 22.72 MHz, and noise humps at 4.5, 13.7 and 22.9 MHz. SPUR takes the rows
   shown (not the pinned) as spurs: peak and half width, a match within 1.5 kHz (at least 2
@@ -346,6 +355,6 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   SPUR: 47 spurs saved; the next 45 s showed 4 weak ones (the 4.5 MHz hump's flanks, 7223 kHz,
   20000 kHz), SPUR again: 52; after a reset all 52 loaded and a new scan showed 1 row (20480 kHz,
   added: 53). The band plan record at 0x4400 intact beside it. SPUR held not tried on the radio.
-- ✅ (freertos-port) Tuning step 500 Hz (MODE now has two rows of five steps)
+- ✅ Tuning step 500 Hz (MODE now has two rows of five steps)
 - ✅ Tuning steps 12.5 kHz and 25 kHz (two rows on MODE); spectrum trace as a green
   line; Panorama share works over its whole range (waterfall history 208 rows)
