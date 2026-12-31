@@ -20,6 +20,11 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.3** (2026-12-31): on WFM, the **RDS** switch on the info line shows all the
+RDS data (PI, PS, programme type, RadioText, clock time, alternative frequencies, the group
+types) and a constellation of the RDS symbols. A new frequency now clears the last station's
+RDS name and text (found by vladisslav2011, PR #33). Settings are as in 1.0.1.
+
 **Release 1.0.2** (2026-12-31): touch off (a volume-knob press) now puts the touch panel's
 controller to sleep, as the screen-off does, so it stops scanning the panel (from
 vladisslav2011, PR #32). Settings are as in 1.0.1.

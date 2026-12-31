@@ -11,6 +11,15 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Release 1.0.3 (2026-12-31)
+- Tagged `v1.0.3`; the image in `firmware/` is built from the tag.
+- ✅ RDS view on WFM (see M4): the RDS data and a constellation in place of the panorama; a new
+  frequency clears the last station's RDS data (the bug found in PR #33 by vladisslav2011). On
+  the owner's radio (2026-12-31): 105.1 MHz PI, PS, PTY, RT and clock time, lock 99 %, BLER 0 %;
+  a retune to 104.3 MHz cleared the old station's data at once; DSP load 28.2 %, no underruns;
+  power-on and battery disconnect tested. The AF list is host-tested only: neither station
+  sent AF codes while watched. Settings are as in 1.0.1.
+
 ## Release 1.0.2 (2026-12-31)
 - Tagged `v1.0.2`; the image in `firmware/` is built from the tag.
 - ✅ Touch off (volume-knob press) hibernates the touch controller (A5 = 03), as the screen-off
@@ -95,7 +104,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   not RBDS), TP/TA/music, RadioText, clock time, alternative frequencies (AF), the group types
   seen and a constellation of the RDS symbols (with lock, carrier offset, block error rate) in
   place of the panorama. A new frequency clears the last station's RDS data (found in PR #33 by
-  vladisslav2011). Host-tested (`test_rds`, `test_rx_modes`, `test_ui`); 🔶 on the radio: not yet
+  vladisslav2011). Host-tested (`test_rds`, `test_rx_modes`, `test_ui`); on the radio in 1.0.3
+  (two Melbourne stations); 🔶 the AF list not yet seen on air
 - ✅ NFM, WFM mono/stereo + RDS (PS on the info strip), SAM/SAM-U/SAM-L, variable filters
   (FILTER screen + knobs), manual notch: host-tested (`host/test_rx_modes`), in the firmware;
   🔶 bench: WFM/NFM need an FM antenna (WFM stereo now reaches the speaker/headphones: L/R slot order unverified)
