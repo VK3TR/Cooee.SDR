@@ -29,6 +29,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0          # full history and tags: git describe names the build
+      - name: Restore annotated tags (checkout turns the pushed tag into a lightweight one)
+        # On a tag push, actions/checkout fetches the tag again as a plain ref, and git describe
+        # (no --tags) then names the build by its hash: v1.0's release files were cooee-sdr-c7e2734.
+        run: git fetch --force --tags origin
       - uses: carlosperate/arm-none-eabi-gcc-action@v1
         with:
           release: '14.2.Rel1'    # the version the committed images are built with
