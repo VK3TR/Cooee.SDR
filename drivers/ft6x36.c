@@ -28,6 +28,17 @@ bool ft6x36_init(ft6x36_info_t *info)
     return ok;
 }
 
+void ft6x36_hibernate(void) { touch_i2c_write(0xA5, 0x03); }
+
+bool ft6x36_keep(bool want_awake, bool *present, bool *awake, ft6x36_info_t *info)
+{
+    if (want_awake == *awake) return false;
+    if (want_awake) *present = ft6x36_init(info);
+    else if (*present) ft6x36_hibernate();
+    *awake = want_awake;
+    return true;
+}
+
 static int16_t filt(int16_t prev, int v)
 {
     int d = v - (int)prev; if (d < 0) d = -d;

@@ -98,8 +98,9 @@ static int    s_clock_f;                     /* CLOCK screen: the field the knob
 static int    s_grid[6];                     /* GRID screen: locator characters as indexes (A-R A-R 0-9 0-9 a-x a-x) */
 static int    s_grid_f;                      /* GRID screen: the field the knobs set */
 static bool   s_haptic;                      /* a tap hit a button (ui_take_haptic) */
-/* Touch off (volume-knob press): the panel's touches are ignored, the screen stays on (a
- * pocket or a bag). Not saved: every power-on starts with touch on. */
+/* Touch off (volume-knob press): the panel's touches are ignored and its chip hibernated (no
+ * scanning noise, PR #32), the screen stays on (a pocket or a bag). Not saved: every power-on
+ * starts with touch on. */
 static bool   s_touch_off;
 
 /* touch / long press */
@@ -3481,6 +3482,7 @@ void ui_tick(void) {}
 
 bool ui_take_haptic(void) { bool h = s_haptic; s_haptic = false; return h; }
 bool ui_touch_off(void) { return s_touch_off; }
+bool ui_touch_chip_on(bool screen_off) { return !screen_off && !s_touch_off; }
 
 static void tune(int dt)
 {

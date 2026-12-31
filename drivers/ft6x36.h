@@ -35,4 +35,12 @@ typedef struct {
 bool ft6x36_init(ft6x36_info_t *info);
 /* poll (cheap when INT is high); updates *t. Returns true while touched. */
 bool    ft6x36_poll(touch_t *t);
+/* hibernate: power-mode register A5 = 03 (init sets 01, monitor). The chip stops scanning the
+ * panel, whose drive is a noise source on the low bands (PR #32); only a reset wakes it. */
+void    ft6x36_hibernate(void);
+/* keep the chip awake or hibernated as wanted. *awake is its state (true after ft6x36_init);
+ * a wake is a full ft6x36_init (reset, 300 ms boot), which sets *present and *info; a chip that
+ * does not answer is not written. Nothing is sent while the state is as wanted. Returns true when
+ * it changed the state. */
+bool    ft6x36_keep(bool want_awake, bool *present, bool *awake, ft6x36_info_t *info);
 #endif

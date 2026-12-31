@@ -576,12 +576,15 @@ int main(void)
         ui_full_redraw(); ui_draw();
         const int amb0 = CHIPPX(THEMES[S.theme].amber), acc0 = CHIPPX(THEMES[S.theme].acc);
         CHECK(!ui_touch_off() && !ui_in_menu(), "touch on at the start, main screen");
+        CHECK(ui_touch_chip_on(false) && !ui_touch_chip_on(true), "touch chip awake with the screen on, hibernated with it off");
         ui_knob_button(2, UIB_SHORT); ui_draw();
         CHECK(ui_touch_off(), "short press: touch off");
+        CHECK(!ui_touch_chip_on(false), "touch off: the chip hibernated, screen on or not (PR #32: it stops scanning)");
         CHECK(CHIPPX(THEMES[S.theme].amber) > amb0 + 50, "TOUCH OFF chip shown (amber %d, was %d)", CHIPPX(THEMES[S.theme].amber), amb0);
         ppm("main_touch_off");
         ui_knob_button(2, UIB_SHORT); ui_draw();
         CHECK(!ui_touch_off() && CHIPPX(THEMES[S.theme].amber) == amb0, "short press again: touch on, chip gone");
+        CHECK(ui_touch_chip_on(false), "touch on again: the chip awake");
         static const uint8_t WANT[] = { OUT_BOTH, OUT_HP, OUT_SPK, OUT_BOTH };
         for (int k = 0; k < 4; ++k) {
             ui_action_t r = ui_knob_button(2, UIB_LONG);
@@ -596,7 +599,7 @@ int main(void)
         for (int x = 52; x < 330 && cx < 0; ++x) if (PX(x, 47) == THEMES[S.theme].amber) cx = x + 10;
         CHECK(cx > 0, "TOUCH OFF chip found");
         if (cx > 0) { tapxy(cx, 54); }
-        CHECK(!ui_touch_off(), "a tap on TOUCH OFF (web page): touch on");
+        CHECK(!ui_touch_off() && ui_touch_chip_on(false), "a tap on TOUCH OFF (web page): touch on, the chip awake");
         /* in a menu a press still only leaves it */
         NAV(1); ui_knob_button(2, UIB_SHORT); CHECK(!ui_in_menu() && !ui_touch_off(), "in MODE: a press leaves, touch stays on");
         S.out = o0; S.sql_on = q0; ui_full_redraw(); ui_draw();

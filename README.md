@@ -160,7 +160,9 @@ on air. `docs/ROADMAP.md` has the full status.
   reduction, hold MENU to step to the next colour theme. Hold both knob buttons to reset
   the settings.
 - Volume knob button: a press switches the touch panel off (the screen stays on, a
-  **TOUCH OFF** chip shows) and the next press switches it on again; every power-on starts
+  **TOUCH OFF** chip shows; the panel's controller is put to sleep and stops scanning, as
+  with the screen off: on a clone its scanning was heard on 160 m) and the next press
+  switches it on again; every power-on starts
   with touch on, and the web page's clicks still work. Hold it for 1 s to step the audio
   output: speaker, both, headphones (a **SPK+HP** or **HP** chip shows when not the
   speaker). Settings save themselves a few seconds after a change. With a decoder on, the band buttons go to its usual frequency in the

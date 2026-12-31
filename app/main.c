@@ -2864,20 +2864,18 @@ static void set_clock_from(int64_t t, const char *src)
 }
 
 /* Screen off (a short press of the power button), quiet (issue #18): the backlight off, nothing sent
- * to the panel (the screen mirror still gets it), the panel asleep and the touch chip hibernated (only
- * a reset wakes it, so a touch does not wake the screen: the power button does). On waking, the panel
- * first, then the touch chip (its reset and 300 ms boot: the splash covers it). */
-static void screen_quiet(bool dark, bool *tid, ft6x36_info_t *ti)
+ * to the panel (the screen mirror still gets it), the panel asleep. The main loop hibernates the touch
+ * chip meanwhile (only a reset wakes it, so a touch does not wake the screen: the power button does),
+ * and wakes it after the panel (its reset and 300 ms boot: the splash covers it) unless touch is off. */
+static void screen_quiet(bool dark)
 {
     if (dark) {
         lcd_backlight(0);
         gfx_panel_off(true);
         ili9488_sleep(true);
-        if (*tid) touch_i2c_write(0xA5, 0x03);
     } else {
         ili9488_sleep(false);
         gfx_panel_off(false);
-        *tid = ft6x36_init(ti);
     }
     rtt_printf("screen %s\n", dark ? "off (panel asleep, touch hibernated)" : "on");
 }
@@ -3494,6 +3492,7 @@ static void ui_task(void *arg)
 {
     (void)arg;
     bool tid = s_boot_tid; ft6x36_info_t ti = s_boot_ti;
+    bool touch_awake = true;                          /* ft6x36_init at boot leaves it awake */
     uint32_t splash_at = s_boot_splash_at;
     bool splash = true;
     s_st.batt_pct = -1;
@@ -3726,7 +3725,7 @@ static void ui_task(void *arg)
             }
             if (!pwr && pwr_prev && pwr_down) {
                 lcd_off = !lcd_off; pwr_down = false;
-                screen_quiet(lcd_off, &tid, &ti);
+                screen_quiet(lcd_off);
                 if (!lcd_off) { ui_splash_show(); splash = true; splash_at = now_ms; last_activity = now_ms; }
                 lcd_backlight(lcd_off ? 0 : s_set.bright_max);
             }
@@ -3744,10 +3743,7 @@ static void ui_task(void *arg)
             const uint8_t n = (uint8_t)(s_emi_req & 0xffu), ch = (uint8_t)(n ^ s_emi);
             s_emi_req = 0; s_emi = n;
             if (ch & 6u) lcd_bus_set_div((uint8_t)((n >> 1) & 3u));
-            if (ch & 1u) {
-                if (n & 1u) { if (tid) touch_i2c_write(0xA5, 0x03); }         /* hibernate: only a reset wakes it */
-                else tid = ft6x36_init(&ti);                                   /* reset pin, then the stock writes */
-            }
+            /* bit 1 (touch hibernated): ft6x36_keep below */
             if (ch & 16u) ili9488_sleep((n & 16u) != 0);
             if (ch & 8u) gfx_panel_off((n & 8u) != 0);
             if ((ch & 24u) && !(n & 24u)) ui_full_redraw();
@@ -3759,6 +3755,11 @@ static void ui_task(void *arg)
                        (n & 128u) ? "250 Hz" : (n & 64u) ? "62.5 kHz (stock)" : "1 kHz");
         }
 
+        /* the touch chip hibernated while the screen is off, touch is off (volume knob) or "emi 1":
+         * it stops scanning the panel, a noise source on the low bands (PR #32); woken by a reset */
+        if (ft6x36_keep(ui_touch_chip_on(lcd_off) && !(s_emi & 1u), &tid, &touch_awake, &ti))
+            rtt_printf("touch chip %s\n", touch_awake ? (tid ? "awake" : "not answering") : "hibernated");
+
         /* touch (20 ms) */
         if ((tid || mirror_active()) && now_ms - last_touch >= 20) {
             last_touch = now_ms;
@@ -3767,13 +3768,13 @@ static void ui_task(void *arg)
                 if (vdown) last_activity = now_ms;
                 if (lcd_off && vdown) {
                     lcd_off = false;
-                    screen_quiet(false, &tid, &ti);
+                    screen_quiet(false);
                     ui_splash_show(); splash = true; splash_at = now_ms;
                     lcd_backlight(s_set.bright_max);
                 }
                 else { ui_touch_second(false, 0, 0); do_action(ui_touch(vx, vy, vdown)); }
             }
-            else if (tid && !(s_emi & 1u) && !lcd_off && !ui_touch_off()) {   /* screen off: the chip hibernates; touch off (volume knob): ignored */
+            else if (tid && touch_awake) {            /* hibernated: screen off, touch off (volume knob), emi 1 */
                 static int up_polls, held; static bool was_down;
                 bool raw = ft6x36_poll(&tp);
                 int tx = tp.x, ty = tp.y;                 /* MENU > Touch > Touch calibration */

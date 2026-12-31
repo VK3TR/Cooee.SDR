@@ -157,6 +157,9 @@ const char *ui_sam_name(int sb);              /* 0 SAM, 1 SAM-U, 2 SAM-L */
 /* Touch off (a volume-knob press toggles it): the caller drops the panel's touches; the
  * web page's still arrive. */
 bool ui_touch_off(void);
+/* The touch chip should be awake: the screen on and touch not off. Otherwise the caller
+ * hibernates it (ft6x36_keep), so it stops scanning the panel (PR #32). */
+bool ui_touch_chip_on(bool screen_off);
 bool ui_in_menu(void);
 /* a tap hit a button since the last call (for the HARD > Haptic feedback) */
 bool ui_take_haptic(void);

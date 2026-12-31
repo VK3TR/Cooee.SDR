@@ -367,6 +367,33 @@ int main(void)
         fails += !okn;
         tsilent = 0;
     }
+    {   /* PR #32: touch off (volume knob) hibernates the chip (A5 = 03), so it stops scanning the panel;
+         * touch on wakes it with a reset. The main loop's sequence: touch off, screen off, screen on
+         * (still off: no reset), touch on (one reset). Nothing is sent while the state is as wanted. */
+        treg[0xA3] = 0x64;
+        bool present = ft6x36_init(&ti), awake = true;
+        memset(twrites, 0, sizeof twrites); ntrst = 0;
+        bool c0 = ft6x36_keep(true, &present, &awake, &ti);                       /* already awake */
+        bool c1 = ft6x36_keep(false, &present, &awake, &ti);                      /* touch off */
+        int hib = treg[0xA5] == 0x03 && twrites[0xA5] == 1 && ntrst == 0 && !awake;
+        bool c2 = ft6x36_keep(false, &present, &awake, &ti);                      /* screen off, then on: */
+        bool c3 = ft6x36_keep(false, &present, &awake, &ti);                      /* still wanted asleep */
+        int still = twrites[0xA5] == 1 && ntrst == 0;
+        bool c4 = ft6x36_keep(true, &present, &awake, &ti);                       /* touch on */
+        int woke = present && awake && ntrst == 3 && treg[0xA5] == 0x01;
+        int ok = !c0 && c1 && hib && !c2 && !c3 && still && c4 && woke;
+        printf("%s touch off hibernates the chip (A5 = %s), screen off/on keeps it so (%d resets), touch on wakes it (%d reset edges)\n",
+               ok ? "OK  " : "FAIL", hib ? "03" : "?", still ? 0 : ntrst, ntrst);
+        fails += !ok;
+        tsilent = 1; present = false; awake = true; memset(twrites, 0, sizeof twrites);
+        ft6x36_keep(false, &present, &awake, &ti);
+        int oka = twrites[0xA5] == 0 && !awake;
+        ft6x36_keep(true, &present, &awake, &ti);
+        oka &= !present && awake;
+        printf("%s a chip that does not answer: not written when hibernated, tried again on waking\n", oka ? "OK  " : "FAIL");
+        fails += !oka;
+        tsilent = 0;
+    }
 
     {   /* spec_fft_peak_pos: a carrier's frequency from the bins, to a few Hz, wherever it is in a
          * column (the columns alone, with a parabola through them, missed by up to ~200 Hz: the
