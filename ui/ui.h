@@ -25,6 +25,7 @@
 #include "settings.h"
 #include "spectrum.h"
 #include "sigmon.h"                         /* sigmon_spur_t (MONITOR > SPUR) */
+#include "rds.h"                            /* rds_t (the RDS view) */
 
 typedef struct {                   /* live values the UI shows (owned by the application) */
     float    smeter_dbm;           /* calibrated signal level */
@@ -160,6 +161,8 @@ bool ui_touch_off(void);
 /* The touch chip should be awake: the screen on and touch not off. Otherwise the caller
  * hibernates it (ft6x36_keep), so it stops scanning the panel (PR #32). */
 bool ui_touch_chip_on(bool screen_off);
+/* WFM: the receiver's RDS decoder, for the RDS view (read only, kept); NULL: no RDS switch */
+void ui_rds_attach(const rds_t *r);
 bool ui_in_menu(void);
 /* a tap hit a button since the last call (for the HARD > Haptic feedback) */
 bool ui_take_haptic(void);

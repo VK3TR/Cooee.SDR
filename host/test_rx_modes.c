@@ -436,6 +436,16 @@ static void test_wfm(void)
     CHECK(rds_pi(rd) == TEST_PI, "RDS PI %04X", rds_pi(rd));
     CHECK(strcmp(rds_ps(rd), PS_TEXT) == 0, "RDS PS '%s'", rds_ps(rd));
     CHECK(strcmp(rds_rt(rd), RT_TEXT) == 0, "RDS RT '%s'", rds_rt(rd));
+    {   /* the RDS view's constellation: locked BPSK, so the points sit on the I axis near +-RDS_CST_SCALE */
+        int on_axis = 0, both = 0, pos = 0;
+        for (int k = 0; k < RDS_CST; ++k) {
+            int i = rd->cst_i[k], q = rd->cst_q[k];
+            if (abs(i) > RDS_CST_SCALE / 2 && abs(i) > 3 * abs(q)) on_axis++;
+            pos += i > 0;
+        }
+        both = pos > RDS_CST / 8 && pos < RDS_CST * 7 / 8;
+        CHECK(on_axis >= RDS_CST * 9 / 10 && both, "RDS constellation: %d of %d points on the I axis, %d positive", on_axis, RDS_CST, pos);
+    }
     /* mono API on the same stereo signal: (L+R)/2 */
     rx_init(&rx);
     rx_set_mode(&rx, RX_MODE_WFM, 0, 0);

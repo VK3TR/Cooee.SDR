@@ -108,5 +108,36 @@ int main(void)
         #undef RND
     }
     printf(fails ? "rds: FAILED\n" : "rds: OK\n");
+    /* --- the RDS view's data: AF lists (0A block C), the group types seen, rds_tuned, PTY names --- */
+    {
+        static rds_t s; rds_init(&s);
+        rds_tuned(&s, 98100000u);
+        for (int i = 0; i < 12; ++i) group(&s, PI_A, blk_b(0, 0, (unsigned)(i & 3)), 0xCDCD, 0x2020, 0);   /* 205 205: filler */
+        CHECK(rds_synced(&s) && s.af_n == 0, "filler codes: no AF (%u)", s.af_n);
+        /* method A: 228 = 4 AFs follow, then 97.3 (98), 101.1 (136), 104.7 (172) and 250 + an LF/MF code (skipped) */
+        group(&s, PI_A, blk_b(0, 0, 0), (uint16_t)(228u << 8 | 98u), 0x2020, 0);
+        group(&s, PI_A, blk_b(0, 0, 1), (uint16_t)(136u << 8 | 172u), 0x2020, 0);
+        group(&s, PI_A, blk_b(0, 0, 2), (uint16_t)(250u << 8 | 16u), 0x2020, 0);
+        group(&s, PI_A, blk_b(0, 0, 3), (uint16_t)(136u << 8 | 98u), 0x2020, 0);   /* the list again: no repeats */
+        CHECK(s.af_n == 3 && rds_af_khz(s.af[0]) == 97300u && rds_af_khz(s.af[1]) == 101100u && rds_af_khz(s.af[2]) == 104700u,
+              "AF method A: 97.3 101.1 104.7 MHz, no LF/MF, no repeats (%u: %u %u %u)", s.af_n,
+              s.af_n > 0 ? rds_af_khz(s.af[0]) : 0, s.af_n > 1 ? rds_af_khz(s.af[1]) : 0, s.af_n > 2 ? rds_af_khz(s.af[2]) : 0);
+        group(&s, PI_A, blk_b(2, 0, 0), 0x4142, 0x4344, 0);              /* 2A */
+        group(&s, PI_A, blk_b(0, 1, 0), PI_A, 0x2020, 1);                /* 0B: block C is PI, not AFs */
+        CHECK(s.af_n == 3, "0B: block C is not read as AFs (%u)", s.af_n);
+        CHECK(s.grp_seen == (1u << 0 | 1u << 1 | 1u << 4), "group types seen: 0A 0B 2A (0x%lx)", (unsigned long)s.grp_seen);
+        rds_tuned(&s, 98100000u);                                        /* the same dial (a gain change): kept */
+        CHECK(s.af_n == 3 && s.pi == PI_A && rds_synced(&s), "rds_tuned on the same frequency keeps the data");
+        rds_tuned(&s, 101100000u);                                       /* another station */
+        CHECK(s.af_n == 0 && s.pi == 0 && !rds_synced(&s) && s.grp_seen == 0 && s.ps[0] == ' ' && s.tuned_hz == 101100000u,
+              "rds_tuned on a new frequency clears PI, PS, AF, groups (PR #33: no last station's name)");
+        CHECK(s.lo_re[0] == 1.0f, "rds_tuned keeps the LO table");
+        for (int i = 0; i < 12; ++i) group(&s, PI_B, blk_b(0, 0, (unsigned)(i & 3)), (uint16_t)(225u << 8 | 50u), 0x2020, 0);
+        CHECK(s.af_n == 1 && s.af[0] == 50, "a new station's AF (%u)", s.af_n);
+        group(&s, PI_A, blk_b(0, 0, 0), 0xCDCD, 0x2020, 0);              /* PI changes: its AFs are not this one's */
+        CHECK(s.af_n == 0 && s.pi == PI_A, "a PI change clears the AF list (%u)", s.af_n);
+        CHECK(!strcmp(rds_pty_name(10), "Pop music") && !strcmp(rds_pty_name(31), "Alarm") && !strcmp(rds_pty_name(0), "None"),
+              "PTY names, RDS table (10 %s, 31 %s)", rds_pty_name(10), rds_pty_name(31));
+    }
     return fails;
 }

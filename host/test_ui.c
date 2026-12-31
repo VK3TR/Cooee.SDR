@@ -295,6 +295,47 @@ int main(void)
         CHECK(S.scope_flip == 1, "AUDIO / RF: a tap switches the scope");
         ui_draw(); tapxy(410, 72);
         CHECK(S.scope_flip == 0, "AUDIO / RF: a second tap switches back");
+        {   /* RDS / SCOPE (WFM): a switch left of AUDIO opens the RDS view: the data at the right, a
+             * constellation at the left; SCOPE, or a long press on the view, goes back (PR #33's idea) */
+            static rds_t R; rds_init(&R);
+            R.synced = 1; R.pi = 0x9201; memcpy(R.ps, "TRIPLE M", 8); R.pty = 10; R.tp = 1; R.ms = 1; R.groups = 18240; R.blocks_fixed = 12;
+            snprintf(R.rt, sizeof R.rt, "%s", "Now playing: The Church - Under the Milky Way on Triple M Melb");
+            R.ct_valid = 1; R.ct_mjd = 61405; R.ct_h = 17; R.ct_m = 30; R.ct_off = 22;     /* 2026-12-31 17:30 UTC, +11:00 */
+            R.af[0] = 98; R.af[1] = 136; R.af[2] = 172; R.af_n = 3;                          /* 97.3 101.1 104.7 */
+            R.grp_seen = 1u << 0 | 1u << 4 | 1u << 8 | 1u << 20 | 1u << 28;               /* 0A 2A 4A 10A 14A */
+            R.quality = 0.91f; R.cfreq = 0.011f; R.bad_hist = 0x1;
+            for (int k = 0; k < RDS_CST; ++k) { R.cst_i[k] = (int8_t)(k & 1 ? 48 + k % 5 : -48 - k % 4); R.cst_q[k] = (int8_t)(k % 7 - 3); }
+            const uint32_t f0 = S.freq_hz; const uint8_t m0 = S.mode, d0 = S.decoder;
+            S.freq_hz = 98100000u; S.mode = DM_WFM; S.decoder = DEC_OFF; ST.stereo = true; strcpy(ST.rds_ps, "TRIPLE M");
+            ui_rds_attach(&R);
+            ui_full_redraw(); ui_draw();
+            const int cx = 48 + 6 + 70 + 35, cy = 64 + 16 + 4 + 70;                         /* a point at I = +48 */
+            #define RVPX(x, y) ((uint32_t)fb[y][x][0] << 16 | fb[y][x][1] << 8 | fb[y][x][2])
+            #define ACCPX(x, y) (RVPX(x, y) == (uint32_t)THEMES[S.theme].acc)
+            CHECK(!ACCPX(cx, cy), "WFM: the panorama, no constellation yet");
+            tapxy(360, 72); ST.now_ms += 300; ui_draw();
+            CHECK(ACCPX(cx, cy) || ACCPX(cx + 1, cy), "RDS: a tap opens the view, its constellation drawn (a point at I +48)");
+            int amb = 0;                                                                   /* PS in amber on the second text line */
+            for (int x = 206; x < 300; ++x) for (int y = 99; y < 112; ++y) amb += RVPX(x, y) == (uint32_t)THEMES[S.theme].amber;
+            CHECK(amb > 20, "RDS view: PS in amber (%d px)", amb);
+            ppm("rds_view");
+            tapxy(410, 72); ui_draw();
+            CHECK(!ACCPX(cx, cy) && !ACCPX(cx + 1, cy), "SCOPE: back to the panorama");
+            tapxy(360, 72); ST.now_ms += 300; ui_draw();
+            holdxy(250, 200);
+            CHECK(!ACCPX(cx, cy) && !ACCPX(cx + 1, cy), "a long press on the RDS view: back to the panorama");
+            R.synced = 0; R.pi = 0; R.groups = 0; memset(R.ps, ' ', 8); R.rt[0] = 0; R.ct_valid = 0; R.af_n = 0; R.grp_seen = 0;
+            tapxy(360, 72); ST.now_ms += 300; ui_draw();
+            ppm("rds_view_searching");
+            CHECK(!ACCPX(cx, cy) && !ACCPX(cx + 1, cy), "no RDS: the constellation's points dim, not in the accent");
+            tapxy(410, 72); ui_draw();
+            S.mode = DM_USB; ui_full_redraw(); ui_draw();
+            const uint8_t sf = S.scope_flip;
+            tapxy(360, 72); ST.now_ms += 300; ui_draw();
+            CHECK(!ACCPX(cx, cy) && S.scope_flip == sf, "USB: no RDS switch, a tap there changes nothing");
+            S.freq_hz = f0; S.mode = m0; S.decoder = d0; ST.stereo = false; ST.rds_ps[0] = 0;
+            ui_full_redraw(); ui_draw();
+        }
         S.freq_hz = 7107300; S.decoder = DEC_FT8;
         ui_decode_line("041500 -12 +0.1 1234 ~ CQ VK3TR QF22");
         ui_decode_line("041500  -3 -0.2  987 ~ JA1XYZ K1ABC FN42");

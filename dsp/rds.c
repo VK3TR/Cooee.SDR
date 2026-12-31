@@ -51,6 +51,35 @@ void rds_reset(rds_t *s)
     memset(s->rt_buf, ' ', 64);
 }
 
+void rds_tuned(rds_t *s, uint32_t hz)
+{
+    if (hz == s->tuned_hz) return;
+    rds_reset(s);
+    s->tuned_hz = hz;
+}
+
+const char *rds_pty_name(unsigned pty)
+{
+    static const char *const N[32] = {             /* EN 50067 Annex F, Table F.1 (RDS), 16 characters at most */
+        "None", "News", "Current affairs", "Information", "Sport", "Education", "Drama", "Culture",
+        "Science", "Varied", "Pop music", "Rock music", "Easy listening", "Light classical",
+        "Serious classical", "Other music", "Weather", "Finance", "Children's", "Social affairs",
+        "Religion", "Phone-in", "Travel", "Leisure", "Jazz music", "Country music", "National music",
+        "Oldies music", "Folk music", "Documentary", "Alarm test", "Alarm" };
+    return N[pty & 31u];
+}
+
+/* one AF code (EN 50067 3.2.1.6): 1..204 a VHF frequency, 224..249 the list's length,
+ * 250 an LF/MF frequency follows (skipped), 205 filler, the rest unused */
+static void af_code(rds_t *s, unsigned c)
+{
+    if (s->af_lf) { s->af_lf = 0; return; }
+    if (c == 250u) { s->af_lf = 1; return; }
+    if (c < 1u || c > 204u) return;
+    for (int i = 0; i < s->af_n; ++i) if (s->af[i] == c) return;
+    if (s->af_n < RDS_AF_MAX) s->af[s->af_n++] = (uint8_t)c;
+}
+
 void rds_init(rds_t *s)
 {
     for (int k = 0; k < 160; ++k) {               /* 57 kHz * 160 / 160 kHz = 57 whole cycles */
@@ -112,10 +141,11 @@ static void decode_group(rds_t *s)
 {
     const uint16_t *g = s->grp;
     const uint8_t *ok = s->grp_ok;
-    if (ok[0] == 1 && g[0] != s->pi) { s->pi = g[0]; s->seq++; s->ct_valid = 0; }   /* PI only from a clean block; another station's clock */
+    if (ok[0] == 1 && g[0] != s->pi) { s->pi = g[0]; s->seq++; s->ct_valid = 0; s->af_n = 0; s->af_lf = 0; }   /* PI only from a clean block; another station's clock and AFs */
     if (!ok[1]) return;
     s->groups++;
     unsigned type = g[1] >> 12, ver_b = (g[1] >> 11) & 1u;
+    s->grp_seen |= 1u << (2u * type + ver_b);
     s->tp = (g[1] >> 10) & 1u;
     uint8_t pty = (g[1] >> 5) & 0x1Fu;
     if (pty != s->pty) { s->pty = pty; s->seq++; }
@@ -125,6 +155,7 @@ static void decode_group(rds_t *s)
         unsigned seg = g[1] & 3u;
         s->ta = (g[1] >> 4) & 1u;
         s->ms = (g[1] >> 3) & 1u;
+        if (!ver_b && ok[2] == 1) { af_code(s, g[2] >> 8); af_code(s, g[2] & 0xFFu); }   /* 0A block C: two AF codes, clean blocks only */
         if (!ok[3]) return;
         ps_put(s, seg, rds_char(g[3] >> 8), rds_char(g[3] & 0xFFu), ok[3] == 1);
         if (s->ps_mask == 0x0F && s->ps_conf == 0x0F) {
@@ -263,6 +294,13 @@ static void demod16(rds_t *s, rds_cf32 y)
     if (s->cph > (float)M_PI) s->cph -= 2.0f * (float)M_PI;
     if (s->cph < -(float)M_PI) s->cph += 2.0f * (float)M_PI;
     s->quality += 0.01f * (fabsf(zr) / m - s->quality);
+    s->amp += 0.01f * (ao - s->amp);                   /* the constellation: this symbol, average size = RDS_CST_SCALE */
+    if (s->amp > 1e-12f) {
+        float pi_ = zr / s->amp * RDS_CST_SCALE, pq = zi / s->amp * RDS_CST_SCALE;
+        unsigned k = s->cst_pos++ & (RDS_CST - 1u);
+        s->cst_i[k] = (int8_t)(pi_ > 127.0f ? 127 : pi_ < -127.0f ? -127 : (int)pi_);
+        s->cst_q[k] = (int8_t)(pq > 127.0f ? 127 : pq < -127.0f ? -127 : (int)pq);
+    }
 
     int bit = d != s->d_prev;                          /* differential decoding */
     s->d_prev = d;

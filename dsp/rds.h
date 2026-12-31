@@ -12,6 +12,9 @@
  *        repaired when the link is otherwise good (A and B never are: they say which station
  *        and which kind of group this is); text from a repaired block is only used once it
  *        has been seen twice alike (the repair is ported from GALENA SDR by Selenium2106).
+ *   Also kept for the RDS view (ui.c): the last RDS_CST symbol points after the carrier loop
+ *   (a constellation), the group types seen, and the alternative frequencies (AF, 0A, method A
+ *   lists; a method B list gives the same frequencies).
  *
  * Portable C99, no allocation, no platform headers. Not thread safe: the strings
  * may be read by the UI while the ISR updates them (a torn character at worst);
@@ -27,12 +30,16 @@
 #define RDS_DECIM       10                       /* -> 16 kHz complex */
 #define RDS_FIR_MAX     48                       /* >= RDSF_TAPS (filters_gen.h) */
 #define RDS_RING        32                       /* complex 16 kHz history, power of 2 */
+#define RDS_CST         64                       /* constellation points kept, power of 2 */
+#define RDS_CST_SCALE   48.0f                    /* a symbol of the average size: +-48 */
+#define RDS_AF_MAX      25                       /* EN 50067 3.2.1.6.1: at most 25 AFs */
 
 typedef struct { float re, im; } rds_cf32;
 
 typedef struct {
     /* --- demodulator --- */
     float    lo_re[160], lo_im[160]; int lo_pos;  /* 57 kHz LO, conj, one period of 160 */
+    uint32_t tuned_hz;                            /* rds_tuned: the dial the data is from (kept by rds_reset) */
     rds_cf32 fh[2 * RDS_FIR_MAX]; int f_pos, f_phase;
     rds_cf32 ring[RDS_RING]; uint32_t r_pos;
     float    bclk;                                /* bit clock phase, bits */
@@ -40,6 +47,9 @@ typedef struct {
     float    e_on, e_half;                        /* energy on time / half a bit off */
     int      d_prev, slip_hold;
     float    quality;                             /* 0..1: |Re| share of the symbol (lock) */
+    float    amp;                                 /* average |symbol|, scales the constellation */
+    int8_t   cst_i[RDS_CST], cst_q[RDS_CST];      /* symbol points after the carrier loop, RDS_CST_SCALE = average */
+    uint8_t  cst_pos;                             /* next point written (mod RDS_CST) */
 
     /* --- block / group layer --- */
     uint32_t reg;                                 /* last 26 bits, newest in bit 0 */
@@ -58,6 +68,8 @@ typedef struct {
     char     rt[65];                              /* last complete RadioText */
     char     rt_buf[65]; uint32_t rt_mask; int rt_ab, rt_len;
     uint32_t rt_conf;                             /* the same for RadioText segments */
+    uint32_t grp_seen;                            /* bit 2 * type + B: group types seen (bit 0 = 0A, 5 = 2B) */
+    uint8_t  af[RDS_AF_MAX], af_n, af_lf;         /* AF codes 1..204 (87.5 + 0.1 * code MHz), in arrival order; af_lf: skip an LF/MF code */
     uint32_t groups, blocks_ok, blocks_bad, blocks_fixed, seq;   /* blocks_fixed: C/D blocks saved by the 1-bit repair (also counted in blocks_ok) */
     /* clock time (group 4A, from clean C and D blocks only; from GALENA SDR by Selenium2106). A station
      * sends it at the start of each minute; cleared on a PI change and by rds_reset. */
@@ -76,6 +88,9 @@ static inline int64_t rds_ct_utc_ms(int32_t mjd, int h, int m)
 void rds_init(rds_t *s);
 /* Clear the receiver and decoded data, keep the LO table (cheap enough for an ISR). */
 void rds_reset(rds_t *s);
+/* The dial is at hz: on a new frequency everything decoded so far belongs to the station that was
+ * there, so rds_reset; the same frequency (a gain change retunes too) keeps it. */
+void rds_tuned(rds_t *s, uint32_t hz);
 /* Feed `n` MPX samples at 160 kHz (deviation units: 1.0 = 75 kHz, any scale works). */
 void rds_process(rds_t *s, const float *mpx, size_t n);
 /* Bit layer entry (after differential decoding); used by rds_process and tests. */
@@ -89,5 +104,9 @@ static inline const char *rds_ps(const rds_t *s)     { return s->ps; }
 static inline const char *rds_rt(const rds_t *s)     { return s->rt; }
 static inline unsigned    rds_pi(const rds_t *s)     { return s->pi; }
 static inline int         rds_synced(const rds_t *s) { return s->synced; }
+/* AF code 1..204 in kHz (87.6 .. 107.9 MHz) */
+static inline uint32_t    rds_af_khz(uint8_t code)   { return 87500u + 100u * code; }
+/* the programme type's name (the RDS table of EN 50067 Annex F, not the North American RBDS one) */
+const char *rds_pty_name(unsigned pty);
 
 #endif

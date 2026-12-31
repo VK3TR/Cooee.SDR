@@ -51,7 +51,8 @@ on air. `docs/ROADMAP.md` has the full status.
 - 160 kHz I/Q sample rate, as stock, which gives a 160 kHz span and WFM stereo.
 - Modes: AM, SAM (synchronous AM: both sidebands, or one with SAM-U / SAM-L), LSB, USB,
   CW, NFM, WFM mono/stereo with RDS (station name on screen; the RDS clock time sets an
-  unset clock), and M17 digital voice (NFM with the M17 receiver: MODE > M17; another
+  unset clock; the **RDS** switch on the info line shows all the RDS data and a
+  constellation of the RDS symbols), and M17 digital voice (NFM with the M17 receiver: MODE > M17; another
   mode leaves it).
 - Variable filters. The FILTER screen draws the passband: the knobs set the low and high
   edges (50 Hz a step), a tap on the axis moves the nearer edge, and presets set a

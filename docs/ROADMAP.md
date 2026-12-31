@@ -91,6 +91,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - 🔶 NFM voice compressor (2026-12-29, from GALENA SDR 0.5.4): DSP > AGC > Voice comp, Off
   (default) / Low / Mid / High, before the AGC; host test +1.4 / +2.2 / +3.3 dB mean voice level
   at the same peak. Not yet heard on air
+- ✅ RDS view (WFM): the **RDS** switch on the info strip puts PI, PS, programme type (RDS names,
+  not RBDS), TP/TA/music, RadioText, clock time, alternative frequencies (AF), the group types
+  seen and a constellation of the RDS symbols (with lock, carrier offset, block error rate) in
+  place of the panorama. A new frequency clears the last station's RDS data (found in PR #33 by
+  vladisslav2011). Host-tested (`test_rds`, `test_rx_modes`, `test_ui`); 🔶 on the radio: not yet
 - ✅ NFM, WFM mono/stereo + RDS (PS on the info strip), SAM/SAM-U/SAM-L, variable filters
   (FILTER screen + knobs), manual notch: host-tested (`host/test_rx_modes`), in the firmware;
   🔶 bench: WFM/NFM need an FM antenna (WFM stereo now reaches the speaker/headphones: L/R slot order unverified)

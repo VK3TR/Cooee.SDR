@@ -590,6 +590,7 @@ static void retune(void)
     real = (uint32_t)((int64_t)real - corr);
     fe_set_frequency(dial);
     rx_set_shift(&s_rx, (float)((int64_t)dial - real));
+    rx_locked(rx_rds_tuned, (int)dial);              /* another station: its PI/PS/RT, not the last one's (PR #33) */
     s_real_lo = real;
     siq_set_shifts();
     iq_lock();                                       /* the stream task runs these decoders */
@@ -3502,6 +3503,7 @@ static void ui_task(void *arg)
     memset(&s_hwv, 0, sizeof s_hwv);
     s_hwv.touch_ok = tid; s_hwv.touch_chip = ti.chip; s_hwv.load = -1.0f;
     ui_hw_attach(&s_hwv.hw);
+    ui_rds_attach(rx_rds(&s_rx));                     /* WFM: the RDS view reads the decoder */
     clock_warning(s_set.decoder);                    /* ui_init() cleared what start_decoder() put up */
 
     uint32_t last_report = 0, last_spec = 0, last_status = 0, last_touch = 0, last_input = 0, last_batt = 0;

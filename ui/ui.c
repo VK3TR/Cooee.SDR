@@ -1959,13 +1959,38 @@ static bool mv_tap(int x)                                /* a tap on a view swit
     return false;
 }
 
+/* RDS / SCOPE (WFM): a switch at the right of the info strip, left of AUDIO / RF, puts the
+ * station's RDS data and a constellation of its symbols in place of the panorama (draw_rds_view);
+ * the audio goes on. Not saved. From an idea in vladisslav2011's PR #33 (PI and RadioText). */
+static const rds_t *s_rds;                       /* the receiver's decoder (ui_rds_attach): read, never written */
+static bool s_rds_view, s_rds_shown;
+static int  s_rs_x, s_rs_w;
+void ui_rds_attach(const rds_t *r) { s_rds = r; }
+static bool rds_avail(void) { return s_rds && s_view == V_MAIN && S->mode == DM_WFM && !map_decoder() && !sstv_layout() && !geo_layout(); }
+static bool rds_layout(void) { return s_rds_view && rds_avail(); }
+static const char *rds_sw_name(void) { return rds_layout() ? "SCOPE" : "RDS"; }
+static void draw_rds_switch(int y, int right)
+{
+    const char *t = rds_sw_name();
+    int tw = tiny_w(t) + 8;
+    s_rs_x = right - tw; s_rs_w = tw;
+    gfx_fill(s_rs_x, y, tw, INFO_H - 1, ACC_BG);
+    gfx_text(s_rs_x + 4, y, &font_tiny, t, ACC, ACC_BG);
+}
+static bool rds_sw_tap(int x)
+{
+    if (!s_rs_w || !rds_avail() || x < s_rs_x - 3 || x >= s_rs_x + s_rs_w + 3) return false;
+    s_rds_view = !s_rds_view; s_content_dirty = true; s_haptic = true;
+    return true;
+}
+
 /* AUDIO / RF: a switch at the right of the info strip (left of MAP / AZIMUTH) to the other
  * scope; it names the one a tap shows. Only where the scope is on screen. */
 static int s_sc_x, s_sc_w;
 static const char *scope_sw_name(void) { return ST->audio_scope ? "RF" : "AUDIO"; }
 static bool scope_sw_shown(void)
 {
-    return s_view == V_MAIN && !map_layout() && !sstv_layout() && !geo_layout() && !az_layout();
+    return s_view == V_MAIN && !map_layout() && !sstv_layout() && !geo_layout() && !az_layout() && !rds_layout();
 }
 static void draw_scope_switch(int y)
 {
@@ -2124,10 +2149,11 @@ static void draw_info(void)
     else snprintf(z, sizeof z, "x%d %.0f kHz", S->zoom, span / 1000.0f);
     bool md = map_decoder();
     bool ss = scope_sw_shown();
+    bool rs = rds_avail();
     const int se = stn_tuned();
     char sn[40] = "";
     if (se >= 0) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
-    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, sn);
+    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, rs, rds_layout(), sn);
     if (!changed(E_INFO, b)) return;
     gfx_fill(CX, CONT_Y, CW, INFO_H, BG);
     gfx_text(CX + 4, CONT_Y + 1, &font_tiny, z, FG, BG);
@@ -2136,13 +2162,142 @@ static void draw_info(void)
     if (S->mode == DM_WFM && ST->stereo) { gfx_text(x, CONT_Y + 1, &font_tiny, "STEREO", ACC, BG); x += tiny_w("STEREO") + 10; }
     if (S->mode == DM_WFM && ST->rds_ps[0]) gfx_text(x, CONT_Y + 1, &font_tiny, ST->rds_ps, AMBER, BG);
     if (sn[0]) {                                         /* the schedule's name, as far as there is room */
-        int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0);
+        int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0) - (rs ? tiny_w(rds_sw_name()) + 16 : 0);
         int room = (right - x) / 7;
         if (room > 3) gfx_text_field(x, CONT_Y + 1, &font_tiny, sn, (int)strlen(sn) < room ? (int)strlen(sn) : room, AMBER, BG);
     }
     if (md) draw_view_switch(CONT_Y + 1);                /* the map / scope switch */
     s_sc_w = 0;
     if (ss) draw_scope_switch(CONT_Y + 1);
+    s_rs_w = 0;
+    if (rs) draw_rds_switch(CONT_Y + 1, ss ? s_sc_x - 8 : CX1 - 2);
+}
+
+/* the RDS view: a constellation at the left (the last RDS_CST symbols after the carrier loop: a
+ * locked station gives two tight clusters on the I axis), the link figures under it, and the
+ * decoded data at the right. Text is redrawn when it changes, the constellation 4 times a second. */
+#define RV_S    141                                     /* constellation box, odd: a centre pixel */
+#define RV_X    (CX + 6)
+#define RV_Y    (MAP_Y + 4)
+#define RV_TX   (RV_X + RV_S + 12)                      /* text panel */
+#define RV_CELLS ((CX1 - 4 - RV_TX) / 7)                /* font_tiny is 7 px wide: 31 cells */
+#define RV_LH   15
+typedef struct { int8_t i[RDS_CST], q[RDS_CST]; uint8_t bg[3], ax[3], pt[3]; } rv_cst_t;
+static void rv_cst_row(int row, uint8_t *p, int w, void *ctx)
+{
+    const rv_cst_t *c = ctx;
+    const int mid = RV_S / 2;
+    const bool edge = row == 0 || row == RV_S - 1;
+    for (int x = 0; x < w; ++x) {
+        const uint8_t *k = edge || x == 0 || x == w - 1 || row == mid || x == mid ? c->ax : c->bg;
+        p[3 * x] = k[0]; p[3 * x + 1] = k[1]; p[3 * x + 2] = k[2];
+    }
+    for (int n = 0; n < RDS_CST; ++n) {                 /* 2 x 2 dots; RDS_CST_SCALE (48) at 35 px from the centre */
+        int px = mid + c->i[n] * 35 / 48, py = mid - c->q[n] * 35 / 48;
+        if (px < 1) px = 1;
+        if (px > RV_S - 3) px = RV_S - 3;
+        if (py < 1) py = 1;
+        if (py > RV_S - 3) py = RV_S - 3;
+        if (row != py && row != py + 1) continue;
+        for (int d = 0; d < 2; ++d) { uint8_t *q = p + 3 * (px + d); q[0] = c->pt[0]; q[1] = c->pt[1]; q[2] = c->pt[2]; }
+    }
+}
+static void draw_rds_cst(void)
+{
+    rv_cst_t c;
+    memcpy(c.i, s_rds->cst_i, sizeof c.i); memcpy(c.q, s_rds->cst_q, sizeof c.q);   /* the ISR writes on: a torn point at worst */
+    gfx_put(c.bg, BG); gfx_put(c.ax, DIM); gfx_put(c.pt, rds_synced(s_rds) ? ACC : DIM);
+    gfx_rows(RV_X, RV_Y, RV_S, RV_S, rv_cst_row, &c);
+}
+/* MJD to the calendar date (EN 50067 Annex G) */
+static void rv_mjd(int32_t mjd, int *y, int *m, int *d)
+{
+    int yp = (int)((mjd - 15078.2) / 365.25);
+    int mp = (int)((mjd - 14956.1 - (int)(yp * 365.25)) / 30.6001);
+    *d = (int)(mjd - 14956 - (int)(yp * 365.25) - (int)(mp * 30.6001));
+    int k = mp == 14 || mp == 15;
+    *y = yp + k + 1900; *m = mp - 1 - k * 12;
+}
+/* text into lines of `cells` characters, broken at spaces where it can be; the first line after
+ * `lead`, the others after as many spaces; returns the lines used (at most n) */
+static int rv_wrap(char (*out)[40], int n, const char *lead, const char *t, int cells)
+{
+    const int pre = (int)strlen(lead), room = cells - pre;
+    int used = 0;
+    while (*t == ' ') ++t;
+    while (*t && used < n) {
+        int len = (int)strlen(t), cut = len <= room ? len : room;
+        if (len > room) { int sp = cut; while (sp > room / 2 && t[sp] != ' ') --sp; if (t[sp] == ' ') cut = sp; }
+        snprintf(out[used], 40, "%-*s%.*s", pre, used ? "" : lead, cut, t);
+        ++used; t += cut;
+        while (*t == ' ') ++t;
+    }
+    return used;
+}
+static void draw_rds_view(bool all)
+{
+    static uint32_t cst_at;
+    enum { NL = 13, NS = 5 };
+    static char shown[NL + NS][40];
+    if (all) { gfx_fill(CX, MAP_Y, CW, MAP_H, BG); memset(shown, 0xff, sizeof shown); cst_at = ST->now_ms - 1000u; }
+    if (ST->now_ms - cst_at >= 250u) { cst_at = ST->now_ms; draw_rds_cst(); }
+
+    const rds_t *r = s_rds;
+    const bool sync = rds_synced(r) != 0;
+    char ln[NL + NS][40]; gfx_color_t col[NL + NS];
+    memset(ln, 0, sizeof ln);
+    for (int k = 0; k < NL + NS; ++k) col[k] = FG;
+    int k = 0;
+    if (r->pi || sync) snprintf(ln[k], 40, "PI  %04X%s", (unsigned)r->pi, sync ? "" : "  (lost)");
+    else snprintf(ln[k], 40, "PI  ----  searching");
+    col[k++] = sync ? FG : DIM;
+    char ps[9]; memcpy(ps, r->ps, 8); ps[8] = 0;
+    snprintf(ln[k], 40, "PS  %s", ps); col[k++] = AMBER;
+    snprintf(ln[k++], 40, "PTY %u %s", (unsigned)r->pty, rds_pty_name(r->pty));
+    snprintf(ln[k++], 40, "    %s%s%s", r->tp ? "TP " : "", r->ta ? "TA " : "", r->groups ? (r->ms ? "music" : "speech") : "");
+    char rt[65]; memcpy(rt, r->rt, 64); rt[64] = 0;
+    int nrt = rv_wrap(&ln[k], 3, "RT  ", rt[0] ? rt : "-", RV_CELLS);
+    k += 3; (void)nrt;
+    if (r->ct_valid) {
+        int y, m, d; rv_mjd(r->ct_mjd, &y, &m, &d);
+        int off = r->ct_off, ao = off < 0 ? -off : off;
+        if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+            snprintf(ln[k++], 40, "CT  %04u-%02u-%02u %02u:%02u UTC", (unsigned)y % 10000u, (unsigned)m % 100u, (unsigned)d % 100u,
+                     (unsigned)r->ct_h % 100u, (unsigned)r->ct_m % 100u);
+        else snprintf(ln[k++], 40, "CT  -");
+        snprintf(ln[k++], 40, "    local %c%02d:%02d", off < 0 ? '-' : '+', ao / 2, ao % 2 ? 30 : 0);
+    } else { snprintf(ln[k++], 40, "CT  -"); k++; }
+    {   /* AF: MHz, 2 lines at most */
+        char t[RDS_AF_MAX * 6 + 1] = "";
+        int n = r->af_n > RDS_AF_MAX ? RDS_AF_MAX : r->af_n;
+        for (int i = 0; i < n; ++i) {
+            uint32_t f = rds_af_khz(r->af[i]);
+            snprintf(t + strlen(t), sizeof t - strlen(t), "%s%u.%u", i ? " " : "", (unsigned)(f / 1000u), (unsigned)(f % 1000u / 100u));
+        }
+        rv_wrap(&ln[k], 2, "AF  ", n ? t : "-", RV_CELLS);
+        k += 2;
+    }
+    {   /* group types seen */
+        char t[32 * 4 + 1] = "";
+        for (int g = 0; g < 32; ++g)
+            if (r->grp_seen >> g & 1u) snprintf(t + strlen(t), sizeof t - strlen(t), "%s%d%c", t[0] ? " " : "", g / 2, g & 1 ? 'B' : 'A');
+        rv_wrap(&ln[k], 2, "GRP ", t[0] ? t : "-", RV_CELLS);
+        k += 2;
+    }
+    /* under the constellation: the link */
+    const float hz = r->cfreq * 1187.5f / (2.0f * 3.14159265f);   /* rad a bit at 1187.5 bit/s */
+    const int bad = __builtin_popcount(r->bad_hist);
+    snprintf(ln[NL + 0], 40, "lock %3d %%", (int)lrintf(r->quality * 100.0f));
+    snprintf(ln[NL + 1], 40, "offset %+.1f Hz", (double)hz);
+    snprintf(ln[NL + 2], 40, "BLER %3d %%", bad * 100 / 32);
+    snprintf(ln[NL + 3], 40, "groups %lu", (unsigned long)r->groups);
+    snprintf(ln[NL + 4], 40, "repaired %lu", (unsigned long)r->blocks_fixed);
+    for (int i = 0; i < NL + NS; ++i) {
+        if (!all && !strcmp(ln[i], shown[i])) continue;
+        memcpy(shown[i], ln[i], 40);
+        if (i < NL) gfx_text_field(RV_TX, MAP_Y + 4 + i * RV_LH, &font_tiny, ln[i], RV_CELLS, col[i], BG);
+        else gfx_text_field(RV_X, RV_Y + RV_S + 4 + (i - NL) * RV_LH, &font_tiny, ln[i], (RV_S + 8) / 7, DIM, BG);
+    }
 }
 
 static void draw_main_content(bool all)
@@ -2151,6 +2306,8 @@ static void draw_main_content(bool all)
     if (gl != s_geo_on) { s_geo_on = gl; all = true; }   /* QR <-> panorama: redraw the area */
     bool ml = map_layout();
     if (ml != s_map_on) { s_map_on = ml; all = true; }   /* spot map <-> panorama */
+    bool rl = rds_layout();
+    if (rl != s_rds_shown) { s_rds_shown = rl; all = true; }   /* RDS view <-> panorama */
     if (az_layout()) {                                  /* AZIMUTH: the map and its panel, no info strip */
         if (all) gfx_fill(CX, AZ_Y - 1, CW, 320 - AZ_Y + 1, BG);
         draw_map(all);
@@ -2171,9 +2328,14 @@ static void draw_main_content(bool all)
     static uint32_t sc_centre; static float sc_hpc;
     static bool sc_audio; static int sc_g0 = -1, sc_g1 = -1;
     if (!all && ysc >= 0 && (ST->centre_hz != sc_centre || ST->hz_per_col != sc_hpc || ST->audio_scope != sc_audio ||
-                             SP->guide_x[0] != sc_g0 || SP->guide_x[1] != sc_g1) && !sstv_layout() && !gl && !ml) draw_scale(ysc);
+                             SP->guide_x[0] != sc_g0 || SP->guide_x[1] != sc_g1) && !sstv_layout() && !gl && !ml && !rl) draw_scale(ysc);
     sc_centre = ST->centre_hz; sc_hpc = ST->hz_per_col; sc_audio = ST->audio_scope; sc_g0 = SP->guide_x[0]; sc_g1 = SP->guide_x[1];
     draw_info();
+    if (rl) {                                         /* RDS: its data and constellation instead of the panorama */
+        draw_rds_view(all);
+        s_spec_dirty = false; s_dec_dirty = false;
+        return;
+    }
     if (ml) {                                         /* the spot map instead of panorama + lines */
         draw_map(all);
         s_spec_dirty = false; s_dec_dirty = false;
@@ -3159,7 +3321,9 @@ static ui_action_t tap(int x, int y)
     if (y < CONT_Y) return tap_chip(x);
     switch (s_view) {
     case V_MAIN: {
+        if (y < CONT_Y + INFO_H && rds_sw_tap(x)) return a;                 /* RDS / SCOPE (WFM) */
         if (y < CONT_Y + INFO_H && scope_sw_tap(x)) return a;               /* AUDIO / RF */
+        if (rds_layout()) return a;                                         /* the RDS view: nothing to tune */
         if (map_decoder() && y < CONT_Y + INFO_H && mv_tap(x)) return a;   /* SCOPE / MAP / AZIMUTH */
         if (sstv_layout()) {                           /* picture: full size */
             if (x < SSTV_PX) { s_view = V_SSTV; s_img_full_dirty = true; }
@@ -3234,7 +3398,7 @@ static bool zoom_step(int d)                      /* one width wider (+1) or nar
 
 static bool in_spectrum(int x, int y)            /* main view, spectrum + scale + waterfall */
 {
-    if (s_view != V_MAIN || x < CX || x >= CX1 || y < CONT_Y + INFO_H || sstv_layout() || geo_layout() || map_layout()) return false;
+    if (s_view != V_MAIN || x < CX || x >= CX1 || y < CONT_Y + INFO_H || sstv_layout() || geo_layout() || map_layout() || rds_layout()) return false;
     int hs, hw, ys, ysc, yw, yd;
     spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
     return y >= ys && y < yd;
@@ -3267,11 +3431,15 @@ static ui_action_t long_press(int x, int y)
         if (y >= AZ_Y && x >= AZ_X && x < AZ_X + AZ_S) { set_map_view(MV_SCOPE); s_content_dirty = true; s_haptic = true; }
         return a;
     }
+    if (rds_layout() && y >= MAP_Y && y < MAP_Y + MAP_H) {                     /* RDS view -> the scope */
+        s_rds_view = false; s_content_dirty = true; s_haptic = true;
+        return a;
+    }
     if (s_view == V_MAIN && map_layout() && y >= MAP_Y && y < MAP_Y + MAP_H) {   /* map -> audio scope */
         set_map_view(MV_SCOPE); s_content_dirty = true; s_haptic = true;
         return a;
     }
-    if (s_view == V_MAIN && x >= CX && x < CX1 && !sstv_layout() && !geo_layout() && !map_layout() && !az_layout()) {
+    if (s_view == V_MAIN && x >= CX && x < CX1 && !sstv_layout() && !geo_layout() && !map_layout() && !az_layout() && !rds_layout()) {
         int hs, hw, ys, ysc, yw, yd;
         if (spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd) && y >= yd) {          /* decoder text held: clear it */
             ui_clear_decodes(); s_haptic = true; a.kind = UIA_CLEAR_DECODES;

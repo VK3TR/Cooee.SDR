@@ -179,6 +179,7 @@ int    rx_stereo_pilot(const rx_t *rx);                  /* 1: 19 kHz pilot lock
 void   rx_set_deemphasis(rx_t *rx, float tau_us);        /* 50 (default), 75, 0 = off */
 void   rx_set_rds(rx_t *rx, int enable);                 /* default on */
 const rds_t *rx_rds(const rx_t *rx);                     /* PS/RT/PI: see rds.h */
+void rx_rds_tuned(rx_t *rx, int hz);                     /* the dial moved: rds_tuned (with the RDS interrupt held off) */
 
 /* SAM */
 int    rx_sam_locked(const rx_t *rx);

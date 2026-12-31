@@ -252,6 +252,7 @@ void rx_set_stereo(rx_t *rx, int enable) { rx->stereo_on = enable != 0; }
 int  rx_stereo_pilot(const rx_t *rx)     { return rx->m.mode == RX_MODE_WFM && rx->pl_lock; }
 void rx_set_rds(rx_t *rx, int enable)    { rx->rds_on = enable != 0; }
 const rds_t *rx_rds(const rx_t *rx)      { return &rx->rds; }
+void rx_rds_tuned(rx_t *rx, int hz)      { rds_tuned(&rx->rds, (uint32_t)hz); }
 
 void rx_set_deemphasis(rx_t *rx, float tau_us)
 {
