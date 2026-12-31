@@ -56,7 +56,10 @@ on air. `docs/ROADMAP.md` has the full status.
   level rises: +1.4, +2.2 and +3.3 dB at the same peak in a host test with synthetic speech.
   Higher settings distort a little more. From GALENA SDR. Host-tested.
 - Gain controls: RF/IF gain, LNA and mixer gain reduction, preamplifier, attenuator,
-  frequency correction (ppm; see the wiki for how to calibrate it). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
+  frequency correction (ppm; see the wiki for how to calibrate it), and **PGA boost**
+  (MENU > Radio, console `pgaboost on|off`): the codec's +20 dB boost on the I/Q input,
+  on by default as in stock. Off lowers the level at the ADC by 20 dB, so strong signals
+  overload it later; the S-meter and the panorama allow for it. From vladisslav2011 (PR #31). LNA/MIX1 GR has an **Auto** setting: on from 1.8 to 4.5 MHz
   (160 and 80 m). Without the optional HF board's band filters, strong medium-wave
   stations mix in the tuner at night into false AM "stations" on 80 m; the gain
   reduction removes them. On the bench.

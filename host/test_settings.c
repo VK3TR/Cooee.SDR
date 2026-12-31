@@ -95,6 +95,29 @@ int main(void)
         m.theme = 255; settings_sanitize(&m); CHECK(m.theme == 0, "theme 255: Dark teal (%d)", m.theme);
         memset(fram, 0x00, sizeof fram);                 /* the checks below start from a blank FRAM */
     }
+    {   /* PGA boost (PR #31): a 1.0 record (924 bytes) loads every field where it was, and the boost
+         * stays on as it was; the setting goes after them all, so no older field moves */
+        typedef struct { uint32_t magic, version, len, crc; } hdr_t;
+        settings_t o; settings_defaults(&o);
+        CHECK(o.pga_boost_off == 0, "defaults: PGA boost on");
+        const uint32_t old_len = (uint32_t)offsetof(settings_t, pga_boost_off);
+        CHECK(old_len == 924, "PGA boost after the 1.0 record's 924 bytes (%u)", (unsigned)old_len);
+        o.spec_sharp = 1; o.enc_full = 1; o.fcorr_hz = 1234; o.agc_mode = AGC_SLOW; o.pga_boost_off = 1;
+        memset(fram, 0xA5, sizeof fram);
+        memcpy(fram + SET_FRAM_ADDR + sizeof(hdr_t), &o, old_len);
+        hdr_t h = { SET_MAGIC, SET_VERSION, old_len, settings_crc32(&o, old_len) };
+        memcpy(fram + SET_FRAM_ADDR, &h, sizeof h);
+        settings_t l;
+        CHECK(settings_load(&l, rd) == SET_LOADED && l.pga_boost_off == 0 && l.spec_sharp == 1 && l.enc_full == 1 &&
+              l.fcorr_hz == 1234 && l.agc_mode == AGC_SLOW,
+              "1.0 record: boost on (%d), Sharp %d, detents %d, F corr %ld, AGC %d kept",
+              l.pga_boost_off, l.spec_sharp, l.enc_full, (long)l.fcorr_hz, l.agc_mode);
+        l.pga_boost_off = 1; CHECK(settings_save(&l, wr, rd), "save PGA boost off");
+        settings_t m; CHECK(settings_load(&m, rd) == SET_LOADED && m.pga_boost_off == 1, "PGA boost off round trip (%d)", m.pga_boost_off);
+        m.pga_boost_off = 6; settings_sanitize(&m); CHECK(m.pga_boost_off == 0, "sanitize: PGA boost 0 or 1 (6 -> %d)", m.pga_boost_off);
+        m.pga_boost_off = 1; settings_sanitize(&m); CHECK(m.pga_boost_off == 1, "sanitize: PGA boost off stays");
+        memset(fram, 0x00, sizeof fram);
+    }
     settings_t d; settings_defaults(&d); t = d; settings_sanitize(&t);
     CHECK(memcmp(&d, &t, sizeof d) == 0, "defaults survive sanitize");
     CHECK(d.wtf_auto_off == 0, "auto level on by default");
@@ -102,7 +125,7 @@ int main(void)
     CHECK(d.voice_comp == 0, "voice compressor: off by default (older records hold 0)");
     CHECK(d.enc_full == 0, "knob detents: Half cycle by default (older records hold 0)");
     CHECK(d.spec_sharp == 0, "Sharp spectrum: off by default (older records hold 0)");
-    CHECK(sizeof(settings_t) == 924, "spec_sharp fills a padding byte: the record stays 924 bytes (%u)", (unsigned)sizeof(settings_t));
+    CHECK(sizeof(settings_t) == 928, "pga_boost_off starts a new word: the record is 928 bytes (%u)", (unsigned)sizeof(settings_t));
 
     s.freq_hz = 14074000u; s.mode = DM_USB; settings_mem(&s, 3)->used = 1; settings_mem(&s, 3)->freq_hz = 7074000u;
     strcpy(s.mycall, "VK3TR");

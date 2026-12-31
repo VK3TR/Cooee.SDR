@@ -219,6 +219,7 @@ static const row_t R_RADIO[] = {
     ROW("LNA gain red.", T_ENUM, 1, lna_gr, 0, 2, 1, REVN, NULL, 0),    /* Auto: on 1.8-4.5 MHz */
     TOG("Mixer gain red.", mix_gr),
     ROW("Freq correction", T_INT, 4, fcorr_hz, -20000, 20000, 1, NULL, "ppm", 0),
+    ROW("PGA boost", T_ENUM, 1, pga_boost_off, 0, 1, 1, DCN, NULL, 0),  /* pga_boost_off 0 = on (+20 dB at the codec) */
 };
 static const row_t R_DISPLAY[] = {
     ROW("Brightness", T_INT, 1, bright_max, 1, 100, 1, NULL, "%", 0),   /* dims to 40 % of it (settings_dim_level) */

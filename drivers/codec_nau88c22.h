@@ -15,6 +15,11 @@ void codec_init(void);
 void codec_set_volume(uint8_t vol);
 /* IQ input PGA 0..63 (0x10 = 0 dB, 0 = -12 dB stock default) */
 void codec_set_iq_gain(uint8_t pga);
+/* The +20 dB boost after the IQ input PGA (R47/R48 bit 8, PGABST). On from reset
+ * (R47/R48 = 0x100; stock never writes them). Only bit 8 changes: the line and aux
+ * boost gains in the same registers stay at their reset value, 0 (not connected). */
+#define CODEC_PGA_BOOST_DB 20
+void codec_set_pga_boost(bool on);
 void codec_mute(bool on);
 /* Audio output (stock 0x08008ffc, manual 6.9). Stock leaves jack detection on
  * (R9 = 0x050) but writes the same output set for both jack states into R13

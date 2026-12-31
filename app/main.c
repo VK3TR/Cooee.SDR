@@ -424,7 +424,7 @@ static bool lna_on(const settings_t *s, uint32_t hz)
 static float front_gain_at(uint32_t hz)   /* as tuned to hz (a scan's step) */
 {
     return (float)eff_gain() - (lna_on(&s_set, hz) ? lna_gr_db(hz) : 0.0f) - (s_set.mix_gr ? 19.0f : 0.0f)
-           + (s_set.preamp ? 15.0f : 0.0f);
+           + (s_set.preamp ? 15.0f : 0.0f) - (s_set.pga_boost_off ? (float)CODEC_PGA_BOOST_DB : 0.0f);
 }
 static float front_gain_db(void) { return front_gain_at(s_set.freq_hz); }
 
@@ -2417,11 +2417,12 @@ static void apply_settings(void)
     if (s_hw_valid && CH(freq_hz))
         spec_auto_tuned(&s_spec, s_set.freq_hz, (uint32_t)(s_st.hz_per_col * (float)SPEC_W));
     if (s_hw_valid && (CH(zoom) || CH(att_db) || CH(preamp) || CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(ant_hiz) ||
-                       CH(decoder) || CH(mode)))
+                       CH(decoder) || CH(mode) || CH(pga_boost_off)))
         spec_auto_settle(&s_spec);
     if (tune_needed) retune();
     if (CH(att_db)) fe_set_attenuator_db(s_set.att_db);
     if (CH(preamp)) fe_preamp(s_set.preamp);
+    if (CH(pga_boost_off)) codec_set_pga_boost(!s_set.pga_boost_off);   /* at boot too: s_hw_valid is false */
     fe_set_antenna(s_set.ant_hiz, s_set.freq_hz);      /* HF board relay: pulses on change only (stock 0x0800e746) */
     if (CH(volume)) codec_set_volume(s_set.volume);
     if (CH(out)) codec_set_output((codec_out_t)s_set.out);
@@ -2448,7 +2449,7 @@ static void apply_settings(void)
     }
     if (CH(nr_on) || CH(nr_thresh) || CH(nr_type) || CH(anf_mode) || CH(man_gain) || CH(voice_comp) || CH(agc_mode) || CH(agc_lim) || CH(agc_gain) || CH(eq_type) || CH(sql_on) ||
         CH(sql_thresh) || CH(asql_on) || CH(nb_on) || CH(nb_thresh) || CH(nb_config) || CH(mode) || CH(bw_lo) || CH(bw_hi) ||
-        CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(preamp))
+        CH(rf_gain) || CH(lna_gr) || CH(mix_gr) || CH(preamp) || CH(pga_boost_off))
         apply_audio();
     else if (CH(freq_hz) && (lna_on(&s_set, s_set.freq_hz) != lna_on(&s_hw, s_hw.freq_hz) ||
              (lna_on(&s_set, s_set.freq_hz) && lna_gr_db(s_set.freq_hz) != lna_gr_db(s_hw.freq_hz))))
@@ -2890,6 +2891,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     case CMD_GAIN:  s_set.rf_gain = (uint8_t)ra; s_backoff_db = 0; break;
     case CMD_LNA:   s_set.lna_gr = (uint8_t)ra; break;
     case CMD_MIXER: s_set.mix_gr = ra != 0; break;
+    case CMD_PGABOOST: s_set.pga_boost_off = ra == 0; break;
     case CMD_ATT:   s_set.att_db = (uint8_t)ra; break;
     case CMD_TUNE:  s_set.freq_hz = (uint32_t)ra * 1000u; break;
     case CMD_CAT_FREQ: s_set.freq_hz = (uint32_t)ra; break;
@@ -3123,9 +3125,9 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
     apply_settings();
     if (rc == CMD_CAT_FREQ || rc == CMD_CAT_MODE || rc == CMD_CAT_AF) return;     /* CAT: no console echo */
     if (rc == CMD_TONE || rc == CMD_SPK || rc == CMD_CODEC || rc == CMD_DCCAL || rc == CMD_UTC || rc == CMD_PRESEL) rtt_printf("> ");
-    else rtt_printf("set: dial %lu Hz %s, IF gain %d dB%s, LNA/MIX1 GR %s, MIX/MIX2 GR %s, preamp %s, att %u dB\n> ",
+    else rtt_printf("set: dial %lu Hz %s, IF gain %d dB%s, LNA/MIX1 GR %s, MIX/MIX2 GR %s, preamp %s, att %u dB, PGA boost %s\n> ",
                     (unsigned long)s_set.freq_hz, ui_mode_name(s_set.mode), eff_gain(), rf_agc_on() ? " (AGC)" : "", s_set.lna_gr == 2 ? (lna_on(&s_set, s_set.freq_hz) ? "auto (on)" : "auto (off)") : s_set.lna_gr ? "on" : "off",
-                    s_set.mix_gr ? "on" : "off", s_set.preamp ? "on" : "off", s_set.att_db);
+                    s_set.mix_gr ? "on" : "off", s_set.preamp ? "on" : "off", s_set.att_db, s_set.pga_boost_off ? "off" : "on");
 }
 
 /* HARD > HW Status: fill the lines (once a second while on show) */

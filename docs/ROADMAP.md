@@ -11,6 +11,17 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## After 1.0
+- ✅ MENU > Radio > PGA boost (console `pgaboost on|off`): the codec's +20 dB I/Q boost
+  (NAU88C22 R47/R48 bit 8), on from reset as stock leaves it; off takes 20 dB off the level at
+  the ADC, and the S-meter, panorama and scan levels take it into account. Idea and first patch
+  by vladisslav2011 (PR #31, tested on a clone). A new field at the end of the settings record
+  (928 bytes): a 1.0 record loads with the boost on; 1.0 rejects the new record. On the radio
+  (2026-12-31, IF gain 12): 774 kHz AM, boost off: IQ peak -9 -> -29 dBFS, S-meter -63 dBm both
+  ways; a quiet 7.171 MHz: the noise floor -119 -> -116..-117 dBm with it off (the codec's own
+  noise shows), so it stays on by default. The setting survives a power cycle and a battery
+  disconnect.
+
 ## M1 — foundation (done)
 - ✅ Stock facts recovered: Fs 160 kHz, SAI/DMA, clocks, codec init, MSI001 tuning,
   band lines, LF preselector, attenuator (`docs/stock-1.10d-verified-findings.md`)

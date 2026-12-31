@@ -351,6 +351,13 @@ int main(void)
     ui_encoders(1, 0); ui_encoders(0, 1); CHECK(S.rf_gain == 31, "tuning knob: next row (RF gain) (%d)", S.rf_gain);
     ui_encoders(0, -1);
     ppm("menu2");
+    {   /* PGA boost (PR #31): the 8th Radio row, on one page with the others (8 fit, no More);
+         * pga_boost_off 0 = On, the codec's reset state */
+        CHECK(S.pga_boost_off == 0, "PGA boost on by default");
+        ROWT(7); CHECK(S.pga_boost_off == 1, "row 7: PGA boost Off (%d)", S.pga_boost_off);
+        ui_draw(); ppm("menu_pga");
+        ROWT(7); CHECK(S.pga_boost_off == 0, "and back On (%d)", S.pga_boost_off);
+    }
     {   /* Freq correction: knob acceleration, and a second tap opens the keypad (ppm) */
         int32_t f0 = S.fcorr_hz;
         ROWT(6); ui_encoders(0, 1); CHECK(S.fcorr_hz == f0 + 1, "Freq correction: a slow click is 0.01 ppm (%ld)", (long)S.fcorr_hz);

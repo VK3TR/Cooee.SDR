@@ -190,7 +190,7 @@ static void do_command(cmd_t c)
         break;
     case CMD_UNKNOWN: reply("unknown command, type help\n"); break;
     case CMD_BADARG:  reply("missing or out-of-range value, type help\n"); break;
-    case CMD_GAIN: case CMD_ATT: case CMD_LNA: case CMD_MIXER: case CMD_TUNE:
+    case CMD_GAIN: case CMD_ATT: case CMD_LNA: case CMD_MIXER: case CMD_PGABOOST: case CMD_TUNE:
     case CMD_TONE: case CMD_SPK: case CMD_CODEC: case CMD_OUT: case CMD_PREAMP: case CMD_MODE: case CMD_UTC: case CMD_PRESEL:
     case CMD_STATUS: case CMD_SAVE: case CMD_FRAM: case CMD_FRAMSCAN: case CMD_DEC: case CMD_MYCALL: case CMD_QTH: case CMD_MEM: case CMD_FLASHINFO: case CMD_NNBENCH: case CMD_NRBENCH: case CMD_HOPTEST: case CMD_IQSHAPE: case CMD_AR: case CMD_EMI: case CMD_HANGTEST: case CMD_DCCAL: case CMD_MON: case CMD_SCAN: case CMD_HEAP:
         if (!enqueue(c, s_cmd.arg, s_cmd.arg2)) { reply("busy, try again\n"); break; }

@@ -30,7 +30,7 @@ uint32_t cring_take_dropped(cring_t *r);
 typedef enum {
     CMD_NONE, CMD_EMPTY, CMD_HELP, CMD_VERSION, CMD_DFU, CMD_UNKNOWN, CMD_BADARG,
     /* radio settings, applied by the main loop; value in cline_t.arg */
-    CMD_GAIN, CMD_ATT, CMD_LNA, CMD_MIXER, CMD_TUNE,
+    CMD_GAIN, CMD_ATT, CMD_LNA, CMD_MIXER, CMD_PGABOOST, CMD_TUNE,
     CMD_TONE, CMD_SPK, CMD_CODEC, CMD_OUT, CMD_PREAMP, CMD_MODE, CMD_UTC, CMD_PRESEL,
     CMD_STATUS, CMD_SAVE, CMD_FRAM, CMD_FRAMSCAN, CMD_DEC, CMD_USBAUDIO, CMD_MYCALL, CMD_QTH,
     CMD_MEM,                                    /* arg = N (1..50) | (mode + 1) << 8 (0: clear), arg2 = Hz */

@@ -212,6 +212,12 @@ typedef struct {
      * wide span. 1 = on, nearer the stock 1.10d look: no softening, a 1 px trace, harder colours
      * (values from ulcaf, issue #29). Fills the record's last padding byte: still 924 bytes. */
     uint8_t  spec_sharp;
+    /* MENU > Radio > PGA boost: 0 = on (the default; older records hold 0 here), 1 = off.
+     * The codec's +20 dB boost after the I/Q input PGA (NAU88C22 R47/R48 bit 8). It is on
+     * from reset, and stock and earlier Cooee builds leave it so; off lowers the level at
+     * the ADC by 20 dB, so strong signals overload it later (idea and patch from
+     * vladisslav2011, PR #31). Starts a new word: the record grows to 928 bytes. */
+    uint8_t  pga_boost_off;
 } settings_t;
 #define SET_NTHEMES 5                  /* = UI_NTHEMES (ui/theme.h) */
 enum { STN_HEARD = 0, STN_OFF, STN_ALL };

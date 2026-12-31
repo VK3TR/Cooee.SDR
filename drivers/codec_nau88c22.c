@@ -54,6 +54,12 @@ void codec_set_iq_gain(uint8_t pga)
     codec_write(45, v); codec_write(46, v);
 }
 
+void codec_set_pga_boost(bool on)
+{
+    uint16_t v = on ? 0x100u : 0x000u;                     /* reset value 0x100 (Linux nau8822.c) */
+    codec_write(47, v); codec_write(48, v);
+}
+
 void codec_mute(bool on) { codec_write(10, on ? 0x040 : 0x000); }
 
 void codec_set_output(codec_out_t out)
