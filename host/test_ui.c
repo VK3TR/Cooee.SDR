@@ -350,6 +350,18 @@ int main(void)
             memset(&m, 0, sizeof m);
             m.type = 1; m.mmsi = 503000241; m.channel = 'B';
             CHECK(ac_update(&m, ST.now_ms) == NULL, "AIS chart: nothing stored while the table is closed");
+            {   /* the land bitmap belongs to the table: made once, kept, gone with ac_close (before the next
+                 * decoder takes its memory), none while closed, made fresh after a new open */
+                bool f1 = false, f2 = true, f3 = true, f4 = false;
+                CHECK(ac_open(), "AIS chart: open");
+                uint8_t *a1 = ac_land_bits(8448, &f1), *a2 = ac_land_bits(8448, &f2);
+                ac_close();
+                uint8_t *a3 = ac_land_bits(8448, &f3);
+                ac_open();
+                uint8_t *a4 = ac_land_bits(8448, &f4);
+                CHECK(a1 && f1 && a2 == a1 && !f2 && !a3 && !f3 && a4 && f4, "AIS chart: the land bitmap is freed with the table (%d %d %d %d)", f1, f2, a3 != NULL, f4);
+                ac_close();
+            }
             CHECK(ac_open() && ac_count() == 0, "AIS chart: the table opens empty");
             double hl, ho; geo_locator_to_latlon("QF22lb", &hl, &ho);
             m.have_pos = 1; m.lat = hl - 0.2; m.lon = ho + 0.1; m.sog_kn = 12.0f; m.cog = 90.0f; m.heading = 92; m.nav_status = 0; m.snr_db = 20.0f;

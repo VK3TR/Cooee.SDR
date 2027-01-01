@@ -3106,11 +3106,10 @@ static bool ac_home(double *lat, double *lon) { return S->qth[0] && geo_locator_
 #define AC_LAND_STRIDE ((AC_D + 8) / 8)
 static const uint8_t *s_coast;                   /* the file, or NULL */
 static int8_t s_coast_ok = -1;                   /* it checks: -1 not yet looked */
-static uint8_t *s_land;
 static char s_land_for[8];                       /* the locator it was made for */
 static bool s_land_log;                          /* and the scale */
 void ui_coast_attach(const uint8_t *file) { s_coast = file; s_coast_ok = -1; s_land_for[0] = 0; wm_set_coast(NULL); }
-static void ac_land_free(void) { free(s_land); s_land = NULL; s_land_for[0] = 0; }
+static void ac_land_free(void) { s_land_for[0] = 0; }   /* the bitmap itself goes with the table (ac_close) */
 static bool ac_coast(void)
 {
     if (s_coast && s_coast_ok < 0) s_coast_ok = coast_check(s_coast, 0x100000u, NULL) ? 1 : 0;
@@ -3120,13 +3119,15 @@ static const uint8_t *coast_file(void) { return ac_coast() ? s_coast : NULL; }
 static const uint8_t *ac_land(double hl, double ho)
 {
     if (!ac_coast()) return NULL;
-    if (s_land && !strncmp(s_land_for, S->qth, sizeof s_land_for) && s_land_log == ac_log()) return s_land;
-    if (!s_land && !(s_land = malloc((size_t)AC_D * AC_LAND_STRIDE))) return NULL;
-    const coast_view_t v = { hl, ho, AC_D, AC_LAND_STRIDE, AC_D / 2 + 0.5f, AC_D / 2.0f - 1.0f, AC_EDGE_KM, ac_log() ? 1.0f : 0.0f, s_land };
+    bool fresh;
+    uint8_t *land = ac_land_bits((size_t)AC_D * AC_LAND_STRIDE, &fresh);
+    if (!land) return NULL;
+    if (!fresh && !strncmp(s_land_for, S->qth, sizeof s_land_for) && s_land_log == ac_log()) return land;
+    const coast_view_t v = { hl, ho, AC_D, AC_LAND_STRIDE, AC_D / 2 + 0.5f, AC_D / 2.0f - 1.0f, AC_EDGE_KM, ac_log() ? 1.0f : 0.0f, land };
     coast_render(s_coast, &v);                   /* ac_range: log10(1 + km), or linear */
     snprintf(s_land_for, sizeof s_land_for, "%.7s", S->qth);
     s_land_log = ac_log();
-    return s_land;
+    return land;
 }
 
 /* a sender's place on the chart (pixels from the chart's top-left); false if not shown */

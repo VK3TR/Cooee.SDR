@@ -15,7 +15,22 @@ bool ac_open(void)
     if (!s_ship) { s_ship = calloc(AC_MAX, sizeof *s_ship); s_n = 0; s_gen++; }
     return s_ship != NULL;
 }
-void ac_close(void) { free(s_ship); s_ship = NULL; s_n = 0; s_gen++; }
+/* the chart's land bitmap (ui.c draws it): owned here so that it goes with the table when AIS stops,
+ * before the next decoder takes its memory (FT8 needs ~328 KB in one piece; a land block left low
+ * in the heap by a chart drawn before the switch left it 4 KB short, radio 2027-01-01) */
+static uint8_t *s_land;
+static size_t s_land_n;
+uint8_t *ac_land_bits(size_t n, bool *fresh)
+{
+    *fresh = false;
+    if (!s_ship || !n) return NULL;                    /* only while the table is open */
+    if (s_land && s_land_n == n) return s_land;
+    free(s_land);
+    s_land = malloc(n); s_land_n = s_land ? n : 0;
+    *fresh = s_land != NULL;
+    return s_land;
+}
+void ac_close(void) { free(s_ship); s_ship = NULL; s_n = 0; s_gen++; free(s_land); s_land = NULL; s_land_n = 0; }
 bool ac_is_open(void) { return s_ship != NULL; }
 int  ac_count(void) { return s_n; }
 const ac_ship_t *ac_at(int i) { return s_ship && i >= 0 && i < s_n ? &s_ship[i] : NULL; }

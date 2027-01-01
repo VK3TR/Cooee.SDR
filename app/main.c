@@ -2241,6 +2241,8 @@ static void start_decoder(int dec)
 {
     ui_geo_clear();                                  /* a balloon's QR code belongs to its decoder */
     dec_quiesce();                                   /* the decode task lets go of the FT8/WSPR buffers */
+    ui_spot_store(false);                            /* the map's spot store (17 KB) too: after a failed FT8 start the UI
+                                                      * opened it low in the heap, and a retry found no room again */
     iq_lock();                                       /* ... and the stream task of the I/Q decoders' */
     dfr_free();                                      /* their last results first (on_ais needs its names) */
     ftx_rx_stop();

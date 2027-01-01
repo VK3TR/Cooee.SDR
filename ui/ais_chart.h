@@ -17,6 +17,7 @@
 
 #include "ais_rx.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define AC_MAX       64                   /* senders kept (~7.7 KB of heap) */
@@ -54,6 +55,9 @@ int  ac_count(void);
 const ac_ship_t *ac_at(int i);            /* 0 .. ac_count() - 1 */
 uint32_t ac_gen(void);                    /* changes with every update and on open / close */
 
+/* the chart's land bitmap, n bytes (heap, only while the table is open; ac_close frees it):
+ * *fresh when it was just allocated (its bits are not drawn yet) */
+uint8_t *ac_land_bits(size_t n, bool *fresh);
 float ac_range(float km);                 /* 0 (centre) .. 1 (edge) on the chart's scale */
 void  ac_set_log(bool on);                /* the scale: log (the default) or linear, both to AC_EDGE_KM */
 bool  ac_log(void);
