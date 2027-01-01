@@ -3,6 +3,7 @@
 #include "world_map.h"
 #include "gfx.h"
 #include "geo.h"
+#include "coast.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -572,12 +573,47 @@ static bool land_at(float lat, float lon)
 
 typedef struct { int w, h; float cx, cy, R; } az_t;
 
+/* The log scale (a long press switches): radius R log10(1 + km / AZL_SCALE_KM) / log10(1 + 20 015 /
+ * AZL_SCALE_KM): 100 km at 0.13 R, 1000 km at 0.45, 5000 km at 0.74, 10 000 km at 0.87. Bearings
+ * are as on the linear map, so a path is still a straight line from home. Its land comes from the
+ * coastline file when there is one (ui/coast.c, in slices: wm_work), else from the 1 degree grid. */
+#define AZL_SCALE_KM 100.0f
+#define AZ_EDGE_KM   ((float)M_PI * EARTH_KM)       /* the antipode, on the rim */
+#define AZ_JOB_PTS   20000u                           /* coastline points a slice: the world in ~17 */
+static bool s_az_log;
+static const uint8_t *s_coast_f;                      /* a checked coastline file, or NULL */
+typedef struct { float lat, lon; int w, h; bool log; const uint8_t *coast; bool ok; } disc_key_t;
+static coast_job_t s_job;
+static bool s_job_on;
+static disc_key_t s_job_for;
+static float az_rad(const az_t *a, float c)           /* angular distance (rad) -> pixels from the centre */
+{
+    if (!s_az_log) return a->R * c / (float)M_PI;
+    return a->R * log10f(1.0f + c * EARTH_KM / AZL_SCALE_KM) / log10f(1.0f + AZ_EDGE_KM / AZL_SCALE_KM);
+}
+static float az_ang(const az_t *a, float r)           /* pixels from the centre -> angular distance */
+{
+    const float t = r / a->R;
+    if (!s_az_log) return t * (float)M_PI;
+    return AZL_SCALE_KM * (powf(10.0f, t * log10f(1.0f + AZ_EDGE_KM / AZL_SCALE_KM)) - 1.0f) / EARTH_KM;
+}
+static float az_km_px(const az_t *a, float km) { return az_rad(a, km / EARTH_KM); }
+
 /* The disc's land, one bit a pixel of its bounding square, for the home and size it
  * was made for: the per-pixel inverse projection (~180 ms on the radio) runs once, a
  * redraw only reads bits. D2 SRAM (D3 is full). */
 #define AZ_DMAX WM_AZ_MAX
 __attribute__((section(".d2_ram"))) static uint8_t s_disc[AZ_DMAX * ((AZ_DMAX + 7) / 8)];
-static struct { float lat, lon; int w, h; bool ok; } s_disc_for;
+static disc_key_t s_disc_for;
+static disc_key_t disc_key(int w, int h)
+{
+    disc_key_t k = { s_home_lat, s_home_lon, w, h, s_az_log, s_az_log ? s_coast_f : NULL, true };
+    return k;
+}
+static bool disc_same(const disc_key_t *a, const disc_key_t *b)
+{
+    return a->ok && b->ok && a->lat == b->lat && a->lon == b->lon && a->w == b->w && a->h == b->h && a->log == b->log && a->coast == b->coast;
+}
 static az_t az_view(int w, int h)
 {
     az_t a = { w, h, 0, 0, 0 };                          /* no strip: the panel beside it says */
@@ -593,7 +629,7 @@ static bool az_proj(const az_t *a, float lat, float lon, float *x, float *y)
     cc = cc > 1 ? 1 : cc < -1 ? -1 : cc;
     const float c = acosf(cc);
     const float th = atan2f(sinf(dl) * cosf(p), cosf(p0) * sinf(p) - sinf(p0) * cosf(p) * cosf(dl));
-    const float r = a->R * c / (float)M_PI;
+    const float r = az_rad(a, c);
     *x = a->cx + r * sinf(th); *y = a->cy - r * cosf(th);
     return c < (float)M_PI - 1e-4f;
 }
@@ -606,6 +642,17 @@ bool wm_az_project(double lat, double lon, int w, int h, int *x, int *y)
     return true;
 }
 void wm_set_azimuth(bool on) { s_az = on; if (!on) s_az_sel[0] = 0; }
+void wm_set_az_log(bool on) { s_az_log = on; }
+bool wm_az_log(void) { return s_az_log; }
+bool wm_set_coast(const uint8_t *f) { const bool ch = f != s_coast_f; s_coast_f = f; return ch; }
+bool wm_az_busy(void) { return s_job_on; }
+bool wm_work(void)
+{
+    if (!s_job_on || !coast_step(&s_job, AZ_JOB_PTS)) return false;
+    s_job_on = false;
+    s_disc_for = s_job_for;
+    return true;
+}
 bool wm_azimuth(void) { return s_az; }
 const char *wm_selected(void) { return s_az ? s_az_sel : ""; }
 bool wm_home_ok(void) { return s_home_ok; }
@@ -639,7 +686,7 @@ static void build_disc(const az_t *a, int w, int h)
             if (r > a->R) continue;
             bool land;
             if (r > 0.01f) {
-                const float cang = r / a->R * (float)M_PI, sc = sinf(cang), cc = cosf(cang);
+                const float cang = az_ang(a, r), sc = sinf(cang), cc = cosf(cang);
                 const float st = dx / r, ct = -dy / r;                        /* bearing: north up */
                 float z = sp0 * cc + cp0 * sc * ct;
                 z = z > 1 ? 1 : z < -1 ? -1 : z;
@@ -648,7 +695,17 @@ static void build_disc(const az_t *a, int w, int h)
             if (land) s_disc[j * stride + (i >> 3)] |= (uint8_t)(1u << (i & 7));
         }
     }
-    s_disc_for.lat = s_home_lat; s_disc_for.lon = s_home_lon; s_disc_for.w = w; s_disc_for.h = h; s_disc_for.ok = true;
+    s_disc_for = disc_key(w, h);
+}
+/* the log map's land from the coastline file, in slices (wm_work); the map has no land until it ends */
+static void start_job(const az_t *a, int w, int h)
+{
+    const int x0 = (int)floorf(a->cx - a->R), y0 = (int)floorf(a->cy - a->R);
+    (void)y0;
+    const coast_view_t v = { s_home_lat, s_home_lon, AZ_DMAX, (AZ_DMAX + 7) / 8, a->cx - (float)x0, a->R, AZ_EDGE_KM, AZL_SCALE_KM, s_disc };
+    s_disc_for.ok = false;                                           /* the bits are being made again */
+    s_job_for = disc_key(w, h);
+    s_job_on = coast_begin(&s_job, s_coast_f, &v);
 }
 
 static void render_az(int w, int h)
@@ -664,14 +721,19 @@ static void render_az(int w, int h)
         }
         return;
     }
-    if (!s_disc_for.ok || s_disc_for.lat != s_home_lat || s_disc_for.lon != s_home_lon || s_disc_for.w != w || s_disc_for.h != h)
-        build_disc(&a, w, h);
-    const int x0 = (int)floorf(a.cx - a.R), y0 = (int)floorf(a.cy - a.R), stride = (AZ_DMAX + 7) / 8;
-    const float ring_px = a.R * AZ_RING_KM / ((float)M_PI * EARTH_KM);
-    float ring2[8][2]; int nring = 0;                                /* (r - 0.5)^2, (r + 0.5)^2 per ring */
-    for (int k = 1; k * ring_px < a.R - 0.5f && nring < 8; ++k, ++nring) {
-        ring2[nring][0] = (k * ring_px - 0.5f) * (k * ring_px - 0.5f); ring2[nring][1] = (k * ring_px + 0.5f) * (k * ring_px + 0.5f);
+    const disc_key_t want = disc_key(w, h);
+    if (!disc_same(&s_disc_for, &want)) {
+        if (want.coast) { if (!s_job_on || !disc_same(&s_job_for, &want)) start_job(&a, w, h); }
+        else { s_job_on = false; build_disc(&a, w, h); }
     }
+    const bool land_ok = disc_same(&s_disc_for, &want);
+    const int x0 = (int)floorf(a.cx - a.R), y0 = (int)floorf(a.cy - a.R), stride = (AZ_DMAX + 7) / 8;
+    /* range rings: every 5000 km, or at 100, 1000 and 10 000 km on the log scale */
+    float ring_r[8]; int ring_km[8], nring = 0;
+    if (s_az_log) { for (int km = 100; km <= 10000; km *= 10) { ring_km[nring] = km; ring_r[nring++] = az_km_px(&a, (float)km); } }
+    else for (int k = 1; az_km_px(&a, k * AZ_RING_KM) < a.R - 0.5f && nring < 8; ++k) { ring_km[nring] = k * (int)AZ_RING_KM; ring_r[nring++] = az_km_px(&a, k * AZ_RING_KM); }
+    float ring2[8][2];                                               /* (r - 0.5)^2, (r + 0.5)^2 per ring */
+    for (int k = 0; k < nring; ++k) { ring2[k][0] = (ring_r[k] - 0.5f) * (ring_r[k] - 0.5f); ring2[k][1] = (ring_r[k] + 0.5f) * (ring_r[k] + 0.5f); }
     const float rim0 = (a.R - 0.5f) * (a.R - 0.5f), rim1 = (a.R + 0.5f) * (a.R + 0.5f);
     static const float SPOKE[6][2] = { {0, 1}, {0.5f, 0.8660254f}, {0.8660254f, 0.5f}, {1, 0}, {0.8660254f, -0.5f}, {0.5f, -0.8660254f} };
     for (int y = s_y0; y < s_y0 + s_rows && y < a.h; ++y) {
@@ -682,7 +744,7 @@ static void render_az(int w, int h)
             if (r2 > rim1) continue;
             if (r2 > rim0) { rp[x] = WMC_RING; continue; }                  /* the rim: the antipode */
             const int i = x - x0, j = y - y0;
-            uint8_t c = i >= 0 && j >= 0 && i < AZ_DMAX && j < AZ_DMAX && (s_disc[j * stride + (i >> 3)] >> (i & 7) & 1) ? WMC_LAND : WMC_SEA;
+            uint8_t c = land_ok && i >= 0 && j >= 0 && i < AZ_DMAX && j < AZ_DMAX && (s_disc[j * stride + (i >> 3)] >> (i & 7) & 1) ? WMC_LAND : WMC_SEA;
             for (int k = 0; k < nring; ++k)                                  /* range rings */
                 if (r2 > ring2[k][0] && r2 < ring2[k][1]) { c = WMC_RING; break; }
             for (int k = 0; k < 6; ++k)                                       /* bearing lines */
@@ -695,10 +757,14 @@ static void render_az(int w, int h)
     text(&v, (int)(a.cx + a.R) - 9, (int)a.cy + 2, "E", WMC_TEXT, false);
     text(&v, (int)a.cx + 3, (int)(a.cy + a.R) - TEXT_H - 2, "S", WMC_TEXT, false);
     text(&v, (int)(a.cx - a.R) + 3, (int)a.cy + 2, "W", WMC_TEXT, false);
-    for (int k = 1; k * ring_px < a.R - 4; ++k) {
-        char b[16]; snprintf(b, sizeof b, "%dk", k * (int)(AZ_RING_KM / 1000));
-        text(&v, (int)(a.cx + k * ring_px * 0.7071f) + 2, (int)(a.cy - k * ring_px * 0.7071f) + 1, b, WMC_TEXT, false);
+    for (int k = 0; k < nring; ++k) {
+        if (ring_r[k] >= a.R - 4) continue;
+        char b[16];
+        if (ring_km[k] >= 1000) snprintf(b, sizeof b, "%dk", ring_km[k] / 1000); else snprintf(b, sizeof b, "%d", ring_km[k]);
+        text(&v, (int)(a.cx + ring_r[k] * 0.7071f) + 2, (int)(a.cy - ring_r[k] * 0.7071f) + 1, b, WMC_TEXT, false);
     }
+    text(&v, 2, 2, s_az_log ? "log" : "lin", WMC_DIM, false);                 /* the scale (a long press switches) */
+    if (!land_ok) text(&v, 2, a.h - TEXT_H - 2, "land...", WMC_DIM, false);
     /* paths: straight from home; then the dots, the newest on top; the selection last */
     float x, y;
     for (int k = s_nshow - 1; k >= 0; --k) {
@@ -738,14 +804,22 @@ static void zoom_field(void)
 
 void wm_tap(int x, int y, int w, int h)
 {
-    if (s_az) {                                       /* the nearest drawn spot within 10 px */
-        az_t a = az_view(w, h);
-        int best = -1; float bd = 100.0f;
+    if (s_az) {                                       /* the nearest drawn spot within 10 px; a tap again on */
+        az_t a = az_view(w, h);                       /* the selection: the next one within reach, in turn */
+        int best = -1, cur = -1; float bd = 100.0f;
         for (int k = 0; s_home_ok && k < s_nshow; ++k) {
             float sx, sy;
             if (!az_proj(&a, s_vis[k].lat, s_vis[k].lon, &sx, &sy)) continue;
-            float d = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+            const float d = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+            if (d < 100.0f && s_az_sel[0] && !strcmp(s_vis[k].call, s_az_sel)) cur = k;
             if (d < bd) { bd = d; best = k; }
+        }
+        if (cur >= 0) {                               /* the next spot within reach after the selection (newest first), wrapping */
+            for (int n = 1; n < s_nshow; ++n) {
+                const int k = (cur + n) % s_nshow;
+                float sx, sy;
+                if (az_proj(&a, s_vis[k].lat, s_vis[k].lon, &sx, &sy) && (sx - x) * (sx - x) + (sy - y) * (sy - y) < 100.0f) { best = k; break; }
+            }
         }
         if (best >= 0) snprintf(s_az_sel, sizeof s_az_sel, "%s", s_vis[best].call); else s_az_sel[0] = 0;
         return;

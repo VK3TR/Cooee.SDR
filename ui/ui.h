@@ -167,6 +167,7 @@ bool ui_touch_chip_on(bool screen_off);
 /* WFM: the receiver's RDS decoder, for the RDS view (read only, kept); NULL: no RDS switch */
 void ui_rds_attach(const rds_t *r);
 bool ui_in_menu(void);
+uint32_t ui_ais_selected(void);               /* the AIS chart's selected MMSI, 0 none (for tests) */
 /* a tap hit a button since the last call (for the HARD > Haptic feedback) */
 bool ui_take_haptic(void);
 #endif

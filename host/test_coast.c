@@ -4,7 +4,8 @@
  * edge, a ring far away; the land bits are checked where each must and must not be. Then the file
  * checks: a good file, a flipped byte, a bad magic, a length past the room. Also a file made by
  * tools/coast.py itself (a square, as bytes below) to hold the two to one format.
- * usage: test_coast   |   test_coast FILE LAT LON out.ppm   (a real file: the chart's land drawn) */
+ * usage: test_coast   |   test_coast FILE LAT LON out.ppm [EDGE_KM SCALE_KM]   (a real file: the land drawn;
+ * scale 0 linear; the whole Earth: edge 20015) */
 #include "coast.h"
 #include <math.h>
 #include <stdio.h>
@@ -19,6 +20,13 @@ static int fails;
 #define R (D / 2.0f - 1.0f)
 static uint8_t bits[D * STRIDE];
 static int land(int x, int y) { return bits[y * STRIDE + (x >> 3)] >> (x & 7) & 1; }
+
+/* the land of a chart D square around (lat, lon): the AIS chart's geometry (centre 128.5) */
+static int render(const uint8_t *f, double lat, double lon, float edge_km, float scale_km)
+{
+    const coast_view_t v = { lat, lon, D, STRIDE, D / 2 + 0.5f, R, edge_km, scale_km, bits };
+    return coast_render(f, &v);
+}
 
 /* ---- a file in tools/coast.py's format */
 static uint8_t file[1 << 16];
@@ -106,14 +114,14 @@ static int ppm_out(const char *path)
 
 int main(int argc, char **argv)
 {
-    if (argc == 5) {                                            /* a real file: draw the land */
+    if (argc == 5 || argc == 7) {                               /* a real file: draw the land (edge km, scale km) */
         FILE *f = fopen(argv[1], "rb");
         if (!f) { perror(argv[1]); return 1; }
         static uint8_t big[1 << 20];
         const size_t n = fread(big, 1, sizeof big, f); fclose(f);
         coast_info_t in;
         if (!coast_check(big, (uint32_t)n, &in)) { printf("%s: does not check\n", argv[1]); return 1; }
-        const int used = coast_render(big, atof(argv[2]), atof(argv[3]), D, R, 100.0f, bits, STRIDE);
+        const int used = render(big, atof(argv[2]), atof(argv[3]), argc == 7 ? (float)atof(argv[5]) : 100.0f, argc == 7 ? (float)atof(argv[6]) : 1.0f);
         printf("%s: %u rings, %u points (%s); %d rings near\n", argv[1], in.rings, in.points, in.source, used);
         return ppm_out(argv[4]);
     }
@@ -126,7 +134,7 @@ int main(int argc, char **argv)
     build(rs, 1);
     coast_info_t in;
     CHECK(coast_check(file, sizeof file, &in) && in.rings == 1 && in.units == 1000, "a good file checks");
-    int used = coast_render(file, hl, ho, D, R, 100.0f, bits, STRIDE);
+    int used = render(file, hl, ho, 100.0f, 1.0f);
     CHECK(used == 1, "the island's ring is used (%d)", used);
     at(30, 0, &x, &y);  CHECK(land(x, y), "island: land at its middle, 30 km east (%d, %d)", x, y);
     at(30, 7, &x, &y);  CHECK(land(x, y), "island: land 7 km north of its middle");
@@ -141,7 +149,7 @@ int main(int argc, char **argv)
     rs[2] = square(48.0, 2.0, 50.0);
     rs[3] = square(hl + 100.0 / 111.195, ho, 10.0);
     build(rs, 4);
-    used = coast_render(file, hl, ho, D, R, 100.0f, bits, STRIDE);
+    used = render(file, hl, ho, 100.0f, 1.0f);
     CHECK(used == 3, "the continent, the lake and the ring across the rim used, not Europe (%d)", used);
     at(0, 0, &x, &y);    CHECK(!land(x, y), "lake: water at home");
     at(1.2, 0, &x, &y);  CHECK(!land(x, y), "lake: water 1.2 km east");
@@ -156,6 +164,46 @@ int main(int argc, char **argv)
     /* the lake's shore: 2 km on the log scale, about 0.24 of the radius */
     at(2.0, 0, &x, &y);
     CHECK(x > D / 2 + 25 && x < D / 2 + 37, "lake: the east shore at ~%.0f px from the centre (%d)", R * log10(3.0) / log10(101.0), x - D / 2);
+
+    /* the linear scale: the island 30 km east (20 km across) at 0.3 of the radius */
+    rs[0] = square(hl, ho + 30.0 / (111.195 * cos(hl * M_PI / 180.0)), 10.0);
+    build(rs, 1);
+    render(file, hl, ho, 100.0f, 0.0f);
+    CHECK(land(D / 2 + (int)(R * 0.30f), D / 2) && land(D / 2 + (int)(R * 0.22f), D / 2) && !land(D / 2 + (int)(R * 0.42f), D / 2) &&
+          !land(D / 2 + (int)(R * 0.15f), D / 2), "linear: the island from 0.2 to 0.4 of the radius");
+
+    /* the whole Earth (edge 20 015 km, log scale 100 km): home at 0N 10W. A ring 2000 km across around
+     * the antipode (0N 170E) is drawn around the centre; its inside is the rim, not the middle. */
+    {
+        const double ah = 0.0, ao = -10.0;
+        rs[0] = square(0.0, 170.0, 1000.0);
+        build(rs, 1);
+        render(file, ah, ao, 20015.0f, 0.0f);                       /* linear: the ring's inside from 0.95 R out */
+        CHECK(!land(D / 2, D / 2) && !land(D / 2 + (int)(R * 0.5f), D / 2) && !land(D / 2 + (int)(R * 0.9f), D / 2),
+              "antipode: the middle and 0.9 R are sea");
+        CHECK(land(D / 2 + (int)(R * 0.97f), D / 2) && land(D / 2, D / 2 - (int)(R * 0.97f)) && land(D / 2 - (int)(R * 0.97f) - 1, D / 2),
+              "antipode: land all round at 0.97 R");
+        /* a continent 6000 km across around home: land in the middle, sea far out */
+        rs[0] = square(ah, ao, 3000.0);
+        build(rs, 1);
+        render(file, ah, ao, 20015.0f, 100.0f);
+        const float r2000 = R * log10f(1 + 2000.0f / 100) / log10f(1 + 20015.0f / 100), r5000 = R * log10f(1 + 5000.0f / 100) / log10f(1 + 20015.0f / 100);
+        CHECK(land(D / 2, D / 2) && land(D / 2 + (int)r2000, D / 2) && !land(D / 2 + (int)r5000, D / 2) && !land(D / 2 + (int)(R * 0.97f), D / 2),
+              "world, log: a continent around home is land to its shore (3000 km), sea beyond");
+        /* in slices: the same bits */
+        static uint8_t once[D * STRIDE];
+        rs[1] = square(0.0, 170.0, 1000.0);
+        rs[2] = square(40.0, 100.0, 800.0);
+        build(rs, 3);
+        render(file, ah, ao, 20015.0f, 100.0f);
+        memcpy(once, bits, sizeof once);
+        const coast_view_t v = { ah, ao, D, STRIDE, D / 2 + 0.5f, R, 20015.0f, 100.0f, bits };
+        coast_job_t j;
+        int steps = 0;
+        CHECK(coast_begin(&j, file, &v), "slices: begin");
+        while (!coast_step(&j, 7) && steps < 1000) steps++;
+        CHECK(steps > 5 && !memcmp(once, bits, sizeof once) && j.used == 3, "slices of 7 points: the same land as at once (%d slices)", steps);
+    }
 
     /* file checks */
     build(rs, 1);
@@ -173,7 +221,7 @@ int main(int argc, char **argv)
     /* the Python tool's own output: same format */
     CHECK(coast_check(PY_FILE, sizeof PY_FILE, &in) && in.rings == 1 && !strcmp(in.source, "py"),
           "a file from tools/coast.py checks (%u rings, '%s')", in.rings, in.source);
-    used = coast_render(PY_FILE, -38.0, 145.0, D, R, 100.0f, bits, STRIDE);
+    used = render(PY_FILE, -38.0, 145.0, 100.0f, 1.0f);
     at(0, 0, &x, &y); CHECK(used == 1 && land(x, y), "tools/coast.py square: land at its middle");
     at(0, 20, &x, &y); CHECK(!land(x, y), "tools/coast.py square: sea 20 km north (its edge at ~11 km)");
 

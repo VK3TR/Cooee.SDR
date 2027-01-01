@@ -11,6 +11,22 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Since 1.0.4 (not released)
+- 🔶 Log scale on the azimuth map (issue #43: spots near home could not be picked). A long
+  press on the map switches linear <-> log: radius log10(1 + km / 100) / log10(1 + 20 015 / 100)
+  (100 km at 0.13 R, 1000 km at 0.45, 10 000 km at 0.87), rings at 100, 1000 and 10 000 km,
+  bearings as before. Its land: the coastline file (ui/coast.c, the whole Earth in slices of
+  20 000 points from the main loop, wm_work; 17 ms on the host), else the 1 degree grid. A ring
+  around the antipode but not home flips every row (even-odd would fill its outside); checked
+  against a 0.1 degree raster of Natural Earth for Melbourne, England, New Zealand and Spain
+  (antipode on land): 0.6-2.1 % of pixels differ, all along coasts. The header's SCOPE / MAP
+  goes back to the scope (a long press did). Host-tested (test_coast, test_ui); not yet on the radio.
+- 🔶 AIS chart: a long press switches log <-> linear (radius km / 100, a ring at 50 km), both
+  to 100 km; the land drawn for each. SCOPE in the title line goes back (a long press did).
+  Host-tested (test_ui); not yet on the radio.
+- 🔶 A tap again on the selected spot (azimuth map) or mark (AIS chart) selects the next one within
+  reach (10 px, 14 px), in turn, so spots in one place can all be read. Host-tested.
+
 ## Release 1.0.4 (2027-01-01)
 - Tagged `v1.0.4`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ AIS byte order fixed. Up to 1.0.3 the decoder reversed the bits of every payload byte a
@@ -29,7 +45,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   station a square, an aid to navigation a diamond; class A in the spot colour, class B in the
   text colour, dim after 10 min unheard, gone after 30. A tap on a mark shows its data at the
   right (name, MMSI, class, ship type, distance and bearing, status, speed, course, heading,
-  call sign, destination, size, draught, when heard). SCOPE, or a long press on the chart, goes
+  call sign, destination, size, draught, when heard). SCOPE, or a long press on the chart (up to
+  1.0.4; since then it switches the scale), goes
   back. The senders' table (ui/ais_chart.c, 64 senders, ~7.7 KB of heap while AIS runs) replaces
   the 48-entry names table. Host-tested (host/test_ui.c, ui_ais_chart.ppm). On the radio
   (2027-01-01): 29 of 30 senders heard on the chart, after a power cycle as well.

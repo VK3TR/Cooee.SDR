@@ -67,9 +67,17 @@ bool wm_expire(int64_t now_ms);
  * path from home is a straight line from the centre, so each spot's line shows its
  * beam heading. A tap selects the nearest spot (wm_sel_info: its call, locator, SNR,
  * distance and bearing, for a panel beside the map); a tap away from the spots clears
- * it. No strip: the map fills w x h (up to WM_AZ_MAX). Needs a home locator. */
+ * it; a tap again on the selection selects the next spot within reach, in turn (close spots).
+ * No strip: the map fills w x h (up to WM_AZ_MAX). Needs a home locator.
+ * Log scale (wm_set_az_log): radius log10(1 + km / 100) / log10(1 + 20 015 / 100), rings at 100,
+ * 1000 and 10 000 km, land from the coastline file (wm_set_coast) if there is one. */
 void wm_set_azimuth(bool on);
 bool wm_azimuth(void);
+void wm_set_az_log(bool on);
+bool wm_az_log(void);
+bool wm_set_coast(const uint8_t *file);        /* a checked coastline file (ui/coast.h) or NULL; true if changed */
+bool wm_work(void);                          /* a slice of the log map's land; true when it has just finished */
+bool wm_az_busy(void);                       /* that land still being made */
 const char *wm_selected(void);               /* azimuth view: the selected call, "" if none */
 typedef struct { char call[13], loc[7]; float snr, km, bearing; int64_t t_ms; } wm_sel_t;
 bool wm_sel_info(wm_sel_t *o);               /* the selected spot; false if none */

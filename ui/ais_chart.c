@@ -75,10 +75,14 @@ const ac_ship_t *ac_update(const ais_msg_t *m, uint32_t now_ms)
     return e;
 }
 
+static bool s_lin;                          /* the linear scale (0: log, the default) */
+void ac_set_log(bool on) { s_lin = !on; }
+bool ac_log(void) { return !s_lin; }
+
 float ac_range(float km)
 {
     if (!(km > 0.0f)) return 0.0f;
-    const float r = log10f(1.0f + km) / log10f(1.0f + AC_EDGE_KM);
+    const float r = s_lin ? km / AC_EDGE_KM : log10f(1.0f + km) / log10f(1.0f + AC_EDGE_KM);
     return r > 1.0f ? 1.0f : r;
 }
 

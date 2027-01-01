@@ -433,8 +433,32 @@ int main(void)
             CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: SCOPE goes back to the panorama");
             tapxy(rx[0] + rw[0] / 2, 70); ST.now_ms += 1100; ui_draw();
             CHECK(RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME], "CHART: shown again");
+            {   /* two marks ~200 m apart: a tap selects the nearer, a tap again the other, again the first */
+                static ais_msg_t m2;
+                m2 = m; m2.mmsi = 503999999; m2.lat = m.lat + 0.002; ac_update(&m2, ST.now_ms); ST.now_ms += 1100; ui_draw();
+                tapxy(sx, sy);
+                const uint32_t s1 = ui_ais_selected();
+                tapxy(sx, sy);
+                const uint32_t s2 = ui_ais_selected();
+                tapxy(sx, sy);
+                CHECK(s1 && s2 && s1 != s2 && (s1 == m.mmsi || s1 == m2.mmsi) && (s2 == m.mmsi || s2 == m2.mmsi) && ui_ais_selected() == s1,
+                      "CHART: taps again on close marks step through them (%u, %u, %u)", s1, s2, ui_ais_selected());
+                tapxy(AISCX + 20, AISCY + 128);                           /* clear */
+            }
+            /* a long press: the linear scale (the chart stays), the vessel at km / 100 of the radius */
             holdxy(AISCX + 60, AISCY + 200);
-            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: a long press on the chart goes back");
+            {
+                const geo_look_t gl = geo_look(hl, ho, 0, m.lat, m.lon, 0);
+                const float rl = 127.0f * (float)gl.dist_km / 100.0f, al = (float)(gl.bearing_deg * M_PI / 180.0);
+                const int lx = AISCX + (int)floorf(128.5f + rl * sinf(al)), ly = AISCY + (int)floorf(128.5f - rl * cosf(al));
+                CHECK(!ac_log() && RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME] && RVPX(lx, ly) == mc[WMC_SPOT] && RVPX(sx, sy) != mc[WMC_SPOT],
+                      "CHART: a long press switches to the linear scale, the vessel at %.1f km %.0f px out", gl.dist_km, rl);
+                ppm("ais_chart_lin");
+            }
+            holdxy(AISCX + 60, AISCY + 200);
+            CHECK(ac_log() && RVPX(sx, sy) == mc[WMC_SPOT], "CHART: a long press again: the log scale");
+            tapxy(420, 14);                                               /* SCOPE in the title line */
+            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: SCOPE goes back");
             S.qth[0] = 0;
             tapxy(rx[0] + rw[0] / 2, 70); ST.now_ms += 1100; ui_draw();
             int amb = 0;
@@ -1780,8 +1804,7 @@ int main(void)
         for (int y = 64; y < 320; ++y) for (int x = MX0; x < MX0 + MW; ++x) amarks += ISC(x, y, WMC_MARK);
         CHECK(amarks >= 15 * 4, "NCDXF azimuth: the beacons not heard marked (%d px)", amarks);
         ppm("ncdxf_azimuth");
-        tapxy(400, 72);                                   /* back to the world map */
-        holdxy_ms(240, MY + 30, 1000);                    /* back to the spectrum */
+        tapxy(340, 14);                                   /* SCOPE in the title line: the spectrum */
         S.decoder = DEC_OFF; ui_clear_decodes(); ui_full_redraw(); ui_draw();
         #undef ISC
     }
@@ -1921,6 +1944,43 @@ int main(void)
             CHECK(wm_sel_info(&si) && !strcmp(si.call, "JA1XYZ") && fabsf(si.km - 8100) < 300 && si.bearing > 340, "its panel: %s %.0f km %.0f deg", si.call, si.km, si.bearing);
             tapxy(AX0 + 6, AY + 6);
             CHECK(!wm_selected()[0], "a tap away from the spots clears it");
+            {   /* a second spot in JA1XYZ's square: taps again step through the two */
+                ui_wspr_spot("JA2ABC PM95 17", 17, ST.utc_ms); ui_draw();
+                char s1[13], s2[13];
+                tapxy(AX0 + jx, AY + jy); snprintf(s1, sizeof s1, "%s", wm_selected());
+                tapxy(AX0 + jx, AY + jy); snprintf(s2, sizeof s2, "%s", wm_selected());
+                tapxy(AX0 + jx, AY + jy);
+                CHECK(s1[0] && s2[0] && strcmp(s1, s2) && !strcmp(wm_selected(), s1) && (!strcmp(s1, "JA2ABC") || !strcmp(s2, "JA2ABC")),
+                      "a tap again steps through the spots there (%s, %s, %s)", s1, s2, wm_selected());
+                tapxy(AX0 + 6, AY + 6);
+            }
+            {   /* a long press: the log scale (100 km at 0.13 R); Tokyo at log10(1 + 8100 / 100) / log10(1 + 20015 / 100);
+                 * land from a coastline file (a square at 38S 145E, 55 km south of QF22's centre); again: linear */
+                static const uint8_t sq[] = {
+                #include "coast_py_fixture.inc"
+                };
+                CHECK(!wm_az_log(), "linear first");
+                holdxy(AX0 + 60, AY + 200);
+                CHECK(wm_az_log() && wm_azimuth(), "AZIMUTH: a long press switches to the log scale, the map stays");
+                int lx, ly; wm_az_project(35.5, 139.0, AS, AS, &lx, &ly);
+                const float rl = hypotf(lx + 0.5f - AS / 2.0f, ly + 0.5f - AS / 2.0f), want = R * log10f(1 + 8100.0f / 100) / log10f(1 + 20015.0f / 100);
+                CHECK(fabsf(rl - want) < 4 && IS(AX0 + lx, AY + ly, WMC_SPOT), "log: Tokyo at r %.0f (%.0f)", rl, want);
+                const geo_look_t gq = geo_look(-37.5, 145.0, 0, -38.0, 145.0, 0);
+                const float rq = R * log10f(1 + (float)gq.dist_km / 100) / log10f(1 + 20015.0f / 100);
+                const int qx = AX0 + (int)floorf(AS / 2.0f + rq * sinf((float)(gq.bearing_deg * M_PI / 180))), qy = AY + (int)floorf(AS / 2.0f - rq * cosf((float)(gq.bearing_deg * M_PI / 180)));
+                int cax, cay; wm_az_project(-25, 133, AS, AS, &cax, &cay);
+                const bool grid_land = IS(AX0 + cax, AY + cay, WMC_LAND);    /* no coastline file: the 1 degree grid (central Australia) */
+                ui_coast_attach(sq);
+                for (int i = 0; i < 4; ++i) ui_draw();          /* the check, the land in slices, then the map */
+                ppm("wspr_azimuth_log");
+                CHECK(grid_land && IS(qx, qy, WMC_LAND) && IS(AX0 + cax, AY + cay, WMC_SEA) && !wm_az_busy(),
+                      "log: land from the coastline file (its square; central Australia, land on the grid, not in it)");
+                holdxy(AX0 + 60, AY + 200);
+                CHECK(!wm_az_log() && wm_azimuth(), "a long press again: linear");
+                ui_coast_attach(NULL); ui_draw();
+                wm_az_project(35.5, 139.0, AS, AS, &lx, &ly);
+                CHECK(fabsf(hypotf(lx + 0.5f - AS / 2.0f, ly + 0.5f - AS / 2.0f) / R - 8100.0f / 20015.0f) < 0.05f, "linear: Tokyo back at its distance");
+            }
             tapxy(410, 14); CHECK(!wm_azimuth() && IS(hx, hy, WMC_HOME), "MAP from the azimuth view's title line (%d)", wm_azimuth());
             tapxy(400, 72); CHECK(wm_azimuth(), "AZIMUTH again");
             tapxy(120, 14); CHECK(ui_in_menu(), "the title's frequency: the keypad");
@@ -1934,7 +1994,7 @@ int main(void)
             tapxy(330, 72);
         }
         holdxy_ms(205, MY + 133, 1000);
-        CHECK(!IS(hx, hy, WMC_HOME), "a long press on the map: the scope again");
+        CHECK(!IS(hx, hy, WMC_HOME), "a long press on the world map: the scope again");
         /* FT8: a new decoder starts on the scope with no spots; messages with a locator place
          * their sender, RR73 is not a square */
         S.decoder = DEC_FT8; ui_draw();

@@ -1762,8 +1762,9 @@ static void draw_geo_panel(void)
  * the info strip names the two other views, "MAP / AZIMUTH", and a tap on one shows it
  * in the place of the scope, waterfall and decode lines (ui/wspr_map.c): MAP a world
  * map (a tap zooms in and out), AZIMUTH an azimuthal map around the home locator (a
- * tap selects a spot). A long press on the scope shows MAP, on a map the scope. A new
- * decoder starts on the scope with no spots. */
+ * tap selects a spot, a tap again the next spot there). A long press on the scope shows MAP,
+ * on the world map the scope; on AZIMUTH it switches the linear and log scales (the header's
+ * switch goes back). A new decoder starts on the scope with no spots. */
 static bool s_map_on, s_map_dirty;
 enum { MV_SCOPE, MV_MAP, MV_AZ, MV_N };
 static int  s_map_view;                          /* MV_*: what WSPR / FT8 / FT4 show */
@@ -1826,9 +1827,12 @@ static const wm_mark_t *ncdxf_marks(void)
     return m;
 }
 
+static const uint8_t *coast_file(void);
 static void draw_map(bool all)
 {
     if (wm_set_home(S->qth, S->mycall)) s_map_dirty = true;
+    if (az_layout() && wm_az_log() && wm_set_coast(coast_file())) s_map_dirty = true;   /* the log map's land */
+    if (wm_work()) s_map_dirty = true;                                                    /* a slice of it; redraw when done */
     const bool nc = S->decoder == DEC_NCDXF;
     if (wm_set_marks(nc ? ncdxf_marks() : NULL, nc ? NCDXF_N : 0)) s_map_dirty = true;
     static uint32_t last_expire;
@@ -1990,8 +1994,9 @@ static bool rds_sw_tap(int x)
 /* CHART / SCOPE (AIS): a switch at the right of the info strip, left of AUDIO / RF, shows the
  * senders heard (ui/ais_chart.c) on a round chart around the home locator, log range scale to
  * 100 km, with a ring at 10 km, in the place of the panorama and the decode lines; a tap on a
- * mark shows that sender's data at the right. SCOPE in the title line, or a long press on the
- * chart, goes back. Not saved. */
+ * mark shows that sender's data at the right, a tap again the next mark there. A long press on
+ * the chart switches to a linear scale (ring at 50 km) and back. SCOPE in the title line goes
+ * back. Not saved. */
 static bool s_ac_view;
 static uint32_t s_ac_sel;                        /* MMSI of the selected sender, 0 = none */
 static int  s_acs_x, s_acs_w;                    /* the info strip's CHART switch */
@@ -3054,8 +3059,15 @@ static void draw_az_panel(bool all)
     if (wm_spots() > wm_shown()) { snprintf(b, sizeof b, "newest %d shown", wm_shown()); y = az_line(y, &font_tiny, b, FG, BG); }
     y += 4;
     snprintf(b, sizeof b, "home %.6s", wm_home_ok() ? S->qth : "not set"); y = az_line(y, &font_tiny, b, wm_home_ok() ? FG : AMBER, BG);
-    y = az_line(y, &font_tiny, "rings every", FG, BG);
-    az_line(y, &font_tiny, "5000 km", FG, BG);
+    if (wm_az_log()) {
+        y = az_line(y, &font_tiny, "log scale,", FG, BG);
+        y = az_line(y, &font_tiny, "rings 100,", FG, BG);
+        y = az_line(y, &font_tiny, "1k, 10k km", FG, BG);
+    } else {
+        y = az_line(y, &font_tiny, "rings every", FG, BG);
+        y = az_line(y, &font_tiny, "5000 km", FG, BG);
+    }
+    az_line(y + 4, &font_tiny, wm_az_log() ? "hold: linear" : "hold: log", DIM, BG);   /* a long press on the map switches */
 }
 
 /* ---------------------------------------------------------------- AIS chart (CHART / SCOPE)
@@ -3096,20 +3108,24 @@ static const uint8_t *s_coast;                   /* the file, or NULL */
 static int8_t s_coast_ok = -1;                   /* it checks: -1 not yet looked */
 static uint8_t *s_land;
 static char s_land_for[8];                       /* the locator it was made for */
-void ui_coast_attach(const uint8_t *file) { s_coast = file; s_coast_ok = -1; s_land_for[0] = 0; }
+static bool s_land_log;                          /* and the scale */
+void ui_coast_attach(const uint8_t *file) { s_coast = file; s_coast_ok = -1; s_land_for[0] = 0; wm_set_coast(NULL); }
 static void ac_land_free(void) { free(s_land); s_land = NULL; s_land_for[0] = 0; }
 static bool ac_coast(void)
 {
     if (s_coast && s_coast_ok < 0) s_coast_ok = coast_check(s_coast, 0x100000u, NULL) ? 1 : 0;
     return s_coast && s_coast_ok == 1;
 }
+static const uint8_t *coast_file(void) { return ac_coast() ? s_coast : NULL; }
 static const uint8_t *ac_land(double hl, double ho)
 {
     if (!ac_coast()) return NULL;
-    if (s_land && !strncmp(s_land_for, S->qth, sizeof s_land_for)) return s_land;
+    if (s_land && !strncmp(s_land_for, S->qth, sizeof s_land_for) && s_land_log == ac_log()) return s_land;
     if (!s_land && !(s_land = malloc((size_t)AC_D * AC_LAND_STRIDE))) return NULL;
-    coast_render(s_coast, hl, ho, AC_D, AC_D / 2.0f - 1.0f, AC_EDGE_KM, s_land, AC_LAND_STRIDE);
+    const coast_view_t v = { hl, ho, AC_D, AC_LAND_STRIDE, AC_D / 2 + 0.5f, AC_D / 2.0f - 1.0f, AC_EDGE_KM, ac_log() ? 1.0f : 0.0f, s_land };
+    coast_render(s_coast, &v);                   /* ac_range: log10(1 + km), or linear */
     snprintf(s_land_for, sizeof s_land_for, "%.7s", S->qth);
+    s_land_log = ac_log();
     return s_land;
 }
 
@@ -3165,7 +3181,7 @@ static void draw_ac_chart(void)
 {
     ac_draw_t d;                                       /* ~2.9 KB on the UI task's stack (32 KB, ~4.3 KB used) */
     const uint32_t *mc = T->map;
-    d.cx = d.cy = AC_D / 2 + 0.5f; d.R = AC_D / 2.0f - 1.0f; d.r_ring = d.R * ac_range(AC_RING_KM);
+    d.cx = d.cy = AC_D / 2 + 0.5f; d.R = AC_D / 2.0f - 1.0f; d.r_ring = d.R * ac_range(ac_log() ? AC_RING_KM : AC_RING_LIN_KM);
     d.bg = BG; d.sea = (gfx_color_t)mc[WMC_SEA]; d.ring = (gfx_color_t)mc[WMC_RING];
     d.home = (gfx_color_t)mc[WMC_HOME]; d.sel = (gfx_color_t)mc[WMC_SEL]; d.n = 0;
     d.land_c = (gfx_color_t)mc[WMC_LAND];
@@ -3202,9 +3218,11 @@ static void draw_ac_chart(void)
     gfx_text(AC_X + AC_D - tiny_w("E") - 5, cy - th / 2, &font_tiny, "E", tc, d.sea);
     gfx_text(AC_X + 5, cy - th / 2, &font_tiny, "W", tc, d.sea);
     const int rr = (int)(d.r_ring * 0.7071f);
-    gfx_text(cx + rr + 3, cy - rr - th + 1, &font_tiny, "10 km", DIM, d.sea);
+    gfx_text(cx + rr + 3, cy - rr - th + 1, &font_tiny, ac_log() ? "10 km" : "50 km", DIM, d.sea);
     gfx_text(AC_X + AC_D - tiny_w("100 km"), AC_Y, &font_tiny, "100 km", DIM, BG);
-    gfx_text(AC_X + AC_D - tiny_w("log"), AC_Y + th, &font_tiny, "log", DIM, BG);
+    const char *sc = ac_log() ? "log" : "lin";                          /* the scale: a long press switches */
+    gfx_fill(AC_X + AC_D - tiny_w("log") - 2, AC_Y + th, tiny_w("log") + 2, th, BG);
+    gfx_text(AC_X + AC_D - tiny_w(sc), AC_Y + th, &font_tiny, sc, DIM, BG);
     if (!d.land) gfx_text(AC_X, AC_Y + AC_D - th, &font_tiny, "no land", DIM, BG);   /* no coastline file (console coast) */
     if (!home) {
         gfx_text(cx - tiny_w("Set My locator") / 2, cy - th - 8, &font_tiny, "Set My locator", AMBER, d.sea);
@@ -3292,6 +3310,7 @@ static void draw_ac_panel(bool all)
         acl(&L, &font_tiny, FG, "Tap a mark");
         acl(&L, &font_tiny, FG, "to see the");
         acl(&L, &font_tiny, FG, "sender's data.");
+        acl(&L, &font_tiny, DIM, ac_log() ? "Hold: linear." : "Hold: log.");   /* a long press on the chart */
     }
     const int top = L.n;                                                  /* the counts: at the bottom */
     acl(&L, &font_tiny, FG, "%d heard", ac_count());
@@ -3328,15 +3347,25 @@ static void draw_ais_view(bool all)
 }
 
 /* a tap on the chart: the nearest mark within 14 px, else none */
+/* the nearest mark within 14 px; a tap again on the selection: the next mark within reach, in turn */
+uint32_t ui_ais_selected(void) { return s_ac_sel; }
 static void ac_tap(int x, int y)
 {
     double hl, ho;
     uint32_t best = 0; float bd = 14.0f * 14.0f;
-    for (int i = 0; ac_home(&hl, &ho) && i < ac_count(); ++i) {
+    int cur = -1;
+    const bool home = ac_home(&hl, &ho);
+    for (int i = 0; home && i < ac_count(); ++i) {
         float sx, sy;
         if (!ac_xy(ac_at(i), hl, ho, &sx, &sy)) continue;
         const float q = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+        if (q < 14.0f * 14.0f && s_ac_sel && ac_at(i)->mmsi == s_ac_sel) cur = i;
         if (q < bd) { bd = q; best = ac_at(i)->mmsi; }
+    }
+    for (int n = 1; cur >= 0 && n < ac_count(); ++n) {
+        const int i = (cur + n) % ac_count();
+        float sx, sy;
+        if (ac_xy(ac_at(i), hl, ho, &sx, &sy) && (sx - x) * (sx - x) + (sy - y) * (sy - y) < 14.0f * 14.0f) { best = ac_at(i)->mmsi; break; }
     }
     s_ac_sel = best;
 }
@@ -3764,12 +3793,12 @@ static ui_action_t long_press(int x, int y)
         if (i >= 0 && cell < (int)SET_NMEM) { a.kind = UIA_SAVE_MEM; a.arg = cell; s_content_dirty = true; s_haptic = true; }
         return a;
     }
-    if (ais_layout()) {                                                         /* AIS chart -> the panorama */
-        if (y >= AZ_Y && x >= AC_X && x < AC_X + AC_D) { s_ac_view = false; s_content_dirty = true; s_haptic = true; }
+    if (ais_layout()) {                                                         /* AIS chart: log <-> linear scale */
+        if (y >= AZ_Y && x >= AC_X && x < AC_X + AC_D) { ac_set_log(!ac_log()); s_content_dirty = true; s_haptic = true; }
         return a;
     }
-    if (az_layout()) {                                                          /* azimuth map -> audio scope */
-        if (y >= AZ_Y && x >= AZ_X && x < AZ_X + AZ_S) { set_map_view(MV_SCOPE); s_content_dirty = true; s_haptic = true; }
+    if (az_layout()) {                                                          /* azimuth map: linear <-> log scale */
+        if (y >= AZ_Y && x >= AZ_X && x < AZ_X + AZ_S) { wm_set_az_log(!wm_az_log()); s_map_dirty = true; s_content_dirty = true; s_haptic = true; }
         return a;
     }
     if (rds_layout() && y >= MAP_Y && y < MAP_Y + MAP_H) {                     /* RDS view -> the scope */
