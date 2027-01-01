@@ -29,6 +29,17 @@ static uint16_t blk_b(unsigned type, unsigned ver_b, unsigned low5)
     return (uint16_t)((type << 12) | (ver_b << 11) | (1u << 10) | (10u << 5) | (low5 & 0x1Fu));
 }
 
+/* RadioText by 2A groups (flag ab): segments first..last of text t (padded with spaces to 64) */
+static void rt2a(rds_t *s, uint16_t pi, int ab, const char *t, int first, int last)
+{
+    char b[64]; memset(b, ' ', 64);
+    memcpy(b, t, strlen(t) < 64 ? strlen(t) : 64);
+    for (int seg = first; seg <= last; ++seg) {
+        const unsigned char *c = (const unsigned char *)&b[seg * 4];
+        group(s, pi, blk_b(2, 0, (unsigned)(ab << 4 | seg)), (uint16_t)(c[0] << 8 | c[1]), (uint16_t)(c[2] << 8 | c[3]), 0);
+    }
+}
+
 int main(void)
 {
     /* --- 4A clock time: MJD 45218 = 1982-09-06 (EN 50067 Annex G example), 17:30 UTC, local UTC-5 --- */
@@ -138,6 +149,40 @@ int main(void)
         CHECK(s.af_n == 0 && s.pi == PI_A, "a PI change clears the AF list (%u)", s.af_n);
         CHECK(!strcmp(rds_pty_name(10), "Pop music") && !strcmp(rds_pty_name(31), "Alarm") && !strcmp(rds_pty_name(0), "None"),
               "PTY names, RDS table (10 %s, 31 %s)", rds_pty_name(10), rds_pty_name(31));
+    }
+    /* --- issue #41 (vladisslav2011): partial RadioText, CR LF line breaks, PI 0000 --- */
+    {
+        static rds_t s; rds_init(&s);
+        char p[65];
+        for (int i = 0; i < 4; ++i) group(&s, PI_A, blk_b(0, 0, (unsigned)i), 0xCDCD, 0x2020, 0);   /* sync */
+        CHECK(!rds_rt_partial(&s, p) && !p[0], "no RadioText yet: nothing partial");
+        static const char T1[] = "Now playing: Artist - A long song title on Radio Test 101.1 FM";
+        rt2a(&s, PI_A, 0, T1, 0, 2);                                   /* 3 of 16 segments */
+        CHECK(!rds_rt(&s)[0] && rds_rt_partial(&s, p) && !strcmp(p, "Now playing:"), "partial RT: the first 12 characters ('%s')", p);
+        rt2a(&s, PI_A, 0, T1, 5, 5);                                   /* a gap: dots where segments 3, 4 are */
+        CHECK(rds_rt_partial(&s, p) && !strcmp(p, "Now playing:........- A"), "partial RT: dots for the gap ('%s')", p);
+        rt2a(&s, PI_A, 1, "Other text", 0, 0);       /* the A/B flag flips before the end */
+        CHECK(!rds_rt(&s)[0] && rds_rt_partial(&s, p) && !strcmp(p, "Othe"), "A/B flag flips: the new text, partial ('%s'; nothing complete)", p);
+        rt2a(&s, PI_A, 0, T1, 0, 15);
+        CHECK(!strcmp(rds_rt(&s), T1) && !rds_rt_partial(&s, p), "a complete text: rds_rt has it, nothing partial ('%s')", rds_rt(&s));
+
+        /* CR LF between lines, and at the end (issue #41: only "Station" was shown) */
+        rt2a(&s, PI_A, 1, "Station\r\nFreq 101.1\r\nPhone 123\r\n", 0, 15);
+        CHECK(!strcmp(rds_rt(&s), "Station Freq 101.1 Phone 123"), "CR LF as line breaks ('%s')", rds_rt(&s));
+        /* a lone CR still ends the text, and a CR ending its segment ends it with the next segment never sent */
+        rt2a(&s, PI_A, 0, "Hello world\rjunk after", 0, 15);
+        CHECK(!strcmp(rds_rt(&s), "Hello world"), "a CR ends the text ('%s')", rds_rt(&s));
+        rt2a(&s, PI_A, 1, "Short text!\r", 0, 2);                      /* CR at 11, the last of segment 2 */
+        CHECK(!strcmp(rds_rt(&s), "Short text!") && !rds_rt_partial(&s, p), "a CR at a segment's end, nothing after: complete ('%s')", rds_rt(&s));
+
+        /* PI 0000 (misconfigured encoders): known once received, though 0 is also the empty value */
+        rds_tuned(&s, 90000000u);
+        CHECK(!s.pi_ok, "rds_tuned clears pi_ok");
+        for (int i = 0; i < 4; ++i) group(&s, 0x0000, blk_b(0, 0, (unsigned)i), 0xCDCD, 0x2020, 0);
+        CHECK(s.pi_ok && s.pi == 0, "PI 0000 received: pi_ok (%d)", s.pi_ok);
+        const uint32_t q = s.seq;
+        group(&s, PI_A, blk_b(0, 0, 0), 0xCDCD, 0x2020, 0);
+        CHECK(s.pi == PI_A && s.seq != q, "PI 0000 -> another PI is a change");
     }
     return fails;
 }

@@ -61,12 +61,14 @@ typedef struct {
 
     /* --- decoded data --- */
     uint16_t pi;
+    uint8_t  pi_ok;                               /* a PI has been received (PI 0000 is a real code: some encoders send it, issue #41) */
     uint8_t  pty, tp, ta, ms;
     char     ps[9];                               /* last complete PS, NUL terminated */
     char     ps_buf[9]; uint8_t ps_mask;
     uint8_t  ps_conf;                             /* PS segments confirmed: received clean, or twice alike when a bit had to be repaired */
     char     rt[65];                              /* last complete RadioText */
-    char     rt_buf[65]; uint32_t rt_mask; int rt_ab, rt_len;
+    char     rt_buf[65]; uint32_t rt_mask; int rt_ab;   /* the text being received: CR and LF kept as '\r' '\n' */
+    uint8_t  rt_cps, rt_done;                     /* its characters per segment (4: 2A, 2), and whether it is complete (rt holds it) */
     uint32_t rt_conf;                             /* the same for RadioText segments */
     uint32_t grp_seen;                            /* bit 2 * type + B: group types seen (bit 0 = 0A, 5 = 2B) */
     uint8_t  af[RDS_AF_MAX], af_n, af_lf;         /* AF codes 1..204 (87.5 + 0.1 * code MHz), in arrival order; af_lf: skip an LF/MF code */
@@ -102,6 +104,11 @@ uint32_t rds_encode_block(uint16_t data, int offset_index /*0=A 1=B 2=C 3=C' 4=D
 
 static inline const char *rds_ps(const rds_t *s)     { return s->ps; }
 static inline const char *rds_rt(const rds_t *s)     { return s->rt; }
+/* The RadioText still being received (issue #41: on a weak or over-deviated station the A/B flag
+ * can change before every segment has come, and rds_rt() never shows it): what has come so far,
+ * '.' for the characters not yet received, line breaks as spaces. Returns 0 (and out "") when no
+ * text is in progress or it is complete (rds_rt() has it). out: 65 bytes. */
+int rds_rt_partial(const rds_t *s, char *out);
 static inline unsigned    rds_pi(const rds_t *s)     { return s->pi; }
 static inline int         rds_synced(const rds_t *s) { return s->synced; }
 /* AF code 1..204 in kHz (87.6 .. 107.9 MHz) */

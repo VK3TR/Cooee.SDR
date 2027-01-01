@@ -2281,6 +2281,7 @@ static void draw_rds_view(bool all)
     static uint32_t cst_at;
     enum { NL = 13, NS = 5 };
     static char shown[NL + NS][40];
+    static gfx_color_t shown_c[NL + NS];             /* a line's colour too: a partial RT turns from dim to FG as it completes */
     if (all) { gfx_fill(CX, MAP_Y, CW, MAP_H, BG); memset(shown, 0xff, sizeof shown); cst_at = ST->now_ms - 1000u; }
     if (ST->now_ms - cst_at >= 250u) { cst_at = ST->now_ms; draw_rds_cst(); }
 
@@ -2290,15 +2291,21 @@ static void draw_rds_view(bool all)
     memset(ln, 0, sizeof ln);
     for (int k = 0; k < NL + NS; ++k) col[k] = FG;
     int k = 0;
-    if (r->pi || sync) snprintf(ln[k], 40, "PI  %04X%s", (unsigned)r->pi, sync ? "" : "  (lost)");
+    if (r->pi_ok || sync) snprintf(ln[k], 40, "PI  %04X%s", (unsigned)r->pi, sync ? "" : "  (lost)");   /* PI 0000 is a code too */
     else snprintf(ln[k], 40, "PI  ----  searching");
     col[k++] = sync ? FG : DIM;
     char ps[9]; memcpy(ps, r->ps, 8); ps[8] = 0;
     snprintf(ln[k], 40, "PS  %s", ps); col[k++] = AMBER;
     snprintf(ln[k++], 40, "PTY %u %s", (unsigned)r->pty, rds_pty_name(r->pty));
     snprintf(ln[k++], 40, "    %s%s%s", r->tp ? "TP " : "", r->ta ? "TA " : "", r->groups ? (r->ms ? "music" : "speech") : "");
-    char rt[65]; memcpy(rt, r->rt, 64); rt[64] = 0;
+    /* RT: the text being received while it is incomplete, dim with '.' for what has not come (issue #41:
+     * on a poor signal the A/B flag can change before the last segment, and a complete text never came);
+     * else the last complete text */
+    char rt[65];
+    const bool part = rds_rt_partial(r, rt) != 0;
+    if (!part) { memcpy(rt, r->rt, 64); rt[64] = 0; }
     int nrt = rv_wrap(&ln[k], 3, "RT  ", rt[0] ? rt : "-", RV_CELLS);
+    if (part) for (int i = 0; i < 3; ++i) col[k + i] = DIM;
     k += 3; (void)nrt;
     if (r->ct_valid) {
         int y, m, d; rv_mjd(r->ct_mjd, &y, &m, &d);
@@ -2335,8 +2342,9 @@ static void draw_rds_view(bool all)
     snprintf(ln[NL + 3], 40, "groups %lu", (unsigned long)r->groups);
     snprintf(ln[NL + 4], 40, "repaired %lu", (unsigned long)r->blocks_fixed);
     for (int i = 0; i < NL + NS; ++i) {
-        if (!all && !strcmp(ln[i], shown[i])) continue;
+        if (!all && !strcmp(ln[i], shown[i]) && (i >= NL || col[i] == shown_c[i])) continue;
         memcpy(shown[i], ln[i], 40);
+        if (i < NL) shown_c[i] = col[i];
         if (i < NL) gfx_text_field(RV_TX, MAP_Y + 4 + i * RV_LH, &font_tiny, ln[i], RV_CELLS, col[i], BG);
         else gfx_text_field(RV_X, RV_Y + RV_S + 4 + (i - NL) * RV_LH, &font_tiny, ln[i], (RV_S + 8) / 7, DIM, BG);
     }

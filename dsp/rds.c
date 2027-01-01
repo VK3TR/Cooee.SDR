@@ -45,7 +45,6 @@ void rds_reset(rds_t *s)
     s->d_prev = 1;
     s->presync_blk = -1;
     s->rt_ab = -1;
-    s->rt_len = -1;
     memset(s->ps, ' ', 8);
     memset(s->ps_buf, ' ', 8);
     memset(s->rt_buf, ' ', 64);
@@ -102,17 +101,45 @@ static void ps_put(rds_t *s, unsigned seg, char a, char b, int clean)
     s->ps_mask |= (uint8_t)(1u << seg);
 }
 
-static void rt_store(rds_t *s, int pos, unsigned c)
+/* RadioText characters: CR (0x0D, the end of the text, EN 50067 3.1.5.3) and LF (0x0A, a line
+ * break) are kept as '\r' and '\n' until the text is read out */
+static char rt_char(unsigned c) { return c == 0x0Du ? '\r' : c == 0x0Au ? '\n' : rds_char(c); }
+
+static void rt_store(rds_t *s, int pos, unsigned c) { s->rt_buf[pos] = rt_char(c); }
+
+/* Where the text ends: the first CR, unless an LF follows it. Some stations send CR LF between
+ * lines ("Station\r\nFrequency\r\nPhone\r\n", issue #41), and the text went only to the first CR.
+ * A CR that ends its segment, with the next segment not yet received, counts as the end (the
+ * standard lets a station stop sending after the CR's segment). */
+static int rt_end(const rds_t *s, int cps)
 {
-    if (c == 0x0D) { if (s->rt_len < 0 || pos < s->rt_len) s->rt_len = pos; return; }
-    s->rt_buf[pos] = rds_char(c);
+    const int max = 16 * cps;
+    for (int i = 0; i < max; ++i) {
+        if (s->rt_buf[i] != '\r') continue;
+        if (i + 1 >= max || !((s->rt_mask >> ((i + 1) / cps)) & 1u) || s->rt_buf[i + 1] != '\n') return i;
+    }
+    return max;
+}
+
+/* buf[0..len) to out: CR LF (or a lone LF) as one space */
+static int rt_text(const char *buf, int len, char *out)
+{
+    int n = 0;
+    for (int i = 0; i < len; ++i) {
+        char c = buf[i];
+        if (c == '\r') { if (i + 1 < len && buf[i + 1] == '\n') ++i; c = ' '; }
+        else if (c == '\n') c = ' ';
+        out[n++] = c;
+    }
+    out[n] = 0;
+    return n;
 }
 
 /* RadioText segment of n (2 or 4) characters: same rule as ps_put; a repaired segment with a CR in it is ignored */
 static void rt_seg(rds_t *s, unsigned seg, const unsigned *c, int n, int clean)
 {
     char t[4]; int cr = 0;
-    for (int i = 0; i < n; ++i) { if (c[i] == 0x0Du) cr = 1; t[i] = rds_char(c[i]); }
+    for (int i = 0; i < n; ++i) { if (c[i] == 0x0Du) cr = 1; t[i] = rt_char(c[i]); }
     if (!clean && cr) return;
     const int p = (int)seg * n;
     const int same = !cr && ((s->rt_mask >> seg) & 1u) && memcmp(&s->rt_buf[p], t, (size_t)n) == 0;
@@ -123,25 +150,38 @@ static void rt_seg(rds_t *s, unsigned seg, const unsigned *c, int n, int clean)
 
 static void rt_check_complete(rds_t *s, int chars_per_seg)
 {
-    int len = 16 * chars_per_seg, nseg = 16;
-    if (s->rt_len >= 0 && s->rt_len < len) {          /* CR seen: need up to its segment */
-        len = s->rt_len;
-        nseg = s->rt_len / chars_per_seg + 1;
-    }
-    uint32_t need = (1u << nseg) - 1u;
-    if ((s->rt_mask & need) != need || (s->rt_conf & need) != need) return;
+    const int max = 16 * chars_per_seg, end = rt_end(s, chars_per_seg);
+    const int nseg = end < max ? end / chars_per_seg + 1 : 16;   /* a CR: up to its segment */
+    uint32_t need = nseg >= 32 ? 0xFFFFFFFFu : (1u << nseg) - 1u;
+    s->rt_done = (s->rt_mask & need) == need && (s->rt_conf & need) == need;
+    if (!s->rt_done) return;
     char tmp[65];
-    memcpy(tmp, s->rt_buf, (size_t)len);
+    int len = rt_text(s->rt_buf, end, tmp);
     while (len > 0 && tmp[len - 1] == ' ') --len;      /* trailing padding */
     tmp[len] = 0;
     if (strcmp(tmp, s->rt) != 0) { memcpy(s->rt, tmp, (size_t)len + 1); s->seq++; }
+}
+
+int rds_rt_partial(const rds_t *s, char *out)
+{
+    out[0] = 0;
+    const int cps = s->rt_cps;
+    if (!s->rt_mask || s->rt_done || (cps != 2 && cps != 4)) return 0;
+    int len = rt_end(s, cps), top = 0;
+    for (int k = 0; k < 16; ++k) if ((s->rt_mask >> k) & 1u) top = (k + 1) * cps;
+    if (len == 16 * cps) len = top;                    /* no end seen: up to the last segment received */
+    char tmp[65];
+    for (int i = 0; i < len; ++i) tmp[i] = ((s->rt_mask >> (i / cps)) & 1u) ? s->rt_buf[i] : '.';
+    int n = rt_text(tmp, len, out);
+    while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
+    return 1;
 }
 
 static void decode_group(rds_t *s)
 {
     const uint16_t *g = s->grp;
     const uint8_t *ok = s->grp_ok;
-    if (ok[0] == 1 && g[0] != s->pi) { s->pi = g[0]; s->seq++; s->ct_valid = 0; s->af_n = 0; s->af_lf = 0; }   /* PI only from a clean block; another station's clock and AFs */
+    if (ok[0] == 1 && (!s->pi_ok || g[0] != s->pi)) { s->pi = g[0]; s->pi_ok = 1; s->seq++; s->ct_valid = 0; s->af_n = 0; s->af_lf = 0; }   /* PI only from a clean block; another station's clock and AFs */
     if (!ok[1]) return;
     s->groups++;
     unsigned type = g[1] >> 12, ver_b = (g[1] >> 11) & 1u;
@@ -149,7 +189,7 @@ static void decode_group(rds_t *s)
     s->tp = (g[1] >> 10) & 1u;
     uint8_t pty = (g[1] >> 5) & 0x1Fu;
     if (pty != s->pty) { s->pty = pty; s->seq++; }
-    if (ver_b && ok[2] == 1 && g[2] != s->pi) { s->pi = g[2]; s->seq++; }   /* C' repeats PI */
+    if (ver_b && ok[2] == 1 && (!s->pi_ok || g[2] != s->pi)) { s->pi = g[2]; s->pi_ok = 1; s->seq++; }   /* C' repeats PI */
 
     if (type == 0) {                                   /* 0A / 0B: PS name */
         unsigned seg = g[1] & 3u;
@@ -175,7 +215,12 @@ static void decode_group(rds_t *s)
         unsigned seg = g[1] & 0xFu;
         if (ab != s->rt_ab) {                          /* A/B flag toggled: new text */
             if (s->rt_ab >= 0) memset(s->rt_buf, ' ', 64);
-            s->rt_ab = ab; s->rt_mask = 0; s->rt_conf = 0; s->rt_len = -1;
+            s->rt_ab = ab; s->rt_mask = 0; s->rt_conf = 0; s->rt_done = 0;
+        }
+        const uint8_t cps = ver_b ? 2 : 4;
+        if (cps != s->rt_cps) {                        /* 2A <-> 2B: the segments mean other places */
+            if (s->rt_cps) { memset(s->rt_buf, ' ', 64); s->rt_mask = 0; s->rt_conf = 0; s->rt_done = 0; }
+            s->rt_cps = cps;
         }
         if (!ver_b) {
             if (!ok[2] || !ok[3]) return;

@@ -330,6 +330,26 @@ int main(void)
             tapxy(360, 72); ST.now_ms += 300; ui_draw();
             ppm("rds_view_searching");
             CHECK(!ACCPX(cx, cy) && !ACCPX(cx + 1, cy), "no RDS: the constellation's points dim, not in the accent");
+            {   /* issue #41: PI 0000 shows as a code, not "searching"; an incomplete RT shows dim, a complete one in FG */
+                #define RVINK(x0, x1, y0, y1) ({ int n_ = 0; for (int y_ = (y0); y_ < (y1); ++y_) for (int x_ = (x0); x_ < (x1); ++x_) n_ += RVPX(x_, y_) != (uint32_t)THEMES[S.theme].bg; n_; })
+                const int pi_ink_search = RVINK(207 + 28, 207 + 56, 84, 98);        /* PI cells 4..7: "----" */
+                R.pi_ok = 1; R.pi = 0x0000; ST.now_ms += 100; ui_draw();
+                const int pi_ink_0000 = RVINK(207 + 28, 207 + 56, 84, 98);          /* "0000" */
+                CHECK(pi_ink_0000 > 2 * pi_ink_search, "RDS view: PI 0000 received shows as 0000, not searching (%d vs %d px)", pi_ink_0000, pi_ink_search);
+                memcpy(R.rt_buf, "Now playing: The Church      ", 29); R.rt_cps = 4; R.rt_mask = 0x7; R.rt_done = 0;
+                ST.now_ms += 100; ui_draw();
+                int fg = 0, dim = 0;
+                for (int y = 144; y < 158; ++y) for (int x = 207 + 28; x < 207 + 28 + 84; ++x) {
+                    fg += RVPX(x, y) == (uint32_t)THEMES[S.theme].fg; dim += RVPX(x, y) == (uint32_t)THEMES[S.theme].dim; }
+                CHECK(dim > 20 && fg == 0, "RDS view: an incomplete RT in dim (%d dim, %d fg px)", dim, fg);
+                ppm("rds_view_partial");
+                R.rt_done = 1; snprintf(R.rt, sizeof R.rt, "%s", "Now playing:"); ST.now_ms += 100; ui_draw();
+                fg = 0;
+                for (int y = 144; y < 158; ++y) for (int x = 207 + 28; x < 207 + 28 + 84; ++x) fg += RVPX(x, y) == (uint32_t)THEMES[S.theme].fg;
+                CHECK(fg > 20, "RDS view: the same words complete turn FG (%d px)", fg);
+                R.pi_ok = 0; R.rt_mask = 0; R.rt_done = 0; R.rt_cps = 0; R.rt[0] = 0; memset(R.rt_buf, ' ', 64);
+                #undef RVINK
+            }
             tapxy(410, 72); ui_draw();
             S.mode = DM_USB; ui_full_redraw(); ui_draw();
             const uint8_t sf = S.scope_flip;

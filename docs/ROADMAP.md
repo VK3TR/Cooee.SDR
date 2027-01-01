@@ -11,6 +11,17 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Since 1.0.6 (not released)
+- 🔶 RDS view, from vladisslav2011's tests on European stations (issue #41):
+  - RadioText still coming is shown dim, with '.' for the characters not yet received. On a
+    poor or over-deviated signal the A/B flag could change before the last segment came, and
+    the RT line stayed empty. A complete text is shown as before.
+  - CR LF between lines ("Station\r\nFrequency\r\n...") is read as a line break (a space);
+    the text went only to the first CR. A CR on its own still ends the text (EN 50067).
+  - PI 0000 (misconfigured encoders) shows as 0000; the view said "searching" whenever such a
+    station lost lock.
+  Host-tested (`test_rds`, `test_ui`); not yet on the radio or on air.
+
 ## Release 1.0.6 (2027-01-01)
 - Tagged `v1.0.6`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ S-meter peak hold (DL8LDN, issue #42), bar and dial; on the radio. Details under M3.
