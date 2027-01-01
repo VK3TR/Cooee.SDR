@@ -33,7 +33,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   to 100 km; the land drawn for each. SCOPE in the title line goes back (a long press did).
   Host-tested (test_ui); on the radio.
 - 🔶 A tap again on the selected spot (azimuth map) or mark (AIS chart) selects the next one within
-  reach (10 px, 14 px), in turn, so spots in one place can all be read. Host-tested.
+  reach (10 px, 14 px), in turn, so spots in one place can all be read. Host-tested; on the
+  radio for ships on the AIS chart (FT8 spots on the azimuth map not yet tried).
 
 ## Release 1.0.4 (2027-01-01)
 - Tagged `v1.0.4`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
