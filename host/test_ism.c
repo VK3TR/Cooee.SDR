@@ -61,6 +61,35 @@ static void ppm_row(seq_t *s, const uint8_t *b, int nbits, double mark, double g
     put(s, mark); put(s, sync);                                                /* the closing pulse and the sync gap */
 }
 
+/* inFactory: four preamble pulses, a sync gap, 40 bits, a 16 ms gap */
+static void infactory_packet(seq_t *s, const uint8_t *b)
+{
+    for (int i = 0; i < 4; ++i) { put(s, 1000); put(s, 1000); }
+    put(s, 500); put(s, 8000);
+    ppm_row(s, b, 40, 500, 2000, 4000, 16000);
+}
+/* id, flags, temperature in 0.1 F + 900, humidity BCD, channel; CRC-4 (poly 3) over the first four
+ * bytes with the channel nibble in the CRC's place, XOR the fifth byte's upper nibble */
+static void infactory_bytes(uint8_t *b, int id, int flags, int raw, int hum, int ch)
+{
+    b[0] = (uint8_t)id; b[2] = (uint8_t)(raw >> 4);
+    b[3] = (uint8_t)(((raw & 15) << 4) | (hum / 10)); b[4] = (uint8_t)(((hum % 10) << 4) | ch);
+    const uint8_t m[4] = { b[0], (uint8_t)(flags | (ch << 4)), b[2], b[3] };
+    const int crc = (ism_crc8(m, 4, 0x30, 0) >> 4) ^ (b[4] >> 4);
+    b[1] = (uint8_t)((crc << 4) | flags);
+}
+/* the Acurite 606TX checksum: an LFSR digest (generator 0x98, key 0xf1) of three bytes */
+static uint8_t lfsr606(const uint8_t *m)
+{
+    uint8_t sum = 0, key = 0xf1;
+    for (int k = 0; k < 3; ++k)
+        for (int i = 7; i >= 0; --i) {
+            if ((m[k] >> i) & 1) sum ^= key;
+            key = (uint8_t)((key & 1) ? (key >> 1) ^ 0x98 : key >> 1);
+        }
+    return sum;
+}
+
 static int has(const char *sub) { for (int i = 0; i < s_nl; ++i) if (strstr(s_lines[i], sub)) return 1; return 0; }
 static void dump(void) { for (int i = 0; i < s_nl; ++i) printf("   > %s\n", s_lines[i]); }
 
@@ -160,6 +189,39 @@ int main(void)
         CHECK(has("Acurite-609 id 75 21.5 C 47 %"), "Acurite 609 decoded"); if (!has("Acurite-609")) dump();
     }
 
+    /* inFactory: id 0x3C, ch 2, 71.5 F = 21.9 C, 47 %; then ch 1, 14.0 F = -10.0 C, 100 %, battery low */
+    {
+        uint8_t b[5]; infactory_bytes(b, 0x3C, 0, 900 + 715, 47, 2);
+        seq_t s = { 0 };
+        for (int r = 0; r < 4; ++r) infactory_packet(&s, b);
+        s_nl = 0; ism_rx_reset(rx); render(rx, &s, 1200, 6000, 150, 1.0);
+        CHECK(has("inFactory id 60 ch2 21.9 C 47 %"), "inFactory decoded"); if (!has("inFactory")) dump();
+        infactory_bytes(b, 0xEE, 0x04, 900 + 140, 100, 1);
+        seq_t t = { 0 };
+        infactory_packet(&t, b);
+        s_nl = 0; ism_rx_reset(rx); render(rx, &t, -2000, 5000, 150, 1.04);
+        CHECK(has("inFactory id 238 ch1 -10.0 C 100 % BAT LOW"), "inFactory, negative, 100 %%, low battery, +4 %% clock"); if (!has("inFactory id 238")) dump();
+        for (int i = 0; i < s_nl; ++i) CHECK(strlen(s_lines[i]) + 5 <= 53, "fits a screen line with the time: '%s'", s_lines[i]);
+        b[2] ^= 0x10; seq_t u = { 0 };
+        infactory_packet(&u, b);
+        s_nl = 0; ism_rx_reset(rx); render(rx, &u, 0, 5000, 150, 1.0);
+        CHECK(!has("inFactory"), "inFactory with a bad CRC is not decoded");
+    }
+
+    /* Acurite 606TX: id 0x3A, battery ok, ch 1, -3.5 C, checksum; 32 bits and the final 0 */
+    {
+        uint8_t b[5] = { 0x3A, 0x80 | 0x0F, 0xDD, 0, 0 };
+        b[3] = lfsr606(b);
+        seq_t s = { 0 };
+        for (int r = 0; r < 6; ++r) ppm_row(&s, b, 33, 500, 2000, 4000, 9000);
+        s_nl = 0; ism_rx_reset(rx); render(rx, &s, 0, 6000, 150, 1.0);
+        CHECK(has("Acurite-606 id 58 ch1 -3.5 C"), "Acurite 606 decoded"); if (!has("Acurite-606")) dump();
+        b[3] ^= 1; seq_t t = { 0 };
+        for (int r = 0; r < 6; ++r) ppm_row(&t, b, 33, 500, 2000, 4000, 9000);
+        s_nl = 0; ism_rx_reset(rx); render(rx, &t, 0, 6000, 150, 1.0);
+        CHECK(!has("Acurite-606"), "Acurite 606 with a bad checksum is not decoded");
+    }
+
     /* Oregon Scientific v2.1 THN132N: ch 1, house 0xBC, 22.6 C; and THGR122N with 41 %; both preamble alignments */
     for (int variant = 0; variant < 4; ++variant) {
         int thgr = variant >> 1, align = variant & 1;
@@ -229,6 +291,8 @@ int main(void)
             { "Acurite-609 id 75 21.5 C 47 %", "Acurite-609 id 75 " },
             { "Oregon THGR122N/228N id 188 ch1 22.6 C 41 %", "Oregon THGR122N/228N id 188 ch1 " },
             { "WH2 id 123 19.4 C 53 %", "WH2 id 123 " },
+            { "inFactory id 60 ch2 21.9 C 47 %", "inFactory id 60 ch2 " },
+            { "Acurite-606 id 58 ch1 -3.5 C", "Acurite-606 id 58 ch1 " },
             { "EV1527 id A5C3E key 8 (4 frames)", "EV1527 id A5C3E key 8 " },
         };
         char k[48];

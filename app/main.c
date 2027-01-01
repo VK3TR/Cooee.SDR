@@ -2366,7 +2366,7 @@ static void start_decoder(int dec)
                dec == DEC_M17 ? "M17 (4FSK 4800 Bd on the dial; voice, callsigns, text, packets)" :
                dec == DEC_NCDXF ? "NCDXF beacons (CW, dial 650 Hz below 14.100 18.110 21.150 24.930 28.200; needs the clock)" :
                dec == DEC_WWV ? "WWV/WWVH time code (AM on 2.5/5/10/15/20/25 MHz; sets the clock)" :
-               dec == DEC_ISM ? "ISM (OOK 433.92 MHz: Nexus, Prologue, Acurite 609, Oregon v2.1, WH2, EV1527, other pulse trains analysed; AM to listen)" : "(not available yet)");
+               dec == DEC_ISM ? "ISM (OOK 433.92 MHz: Nexus, Prologue, Acurite 606/609, inFactory, Oregon v2.1, WH2, EV1527, other pulse trains analysed; AM to listen)" : "(not available yet)");
 }
 
 #define CH(f) (!s_hw_valid || memcmp(&s_set.f, &s_hw.f, sizeof s_set.f) != 0)

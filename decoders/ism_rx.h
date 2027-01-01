@@ -10,6 +10,8 @@
  *     Nexus / FreeTec NC-7345 / TFA 30.3209 (PPM, 36 bit, 3 equal rows; temp + humidity)
  *     Prologue / FreeTec NC-7104 / ThermoPro TX-2 (PPM, 36 bit, 3 equal rows)
  *     Acurite 609TXC (PPM, 40 bit, checksum, 2 equal rows)
+ *     inFactory / FreeTec NC-3982 (PPM, preamble, 40 bit, CRC-4; temp + humidity)
+ *     Acurite 606TX (PPM, 32 bit, checksum, 2 equal rows; temp)
  *     Oregon Scientific v2.1: THN132N, THR228N, THGR122N/228N, THGR968 (Manchester, checksum)
  *     Fine Offset WH2 / Telldus (PWM, 48 bit, CRC-8)
  *     EV1527 / PT2262 remotes and switches (PWM, 24 bit, two equal frames)

@@ -254,9 +254,10 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   (bit-exact plumbing, Codec 2 encoder test speech); not yet heard on air. Image +19 KB
 - ✅ M17 moved from DECODE to the MODE screen (NFM + the M17 receiver; the settings record is
   unchanged: another mode leaves M17, an older record with M17 loads in NFM)
-- ✅ ISM 433.92 MHz OOK (DL8LDN, issue #16): Nexus, Prologue, Acurite 609, Oregon v2.1, WH2,
+- ✅ ISM 433.92 MHz OOK (DL8LDN, issue #16): Nexus, Prologue, Acurite 606/609, inFactory, Oregon v2.1, WH2,
   EV1527, and an analysis of unknown pulse trains; ±10 kHz from the 32 kHz I/Q, ±20 (default)
-  or ±40 kHz from the 160 kHz I/Q. Nexus decodes on air (2026-12-24), the others host-tested
+  or ±40 kHz from the 160 kHz I/Q. Nexus decodes on air (2026-12-24); inFactory and Acurite 606TX
+  (DL8LDN, issue #42) on air with his sensors; the others host-tested
 - ✅ POCSAG (512/1200/2400), WEFAX (120/576, picture view, BoM VMC/VMW in BAND memory page 4),
   Meshtastic LongFast receive (LoRa through the ~145 kHz I/Q band, ~2.5 dB penalty in
   simulation): decode on air (2026-12-16)

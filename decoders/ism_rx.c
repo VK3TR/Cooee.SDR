@@ -1,6 +1,6 @@
 /* ism_rx.c — see ism_rx.h. Written by DL8LDN for Cooee SDR (issue #16). The protocol layouts
  * follow rtl_433 (GPL-2.0-or-later, merbanan/rtl_433: nexus.c, prologue.c, acurite.c, oregon_scientific.c,
- * fineoffset.c); the code is written for this receiver. */
+ * fineoffset.c, infactory.c); the code is written for this receiver. */
 #include "ism_rx.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -329,6 +329,73 @@ static bool dec_oregon(const train_t *tr, char *out, size_t on)
     return false;
 }
 
+/* inFactory / nor-tec / FreeTec NC-3982 (Pearl): PPM, pulse ~500 us, gap ~2000 us (0) or ~4000 us (1). Four
+ * preamble pulses and a sync gap of ~8000 us, then 40 bits: id 8 | CRC-4 4, button 1, battery low 1, 2 unused |
+ * temperature 12 (0.1 F + 900) | humidity 2 x BCD | 2 unused, channel 2. The CRC-4 (poly 3) covers the first
+ * four bytes with the last nibble in its own place, then XOR the humidity units. Four check bits are weak, so
+ * the sync gap in front of the row is required too. */
+static bool dec_infactory(const train_t *tr, char *out, size_t on)
+{
+    row_t rows[MAXROWS]; uint8_t b[8];
+    int nr = split_rows(tr, 6000, rows);
+    for (int k = 1; k < nr; ++k) {
+        if (tr->su[rows[k].a - 1] > 11000 || !marks_below(tr, rows[k], 1200)) continue;
+        const int nb = rows[k].b - rows[k].a - 1;
+        if (nb < 40 || nb > 42) continue;
+        ppm_bits(tr, rows[k], 3000, b, 40);
+        const uint8_t m[4] = { b[0], (uint8_t)((b[1] & 0x0f) | (b[4] << 4)), b[2], b[3] };
+        const int ch = b[4] & 3, hi = b[3] & 0x0f, lo = b[4] >> 4;
+        if (!ch || lo > 9 || ((ism_crc8(m, 4, 0x30, 0) >> 4) ^ lo) != (b[1] >> 4)) continue;
+        const int hum = hi * 10 + lo, raw = (b[2] << 4) | (b[3] >> 4);
+        const int c100 = (raw - 900 - 320) * 50 / 9;                  /* hundredths of a degree C */
+        const int t10 = (c100 + (c100 < 0 ? -5 : 5)) / 10, ta = t10 < 0 ? -t10 : t10;
+        if (hum < 10 || hum > 100 || t10 < -400 || t10 > 700) continue;
+        snprintf(out, on, "inFactory id %d ch%d %s%d.%d C %d %%%s", b[0], ch, t10 < 0 ? "-" : "", ta / 10, ta % 10, hum, (b[1] & 0x04) ? " BAT LOW" : "");
+        return true;
+    }
+    return false;
+}
+
+static uint8_t lfsr_digest(const uint8_t *m, unsigned n, uint8_t gen, uint8_t key)
+{
+    uint8_t sum = 0;
+    for (unsigned i = 0; i < n; ++i)
+        for (int b = 7; b >= 0; --b) {
+            if ((m[i] >> b) & 1) sum ^= key;
+            key = (uint8_t)((key & 1) ? (key >> 1) ^ gen : key >> 1);
+        }
+    return sum;
+}
+
+/* Acurite 606TX / Technoline TX960: PPM, gaps ~2000 us (0) / ~4000 us (1), sync gap ~9000 us, 32 bits and a
+ * final one: id 8 | battery ok 1, button 1, channel 2, temperature 12 bit signed (0.1 C) | LFSR digest of the
+ * first three bytes. Two equal rows. */
+static bool dec_acurite606(const train_t *tr, char *out, size_t on)
+{
+    row_t rows[MAXROWS]; uint8_t bits[MAXROWS][5];
+    int nr = split_rows(tr, 6000, rows);
+    bool good[MAXROWS];
+    for (int k = 0; k < nr; ++k) {
+        const int nb = rows[k].b - rows[k].a - 1;
+        good[k] = false;
+        if (nb < 32 || nb > 33 || !marks_below(tr, rows[k], 1200)) continue;
+        ppm_bits(tr, rows[k], 3000, bits[k], 32);
+        good[k] = (bits[k][0] | bits[k][1] | bits[k][2]) && lfsr_digest(bits[k], 3, 0x98, 0xf1) == bits[k][3];
+    }
+    for (int k = 0; k < nr; ++k) {
+        if (!good[k]) continue;
+        int same = 0;
+        for (int j = 0; j < nr; ++j) if (good[j] && !memcmp(bits[j], bits[k], 4)) ++same;
+        if (same < 2) continue;
+        const uint8_t *b = bits[k];
+        const int t10 = (int16_t)(uint16_t)((b[1] << 12) | (b[2] << 4)) >> 4, ta = t10 < 0 ? -t10 : t10;
+        if (t10 < -400 || t10 > 700) continue;
+        snprintf(out, on, "Acurite-606 id %d ch%d %s%d.%d C%s", b[0], ((b[1] >> 4) & 3) + 1, t10 < 0 ? "-" : "", ta / 10, ta % 10, (b[1] & 0x80) ? "" : " BAT LOW");
+        return true;
+    }
+    return false;
+}
+
 static int cmpu(const void *a, const void *b) { uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b; return x < y ? -1 : x > y; }
 
 /* an unknown train: widths, modulation guess, the first bits ("OOK 250-500/219-500 PWM 69b:00000EC84C46882150") */
@@ -382,6 +449,7 @@ static void packet_done(ism_rx_t *rx)
     rx->st.packets++;
     char line[160];                       /* analyse(): up to ~140 characters */
     if (dec_nexus(tr, line, sizeof line) || dec_prologue(tr, line, sizeof line) || dec_acurite609(tr, line, sizeof line) ||
+        dec_infactory(tr, line, sizeof line) || dec_acurite606(tr, line, sizeof line) ||
         dec_wh2(tr, line, sizeof line) || dec_oregon(tr, line, sizeof line) || dec_ev1527(tr, line, sizeof line)) {
         rx->st.decoded++;
         if (rx->cb) rx->cb(line, rx->user);
