@@ -20,6 +20,12 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.4** (2027-01-01): **AIS** decodes correctly again. Up to 1.0.3 the ships shown
+were wrong and names never came. **CHART** on the AIS info line shows the ships on a round
+chart around your locator (log scale to 100 km); tap a ship for its data. The chart draws land
+from a coastline file (Natural Earth 1:10m, the whole world), loaded once into flash bank 2
+with the firmware update page (step 5) or `tools/coast.py`. Settings are as in 1.0.1.
+
 **Release 1.0.3** (2026-12-31): on WFM, the **RDS** switch on the info line shows all the
 RDS data (PI, PS, programme type, RadioText, clock time, alternative frequencies, the group
 types) and a constellation of the RDS symbols. A new frequency now clears the last station's

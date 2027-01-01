@@ -8,8 +8,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 - **Recommended:** download the files from the latest release on the repository's
   GitHub **Releases** page. CI builds each release from a version tag, after the host
   tests and the emulator smoke test pass.
-- **Alternative:** the repository's `firmware/` directory has the **1.0.3** image, built from
-  the tag `v1.0.3` with `arm-none-eabi-gcc` 14.2.1. New in 1.0.3: the RDS view on WFM. New in
+- **Alternative:** the repository's `firmware/` directory has the **1.0.4** image, built from
+  the tag `v1.0.4` with `arm-none-eabi-gcc` 14.2.1. New in 1.0.4: AIS decodes correctly again,
+  and the AIS chart, with land from a coastline file (the update page's step 5 loads it). New
+  in 1.0.3: the RDS view on WFM. New in
   1.0.2: touch off puts the touch panel's controller to sleep. New in 1.0.1: MENU > Radio > PGA boost.
   Release 1.0 was the first on FreeRTOS. New in it since
   the previous image there (0d37fec): the signal monitor with its scan and spur list, colour
@@ -36,10 +38,10 @@ These instructions install a ready-built firmware image on the Malahit receiver
 >      wire. A switch in the battery wire makes this easier.
 > 2. Hold the volume knob button while you switch the radio on. The radio starts in DFU
 >    mode. The screen stays dark; this is correct.
-> 3. Flash `cooee-sdr-v1.0.3.bin` (or any later image) as described below.
+> 3. Flash `cooee-sdr-v1.0.4.bin` (or any later image) as described below.
 
 In the commands below, replace `<version>` with the version in the file names, for
-example `v1.0.3`.
+example `v1.0.4`.
 
 | File | Use |
 |---|---|

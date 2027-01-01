@@ -11,7 +11,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## Since 1.0.3 (not released)
+## Release 1.0.4 (2027-01-01)
+- Tagged `v1.0.4`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ AIS byte order fixed. Up to 1.0.3 the decoder reversed the bits of every payload byte a
   second time, so ships showed wrong MMSIs, types and positions (in the NMEA too), and names
   never came (types 5, 19 and 21 were dropped). The host test's transmitter had the same
