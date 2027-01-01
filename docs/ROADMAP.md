@@ -21,6 +21,17 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   gain 12): 189 sentences, 22 senders, names from types 5, 21 and 24, two-part type 5 sentences,
   up to 71 km; power-on and battery disconnect tested.
 
+- 🔶 AIS chart: CHART in the info strip (AIS) puts a round chart in place of the panorama,
+  north up, centred on the home locator, log range scale (radius = log10(1 + km) / log10(101):
+  10 km at 0.52, 1 km at 0.15 of the radius, 100 km and beyond on the rim), a ring at 10 km,
+  N E S W. Marks: a vessel under way a triangle along its heading, one at rest a dot, a base
+  station a square, an aid to navigation a diamond; class A in the spot colour, class B in the
+  text colour, dim after 10 min unheard, gone after 30. A tap on a mark shows its data at the
+  right (name, MMSI, class, ship type, distance and bearing, status, speed, course, heading,
+  call sign, destination, size, draught, when heard). SCOPE, or a long press on the chart, goes
+  back. The senders' table (ui/ais_chart.c, 64 senders, ~7.7 KB of heap while AIS runs) replaces
+  the 48-entry names table. Host-tested (host/test_ui.c, ui_ais_chart.ppm).
+
 ## Release 1.0.3 (2026-12-31)
 - Tagged `v1.0.3`; the image in `firmware/` is built from the tag.
 - ✅ RDS view on WFM (see M4): the RDS data and a constellation in place of the panorama; a new

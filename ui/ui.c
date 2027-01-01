@@ -11,8 +11,10 @@
 #include "stations.h"
 #include "ncdxf.h"
 #include "geo.h"
+#include "ais_chart.h"
 #include "theme.h"
 #include <math.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1984,13 +1986,43 @@ static bool rds_sw_tap(int x)
     return true;
 }
 
+/* CHART / SCOPE (AIS): a switch at the right of the info strip, left of AUDIO / RF, shows the
+ * senders heard (ui/ais_chart.c) on a round chart around the home locator, log range scale to
+ * 100 km, with a ring at 10 km, in the place of the panorama and the decode lines; a tap on a
+ * mark shows that sender's data at the right. SCOPE in the title line, or a long press on the
+ * chart, goes back. Not saved. */
+static bool s_ac_view;
+static uint32_t s_ac_sel;                        /* MMSI of the selected sender, 0 = none */
+static int  s_acs_x, s_acs_w;                    /* the info strip's CHART switch */
+static int  s_ach_x, s_ach_w;                    /* the title line's SCOPE switch */
+static bool ac_avail(void) { return s_view == V_MAIN && S->decoder == DEC_AIS && ac_is_open(); }
+static bool ais_layout(void)
+{
+    if (s_ac_view && !ac_is_open()) s_ac_view = false;  /* AIS stopped: the next start shows the panorama */
+    return s_ac_view && ac_avail();
+}
+static void draw_ais_view(bool all);
+static void draw_chart_switch(int y, int right)
+{
+    int tw = tiny_w("CHART") + 8;
+    s_acs_x = right - tw; s_acs_w = tw;
+    gfx_fill(s_acs_x, y, tw, INFO_H - 1, ACC_BG);
+    gfx_text(s_acs_x + 4, y, &font_tiny, "CHART", ACC, ACC_BG);
+}
+static bool chart_sw_tap(int x)
+{
+    if (!s_acs_w || !ac_avail() || x < s_acs_x - 3 || x >= s_acs_x + s_acs_w + 3) return false;
+    s_ac_view = true; s_content_dirty = true; s_haptic = true;
+    return true;
+}
+
 /* AUDIO / RF: a switch at the right of the info strip (left of MAP / AZIMUTH) to the other
  * scope; it names the one a tap shows. Only where the scope is on screen. */
 static int s_sc_x, s_sc_w;
 static const char *scope_sw_name(void) { return ST->audio_scope ? "RF" : "AUDIO"; }
 static bool scope_sw_shown(void)
 {
-    return s_view == V_MAIN && !map_layout() && !sstv_layout() && !geo_layout() && !az_layout() && !rds_layout();
+    return s_view == V_MAIN && !map_layout() && !sstv_layout() && !geo_layout() && !az_layout() && !rds_layout() && !ais_layout();
 }
 static void draw_scope_switch(int y)
 {
@@ -2150,10 +2182,11 @@ static void draw_info(void)
     bool md = map_decoder();
     bool ss = scope_sw_shown();
     bool rs = rds_avail();
+    bool cs = ac_avail();
     const int se = stn_tuned();
     char sn[40] = "";
     if (se >= 0) snprintf(sn, sizeof sn, "%s%s", stn_name(se), stn_old(ST->utc_ms) ? " (old list)" : "");
-    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, rs, rds_layout(), sn);
+    snprintf(b, sizeof b, "%s|%s|%d|%.8s|%d%d%d%d%d%d|%.30s", z, dec, S->mode == DM_WFM && ST->stereo, S->mode == DM_WFM ? ST->rds_ps : "", md, s_map_view, ss, rs, rds_layout(), cs, sn);
     if (!changed(E_INFO, b)) return;
     gfx_fill(CX, CONT_Y, CW, INFO_H, BG);
     gfx_text(CX + 4, CONT_Y + 1, &font_tiny, z, FG, BG);
@@ -2162,7 +2195,7 @@ static void draw_info(void)
     if (S->mode == DM_WFM && ST->stereo) { gfx_text(x, CONT_Y + 1, &font_tiny, "STEREO", ACC, BG); x += tiny_w("STEREO") + 10; }
     if (S->mode == DM_WFM && ST->rds_ps[0]) gfx_text(x, CONT_Y + 1, &font_tiny, ST->rds_ps, AMBER, BG);
     if (sn[0]) {                                         /* the schedule's name, as far as there is room */
-        int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0) - (rs ? tiny_w(rds_sw_name()) + 16 : 0);
+        int right = CX1 - 4 - (md ? view_switch_w() + 8 : 0) - (ss ? tiny_w(scope_sw_name()) + 16 : 0) - (rs ? tiny_w(rds_sw_name()) + 16 : 0) - (cs ? tiny_w("CHART") + 16 : 0);
         int room = (right - x) / 7;
         if (room > 3) gfx_text_field(x, CONT_Y + 1, &font_tiny, sn, (int)strlen(sn) < room ? (int)strlen(sn) : room, AMBER, BG);
     }
@@ -2171,6 +2204,8 @@ static void draw_info(void)
     if (ss) draw_scope_switch(CONT_Y + 1);
     s_rs_w = 0;
     if (rs) draw_rds_switch(CONT_Y + 1, ss ? s_sc_x - 8 : CX1 - 2);
+    s_acs_w = 0;
+    if (cs) draw_chart_switch(CONT_Y + 1, rs ? s_rs_x - 8 : ss ? s_sc_x - 8 : CX1 - 2);
 }
 
 /* the RDS view: a constellation at the left (the last RDS_CST symbols after the carrier loop: a
@@ -2308,6 +2343,12 @@ static void draw_main_content(bool all)
     if (ml != s_map_on) { s_map_on = ml; all = true; }   /* spot map <-> panorama */
     bool rl = rds_layout();
     if (rl != s_rds_shown) { s_rds_shown = rl; all = true; }   /* RDS view <-> panorama */
+    if (ais_layout()) {                                 /* AIS chart: the chart and its panel, no info strip */
+        if (all) gfx_fill(CX, AZ_Y - 1, CW, 320 - AZ_Y + 1, BG);
+        draw_ais_view(all);
+        s_spec_dirty = false; s_dec_dirty = false;
+        return;
+    }
     if (az_layout()) {                                  /* AZIMUTH: the map and its panel, no info strip */
         if (all) gfx_fill(CX, AZ_Y - 1, CW, 320 - AZ_Y + 1, BG);
         draw_map(all);
@@ -3015,6 +3056,261 @@ static void draw_az_panel(bool all)
     az_line(y, &font_tiny, "5000 km", FG, BG);
 }
 
+/* ---------------------------------------------------------------- AIS chart (CHART / SCOPE)
+ * Title line as AZIMUTH's (decoder, frequency; SCOPE at the right). The chart: a circle AC_D
+ * across, north up, centred on the home locator; log range (ac_range) to AC_EDGE_KM at the rim,
+ * one ring at AC_RING_KM, dotted north-south and east-west lines, N E S W inside the rim. Marks:
+ * a vessel under way (over 0.5 kn) a triangle along its heading (else its course), one at rest a
+ * dot, a base station a square, an aid to navigation a diamond; class A in the map's spot colour,
+ * class B in the text colour, unheard for AC_STALE_MS dim, after AC_HIDE_MS none. Farther than
+ * the rim: on the rim. The panel at the right: the selected sender's data, then the counts. */
+#define AC_D   256                                     /* y 49 .. 304 */
+#define AC_X   (CX + 4)
+#define AC_Y   (AZ_Y + (320 - AZ_Y - AC_D) / 2)
+#define ACP_X  (AC_X + AC_D + 8)                       /* panel: x 316 .. 425 */
+#define ACP_W  (CX1 - 2 - ACP_X)
+#define AC_MK_MAX AC_MAX
+
+typedef struct {
+    float x, y;                      /* centre, chart pixels */
+    float v[3][2];                   /* triangle vertices */
+    uint8_t shape;                   /* 0 dot, 1 triangle, 2 square, 3 diamond */
+    bool sel;
+    gfx_color_t c;
+} ac_mark_t;
+typedef struct {
+    float cx, cy, R, r_ring;
+    gfx_color_t bg, sea, ring, home, sel;
+    int n; ac_mark_t m[AC_MK_MAX];   /* drawn in order: stale, fresh, the selection last */
+} ac_draw_t;
+
+static bool ac_home(double *lat, double *lon) { return S->qth[0] && geo_locator_to_latlon(S->qth, lat, lon); }
+
+/* a sender's place on the chart (pixels from the chart's top-left); false if not shown */
+static bool ac_xy(const ac_ship_t *sh, double hl, double ho, float *x, float *y)
+{
+    float km, br;
+    if (!sh->have_pos || ST->now_ms - sh->t_pos_ms >= AC_HIDE_MS || !ac_look(sh, hl, ho, &km, &br)) return false;
+    const float R = AC_D / 2.0f - 1.0f, r = R * ac_range(km), a = br * (float)(M_PI / 180.0);
+    *x = AC_D / 2 + 0.5f + r * sinf(a); *y = AC_D / 2 + 0.5f - r * cosf(a);   /* the centre: pixel (AC_D / 2, AC_D / 2) */
+    return true;
+}
+
+static float edge(const float *a, const float *b, float px, float py) { return (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]); }
+
+static void ac_row(int row, uint8_t *p, int w, void *ctx)
+{
+    const ac_draw_t *d = ctx;
+    const float py = (float)row + 0.5f, dy = py - d->cy;
+    const float rim0 = (d->R - 0.6f) * (d->R - 0.6f), rim1 = (d->R + 0.6f) * (d->R + 0.6f);
+    const float rg0 = (d->r_ring - 0.6f) * (d->r_ring - 0.6f), rg1 = (d->r_ring + 0.6f) * (d->r_ring + 0.6f);
+    int act[AC_MK_MAX], na = 0;                                           /* the marks on this row */
+    for (int k = 0; k < d->n; ++k) if (fabsf(d->m[k].y - py) <= 9.0f) act[na++] = k;
+    for (int x = 0; x < w; ++x) {
+        const float px = (float)x + 0.5f, dx = px - d->cx, r2 = dx * dx + dy * dy;
+        gfx_color_t c = d->bg;
+        if (r2 <= rim1) {
+            c = d->sea;
+            if (r2 > rim0 || (r2 > rg0 && r2 < rg1)) c = d->ring;         /* rim, the 10 km ring */
+            else if ((x == AC_D / 2 && (row & 2)) || (row == AC_D / 2 && (x & 2))) c = d->ring;   /* N-S, E-W, dotted */
+            if (fabsf(dx) <= 3.0f && fabsf(dy) <= 3.0f && (fabsf(dx) < 1.0f || fabsf(dy) < 1.0f)) c = d->home;   /* home: a cross */
+        }
+        for (int i = 0; i < na; ++i) {
+            const ac_mark_t *m = &d->m[act[i]];
+            const float mx = px - m->x, my = py - m->y;
+            if (fabsf(mx) > 9.0f) continue;
+            bool in;
+            switch (m->shape) {
+            case 1: { float e0 = edge(m->v[0], m->v[1], px, py), e1 = edge(m->v[1], m->v[2], px, py), e2 = edge(m->v[2], m->v[0], px, py);
+                      in = (e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0); break; }
+            case 2: in = fabsf(mx) <= 3.0f && fabsf(my) <= 3.0f; break;
+            case 3: in = fabsf(mx) + fabsf(my) <= 4.5f; break;
+            default: in = mx * mx + my * my <= 9.0f; break;
+            }
+            if (in) c = m->c;
+            else if (m->sel) { const float q = mx * mx + my * my; if (q >= 6.5f * 6.5f && q <= 8.0f * 8.0f) c = d->sel; }
+        }
+        gfx_put(p + 3 * x, c);
+    }
+}
+
+static void draw_ac_chart(void)
+{
+    ac_draw_t d;                                       /* ~2.9 KB on the UI task's stack (32 KB, ~4.3 KB used) */
+    const uint32_t *mc = T->map;
+    d.cx = d.cy = AC_D / 2 + 0.5f; d.R = AC_D / 2.0f - 1.0f; d.r_ring = d.R * ac_range(AC_RING_KM);
+    d.bg = BG; d.sea = (gfx_color_t)mc[WMC_SEA]; d.ring = (gfx_color_t)mc[WMC_RING];
+    d.home = (gfx_color_t)mc[WMC_HOME]; d.sel = (gfx_color_t)mc[WMC_SEL]; d.n = 0;
+    double hl, ho;
+    const bool home = ac_home(&hl, &ho);
+    for (int pass = 0; home && pass < 3; ++pass)                           /* stale, fresh, selected */
+        for (int i = 0; i < ac_count(); ++i) {
+            const ac_ship_t *sh = ac_at(i);
+            const bool stale = ST->now_ms - sh->t_pos_ms >= AC_STALE_MS, sel = sh->mmsi == s_ac_sel;
+            if (pass != (sel ? 2 : stale ? 0 : 1)) continue;
+            ac_mark_t *m = &d.m[d.n];
+            if (!ac_xy(sh, hl, ho, &m->x, &m->y)) continue;
+            m->sel = sel;
+            m->c = sel ? d.sel : stale ? d.ring : sh->kind == AC_CLASS_A ? (gfx_color_t)mc[WMC_SPOT]
+                 : sh->kind == AC_CLASS_B ? (gfx_color_t)mc[WMC_TEXT] : (gfx_color_t)mc[WMC_MARK];
+            const float dir = sh->heading >= 0 && sh->heading < 360 ? (float)sh->heading : sh->cog;
+            if (sh->kind == AC_BASE) m->shape = 2;
+            else if (sh->kind == AC_ATON) m->shape = 3;
+            else if (sh->sog_kn >= 0.5f && dir >= 0.0f && dir < 360.0f) {
+                m->shape = 1;
+                const float a = dir * (float)(M_PI / 180.0), s_ = sinf(a), c_ = cosf(a);
+                m->v[0][0] = m->x + 7.0f * s_;              m->v[0][1] = m->y - 7.0f * c_;              /* bow */
+                m->v[1][0] = m->x - 4.0f * s_ + 4.0f * c_;  m->v[1][1] = m->y + 4.0f * c_ + 4.0f * s_;
+                m->v[2][0] = m->x - 4.0f * s_ - 4.0f * c_;  m->v[2][1] = m->y + 4.0f * c_ - 4.0f * s_;
+            } else m->shape = 0;
+            d.n++;
+        }
+    gfx_rows(AC_X, AC_Y, AC_D, AC_D, ac_row, &d);
+    const gfx_color_t tc = (gfx_color_t)mc[WMC_TEXT];
+    const int th = font_tiny.h, cx = AC_X + AC_D / 2, cy = AC_Y + AC_D / 2;
+    gfx_text(cx - tiny_w("N") / 2, AC_Y + 4, &font_tiny, "N", tc, d.sea);
+    gfx_text(cx - tiny_w("S") / 2, AC_Y + AC_D - th - 4, &font_tiny, "S", tc, d.sea);
+    gfx_text(AC_X + AC_D - tiny_w("E") - 5, cy - th / 2, &font_tiny, "E", tc, d.sea);
+    gfx_text(AC_X + 5, cy - th / 2, &font_tiny, "W", tc, d.sea);
+    const int rr = (int)(d.r_ring * 0.7071f);
+    gfx_text(cx + rr + 3, cy - rr - th + 1, &font_tiny, "10 km", DIM, d.sea);
+    gfx_text(AC_X + AC_D - tiny_w("100 km"), AC_Y, &font_tiny, "100 km", DIM, BG);
+    gfx_text(AC_X + AC_D - tiny_w("log"), AC_Y + th, &font_tiny, "log", DIM, BG);
+    if (!home) {
+        gfx_text(cx - tiny_w("Set My locator") / 2, cy - th - 8, &font_tiny, "Set My locator", AMBER, d.sea);
+        gfx_text(cx - tiny_w("(MENU > Decoders)") / 2, cy + 8, &font_tiny, "(MENU > Decoders)", AMBER, d.sea);
+    }
+}
+
+static void draw_ac_head(void)
+{
+    char big[16], sml[16], b[64];
+    freq_text(S->freq_hz, big, sml);
+    snprintf(b, sizeof b, "AC|%s|%s%s", dec_name(), big, sml);
+    if (!changed(E_FREQ, b)) return;
+    gfx_fill(CX, 0, CW, AZ_Y - 1, BG);
+    int x = CX + 8, y = (AZ_Y - 2 - font_med.h) / 2;
+    gfx_text(x, y, &font_med, dec_name(), ACC, BG); x += gfx_text_width(&font_med, dec_name()) + 12;
+    gfx_text(x, y, &font_med, big, FREQ_C, BG); x += gfx_text_width(&font_med, big);
+    gfx_text(x, y, &font_med, sml, FG, BG);
+    const int tw = tiny_w("SCOPE") + 8, sy = (AZ_Y - 2 - (INFO_H - 1)) / 2;
+    s_ach_x = CX1 - 2 - tw; s_ach_w = tw;
+    gfx_fill(s_ach_x, sy, tw, INFO_H - 1, ACC_BG);
+    gfx_text(s_ach_x + 4, sy, &font_tiny, "SCOPE", ACC, ACC_BG);
+    gfx_fill(CX, AZ_Y - 2, CW, 1, LINE2);
+}
+
+/* the panel's lines: text, font, colour; a line too wide for the panel goes in font_tiny, cut */
+#define ACP_NL 20
+typedef struct { char t[ACP_NL][24]; const gfx_font_t *f[ACP_NL]; gfx_color_t c[ACP_NL]; int n; } ac_lines_t;
+static void acl(ac_lines_t *L, const gfx_font_t *f, gfx_color_t c, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void acl(ac_lines_t *L, const gfx_font_t *f, gfx_color_t c, const char *fmt, ...)
+{
+    if (L->n >= ACP_NL) return;
+    va_list ap; va_start(ap, fmt); vsnprintf(L->t[L->n], sizeof L->t[0], fmt, ap); va_end(ap);
+    if (gfx_text_width(f, L->t[L->n]) > ACP_W) f = &font_tiny;
+    const int cells = ACP_W / tiny_w("M");
+    if (f == &font_tiny && (int)strlen(L->t[L->n]) > cells) L->t[L->n][cells] = 0;
+    L->f[L->n] = f; L->c[L->n] = c; L->n++;
+}
+static void acl_wrap(ac_lines_t *L, gfx_color_t c, const char *s)       /* a long name over two lines, at a space */
+{
+    const int cells = ACP_W / tiny_w("M"), n = (int)strlen(s);
+    if (gfx_text_width(&font_small, s) <= ACP_W || n <= cells) { acl(L, &font_small, c, "%s", s); return; }
+    int cut = cells; while (cut > cells / 2 && s[cut] != ' ') --cut;
+    if (s[cut] != ' ') cut = cells;
+    acl(L, &font_tiny, c, "%.*s", cut, s);
+    acl(L, &font_tiny, c, "%s", s + cut + (s[cut] == ' '));
+}
+
+static void draw_ac_panel(bool all)
+{
+    ac_lines_t L;                                      /* on the stack, as the chart's marks */
+    static uint32_t last;                              /* a hash (FNV-1a) of what is on screen */
+    memset(&L, 0, sizeof L);
+    double hl = 0, ho = 0;
+    const bool home = ac_home(&hl, &ho);
+    const ac_ship_t *sh = s_ac_sel ? ac_find(s_ac_sel) : NULL;
+    if (s_ac_sel && !sh) s_ac_sel = 0;                                     /* it gave way in the table */
+    int shown = 0;
+    for (int i = 0; i < ac_count(); ++i) { float x, y; if (home && ac_xy(ac_at(i), hl, ho, &x, &y)) shown++; }
+    if (sh) {
+        acl_wrap(&L, FG, sh->name[0] ? sh->name : "(no name yet)");
+        acl(&L, &font_tiny, DIM, "MMSI %09lu", (unsigned long)sh->mmsi);
+        acl(&L, &font_tiny, FG, "%s", ac_kind_name(sh->kind));
+        if (ac_type_name(sh->ship_type)[0]) acl(&L, &font_tiny, FG, "%s", ac_type_name(sh->ship_type));
+        float km, br;
+        if (home && ac_look(sh, hl, ho, &km, &br)) acl(&L, &font_small, ACC, km < 10.0f ? "%.1f km %03.0f" : "%.0f km %03.0f", (double)km, (double)br);
+        else if (!sh->have_pos) acl(&L, &font_tiny, DIM, "no position yet");
+        if (ac_nav_name(sh->nav_status)[0]) acl(&L, &font_tiny, FG, "%s", ac_nav_name(sh->nav_status));
+        if (sh->sog_kn >= 0.0f) acl(&L, &font_tiny, FG, "%.1f kn", (double)sh->sog_kn);
+        if (sh->cog >= 0.0f || sh->heading >= 0) {
+            char c1[12] = "", c2[12] = "";
+            if (sh->cog >= 0.0f) snprintf(c1, sizeof c1, "COG %03.0f ", (double)sh->cog);
+            if (sh->heading >= 0 && sh->heading < 360) snprintf(c2, sizeof c2, "HDG %03d", sh->heading);
+            acl(&L, &font_tiny, FG, "%s%s", c1, c2);
+        }
+        if (sh->callsign[0]) acl(&L, &font_tiny, FG, "call %s", sh->callsign);
+        if (sh->dest[0]) acl(&L, &font_tiny, FG, "> %s", sh->dest);
+        if (sh->len_m) acl(&L, &font_tiny, FG, "%u x %u m", (unsigned)sh->len_m, (unsigned)sh->beam_m);
+        if (sh->draught_m > 0.0f) acl(&L, &font_tiny, FG, "draught %.1f m", (double)sh->draught_m);
+        const uint32_t age = (ST->now_ms - sh->t_ms) / 1000u;
+        if (age < 120u) acl(&L, &font_tiny, DIM, "heard %lu s ago", (unsigned long)age);
+        else acl(&L, &font_tiny, DIM, "heard %lu min ago", (unsigned long)(age / 60u));
+        acl(&L, &font_tiny, DIM, "%u msgs, ch %c", (unsigned)sh->msgs, sh->channel ? sh->channel : '?');
+    } else {
+        acl(&L, &font_tiny, FG, "Tap a mark");
+        acl(&L, &font_tiny, FG, "to see the");
+        acl(&L, &font_tiny, FG, "sender's data.");
+    }
+    const int top = L.n;                                                  /* the counts: at the bottom */
+    acl(&L, &font_tiny, FG, "%d heard", ac_count());
+    acl(&L, &font_tiny, FG, "%d on the chart", shown);
+    if (home) acl(&L, &font_tiny, DIM, "home %.6s", S->qth); else acl(&L, &font_tiny, AMBER, "home not set");
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < L.n; ++i) for (const char *c = L.t[i]; ; ++c) { h = (h ^ (uint8_t)*c) * 16777619u; if (!*c) break; }
+    if (!all && h == last) return;
+    last = h;
+    const int yb = 320 - 2 - (L.n - top) * (font_tiny.h + 1);
+    int y = AZ_Y;                                      /* line by line, each cleared as it is drawn: no flicker */
+    for (int i = 0; i < L.n; ++i) {
+        if (i == top) { if (yb > y) gfx_fill(ACP_X, y, ACP_W + 2, yb - y, BG); y = yb; }
+        const int h = L.f[i]->h + 1 + (i == 0 && y == AZ_Y ? 2 : 0);
+        if (i < top && y + h > yb - 4) continue;                          /* no room: the last data lines go */
+        gfx_fill(ACP_X, y, ACP_W + 2, h, BG);
+        gfx_text(ACP_X, y + h - L.f[i]->h - 1, L.f[i], L.t[i], L.c[i], BG);
+        y += h;
+    }
+    if (y < 320) gfx_fill(ACP_X, y, ACP_W + 2, 320 - y, BG);
+}
+
+/* the chart repainted on a new message (at most once a second), a new selection, and every
+ * 10 s (marks go dim and go); the panel when its text changes (the age: each second) */
+static void draw_ais_view(bool all)
+{
+    static uint32_t gen, sel, at;
+    const bool news = ac_gen() != gen && ST->now_ms - at >= 1000u;
+    if (all || news || sel != s_ac_sel || ST->now_ms - at >= 10000u) {
+        draw_ac_chart();
+        gen = ac_gen(); sel = s_ac_sel; at = ST->now_ms;
+    }
+    draw_ac_panel(all);
+}
+
+/* a tap on the chart: the nearest mark within 14 px, else none */
+static void ac_tap(int x, int y)
+{
+    double hl, ho;
+    uint32_t best = 0; float bd = 14.0f * 14.0f;
+    for (int i = 0; ac_home(&hl, &ho) && i < ac_count(); ++i) {
+        float sx, sy;
+        if (!ac_xy(ac_at(i), hl, ho, &sx, &sy)) continue;
+        const float q = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+        if (q < bd) { bd = q; best = ac_at(i)->mmsi; }
+    }
+    s_ac_sel = best;
+}
+
 /* the theme in S->theme: the UI colours, the scope's and the map's, then everything redrawn */
 static void theme_apply(void)
 {
@@ -3034,12 +3330,13 @@ void ui_draw(void)
     if (s_view == V_SSTV) { draw_sstv_full(); return; }
     if (s_view == V_TCAL) { draw_tcal(); return; }
     if (s_need_full) { s_need_full = false; ui_full_redraw(); return; }
-    static bool az_on;
-    bool az = az_layout();
-    if (az != az_on) { az_on = az; ui_full_redraw(); return; }   /* the azimuth view has its own header */
+    static bool az_on, ac_on;
+    bool az = az_layout() || ais_layout(), ac = ais_layout();
+    if (az != az_on || ac != ac_on) { az_on = az; ac_on = ac; ui_full_redraw(); return; }   /* the azimuth view and the AIS chart have their own header */
     if (s_full && !az) gfx_fill(CX, CONT_Y - 1, CW, 1, LINE2);
     draw_nav();
-    if (az) draw_az_head();
+    if (ac) draw_ac_head();
+    else if (az) draw_az_head();
     else { draw_freq(); draw_smeter(); draw_chips(); }
     draw_content();
     draw_rail();
@@ -3303,6 +3600,15 @@ static ui_action_t tap(int x, int y)
         if (y >= 266 && y < 294) { s_haptic = true; nr_step(); return a; }   /* noise reduction */
         return a;
     }
+    if (ais_layout()) {                                  /* AIS chart: title line, chart, panel */
+        if (y < AZ_Y) {
+            if (s_ach_w && x >= s_ach_x - 3) { s_ac_view = false; s_haptic = true; }   /* SCOPE */
+            else if (x < ACP_X) { s_haptic = true; go(V_KEYPAD); }
+            return a;
+        }
+        if (x >= AC_X && x < AC_X + AC_D && y >= AC_Y && y < AC_Y + AC_D) { ac_tap(x - AC_X, y - AC_Y); s_haptic = true; }
+        return a;
+    }
     if (az_layout()) {                                   /* AZIMUTH: title line, map, panel */
         if (y < AZ_Y) { if (!mv_tap(x) && x < AZP_X) { s_haptic = true; go(V_KEYPAD); } return a; }
         if (x >= AZ_X && x < AZ_X + AZ_S && y < AZ_Y + AZ_S) { wm_tap(x - AZ_X, y - AZ_Y, AZ_S, AZ_S); s_map_dirty = true; s_haptic = true; }
@@ -3322,6 +3628,7 @@ static ui_action_t tap(int x, int y)
     switch (s_view) {
     case V_MAIN: {
         if (y < CONT_Y + INFO_H && rds_sw_tap(x)) return a;                 /* RDS / SCOPE (WFM) */
+        if (y < CONT_Y + INFO_H && chart_sw_tap(x)) return a;               /* CHART (AIS) */
         if (y < CONT_Y + INFO_H && scope_sw_tap(x)) return a;               /* AUDIO / RF */
         if (rds_layout()) return a;                                         /* the RDS view: nothing to tune */
         if (map_decoder() && y < CONT_Y + INFO_H && mv_tap(x)) return a;   /* SCOPE / MAP / AZIMUTH */
@@ -3398,7 +3705,7 @@ static bool zoom_step(int d)                      /* one width wider (+1) or nar
 
 static bool in_spectrum(int x, int y)            /* main view, spectrum + scale + waterfall */
 {
-    if (s_view != V_MAIN || x < CX || x >= CX1 || y < CONT_Y + INFO_H || sstv_layout() || geo_layout() || map_layout() || rds_layout()) return false;
+    if (s_view != V_MAIN || x < CX || x >= CX1 || y < CONT_Y + INFO_H || sstv_layout() || geo_layout() || map_layout() || rds_layout() || ais_layout()) return false;
     int hs, hw, ys, ysc, yw, yd;
     spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
     return y >= ys && y < yd;
@@ -3427,6 +3734,10 @@ static ui_action_t long_press(int x, int y)
         if (i >= 0 && cell < (int)SET_NMEM) { a.kind = UIA_SAVE_MEM; a.arg = cell; s_content_dirty = true; s_haptic = true; }
         return a;
     }
+    if (ais_layout()) {                                                         /* AIS chart -> the panorama */
+        if (y >= AZ_Y && x >= AC_X && x < AC_X + AC_D) { s_ac_view = false; s_content_dirty = true; s_haptic = true; }
+        return a;
+    }
     if (az_layout()) {                                                          /* azimuth map -> audio scope */
         if (y >= AZ_Y && x >= AZ_X && x < AZ_X + AZ_S) { set_map_view(MV_SCOPE); s_content_dirty = true; s_haptic = true; }
         return a;
@@ -3439,7 +3750,7 @@ static ui_action_t long_press(int x, int y)
         set_map_view(MV_SCOPE); s_content_dirty = true; s_haptic = true;
         return a;
     }
-    if (s_view == V_MAIN && x >= CX && x < CX1 && !sstv_layout() && !geo_layout() && !map_layout() && !az_layout() && !rds_layout()) {
+    if (s_view == V_MAIN && x >= CX && x < CX1 && !sstv_layout() && !geo_layout() && !map_layout() && !az_layout() && !rds_layout() && !ais_layout()) {
         int hs, hw, ys, ysc, yw, yd;
         if (spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd) && y >= yd) {          /* decoder text held: clear it */
             ui_clear_decodes(); s_haptic = true; a.kind = UIA_CLEAR_DECODES;
@@ -3784,7 +4095,7 @@ static uint32_t freq_digit_at(int x, int y)
 
 ui_action_t ui_wheel_at(int x, int y, int detents)
 {
-    uint32_t p = az_layout() ? 0 : freq_digit_at(x, y);   /* the azimuth view: no frequency digits there */
+    uint32_t p = az_layout() || ais_layout() ? 0 : freq_digit_at(x, y);   /* the azimuth view, the AIS chart: no frequency digits there */
     if (!p) return ui_encoders(detents, 0);
     int64_t f = (int64_t)S->freq_hz + (int64_t)detents * p;
     if (f < SET_FREQ_MIN_HZ) f = SET_FREQ_MIN_HZ;

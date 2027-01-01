@@ -8,6 +8,8 @@
 #include "sigmon.h"
 #include "settings.h"
 #include "wspr_map.h"
+#include "ais_chart.h"
+#include "geo.h"
 #include "theme.h"
 #include <math.h>
 #include <stdio.h>
@@ -334,6 +336,106 @@ int main(void)
             tapxy(360, 72); ST.now_ms += 300; ui_draw();
             CHECK(!ACCPX(cx, cy) && S.scope_flip == sf, "USB: no RDS switch, a tap there changes nothing");
             S.freq_hz = f0; S.mode = m0; S.decoder = d0; ST.stereo = false; ST.rds_ps[0] = 0;
+            ui_full_redraw(); ui_draw();
+        }
+        {   /* AIS chart (CHART / SCOPE): the senders table (log range scale, static data merged, the
+             * oldest gives way), then the view: a switch in the info strip, marks on a round chart
+             * around the home locator, a tap selects and the panel shows the data, SCOPE or a long
+             * press goes back, dim when old, gone when older */
+            CHECK(fabsf(ac_range(10.0f) - 0.5196f) < 0.001f && ac_range(100.0f) == 1.0f && ac_range(500.0f) == 1.0f && ac_range(0.0f) == 0.0f,
+                  "AIS chart: log scale, 10 km at 0.52 of the radius (%.4f), 100 km and beyond on the rim", (double)ac_range(10.0f));
+            CHECK(fabsf(ac_range(1.0f) - 0.1502f) < 0.001f, "AIS chart: 1 km at 0.15 of the radius (%.4f)", (double)ac_range(1.0f));
+            ac_close();
+            static ais_msg_t m;
+            memset(&m, 0, sizeof m);
+            m.type = 1; m.mmsi = 503000241; m.channel = 'B';
+            CHECK(ac_update(&m, ST.now_ms) == NULL, "AIS chart: nothing stored while the table is closed");
+            CHECK(ac_open() && ac_count() == 0, "AIS chart: the table opens empty");
+            double hl, ho; geo_locator_to_latlon("QF22lb", &hl, &ho);
+            m.have_pos = 1; m.lat = hl - 0.2; m.lon = ho + 0.1; m.sog_kn = 12.0f; m.cog = 90.0f; m.heading = 92; m.nav_status = 0; m.snr_db = 20.0f;
+            ac_update(&m, ST.now_ms);
+            static ais_msg_t st5;                                         /* the static report: no position */
+            memset(&st5, 0, sizeof st5);
+            st5.type = 5; st5.mmsi = 503000241; st5.channel = 'A'; st5.heading = -1; st5.sog_kn = st5.cog = -1.0f; st5.nav_status = -1;
+            strcpy(st5.name, "SPIRIT OF THE BAY"); strcpy(st5.callsign, "VJT1234"); strcpy(st5.destination, "MELBOURNE");
+            st5.ship_type = 70; st5.to_bow = 150; st5.to_stern = 50; st5.to_port = 16; st5.to_starboard = 16; st5.draught_m = 8.5f;
+            const ac_ship_t *e = ac_update(&st5, ST.now_ms);
+            CHECK(e && ac_count() == 1 && !strcmp(e->name, "SPIRIT OF THE BAY") && e->len_m == 200 && e->beam_m == 32 && e->kind == AC_CLASS_A &&
+                  e->have_pos && fabsf(e->lat - (float)m.lat) < 1e-4f && e->sog_kn == 12.0f && e->msgs == 2 && !strcmp(ac_type_name(e->ship_type), "Cargo"),
+                  "AIS chart: the static report merges into the sender, its position kept");
+            static ais_msg_t b4;                                          /* a base station, 5 km north */
+            memset(&b4, 0, sizeof b4);
+            b4.type = 4; b4.mmsi = 5030280; b4.channel = 'A'; b4.have_pos = 1; b4.lat = hl + 0.045; b4.lon = ho; b4.heading = -1; b4.sog_kn = b4.cog = -1.0f; b4.nav_status = -1;
+            ac_update(&b4, ST.now_ms);
+            CHECK(ac_find(5030280) && ac_find(5030280)->kind == AC_BASE, "AIS chart: a type 4 is a base station");
+            const uint32_t af0 = S.freq_hz; const uint8_t am0 = S.mode, ad0 = S.decoder;
+            char aq0[sizeof S.qth]; memcpy(aq0, S.qth, sizeof aq0);
+            S.decoder = DEC_AIS; S.mode = DM_NFM; S.freq_hz = 162000000u; strcpy(S.qth, "QF22lb");
+            ui_full_redraw(); ui_draw();
+            int rx[8], rw[8], nr = 0;                                     /* the info strip's switches: CHART is the leftmost */
+            const uint32_t abg = THEMES[S.theme].acc_bg;
+            for (int x = 48; x < 428 && nr < 8; ++x)
+                if (RVPX(x, 66) == abg && RVPX(x - 1, 66) != abg) { rx[nr] = x; rw[nr] = 0; while (RVPX(x, 66) == abg) { ++x; ++rw[nr]; } ++nr; }
+            CHECK(nr >= 2, "AIS: a CHART switch left of AUDIO / RF (%d switches)", nr);
+            ppm("ais_switch");
+            #define AISCX 52
+            #define AISCY 49                                                /* ui.c AC_X, AC_Y: the chart 256 across */
+            const uint32_t *mc = THEMES[S.theme].map;
+            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "AIS: the panorama first, no chart");
+            if (nr >= 2) tapxy(rx[0] + rw[0] / 2, 70);
+            ST.now_ms += 1100; ui_draw();
+            CHECK(RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME], "CHART: a tap shows the chart, home at its centre");
+            geo_look_t g = geo_look(hl, ho, 0, m.lat, m.lon, 0);
+            const float R = 127.0f, rr = R * ac_range((float)g.dist_km), ang = (float)(g.bearing_deg * M_PI / 180.0);
+            const int sx = AISCX + (int)floorf(128.5f + rr * sinf(ang)), sy = AISCY + (int)floorf(128.5f - rr * cosf(ang));
+            CHECK(RVPX(sx, sy) == mc[WMC_SPOT], "CHART: the class A vessel %.1f km at %.0f deg marked in the spot colour at (%d, %d)",
+                  g.dist_km, g.bearing_deg, sx, sy);
+            const float rb = R * ac_range(5.0f);
+            CHECK(RVPX(AISCX + 128, AISCY + (int)floorf(128.5f - rb)) == mc[WMC_MARK], "CHART: the base station 5 km north, a grey square");
+            int accp = 0;
+            for (int x = 316; x < 426; ++x) for (int y = 34; y < 320; ++y) accp += RVPX(x, y) == (uint32_t)THEMES[S.theme].acc;
+            CHECK(accp == 0, "CHART: nothing selected, no distance in the panel");
+            tapxy(sx + 3, sy - 2); ST.now_ms += 100; ui_draw();
+            CHECK(RVPX(sx, sy) == mc[WMC_SEL], "CHART: a tap near the mark selects it (selection colour)");
+            accp = 0;
+            for (int x = 316; x < 426; ++x) for (int y = 34; y < 320; ++y) accp += RVPX(x, y) == (uint32_t)THEMES[S.theme].acc;
+            CHECK(accp > 30, "CHART: the panel shows the selected vessel's distance (%d px)", accp);
+            ppm("ais_chart");
+            tapxy(AISCX + 20, AISCY + 128); ST.now_ms += 100; ui_draw();      /* no mark there */
+            CHECK(RVPX(sx, sy) == mc[WMC_SPOT], "CHART: a tap away from the marks clears the selection");
+            ST.now_ms += AC_STALE_MS; ui_draw();
+            CHECK(RVPX(sx, sy) == mc[WMC_RING], "CHART: unheard for 10 min, the mark dims");
+            ST.now_ms += AC_HIDE_MS - AC_STALE_MS; ui_draw();
+            CHECK(RVPX(sx, sy) == mc[WMC_SEA], "CHART: unheard for 30 min, the mark goes");
+            m.heading = 180; ac_update(&m, ST.now_ms); ST.now_ms += 1100; ui_draw();
+            CHECK(RVPX(sx, sy) == mc[WMC_SPOT], "CHART: heard again, marked again");
+            tapxy(420, 14);                                               /* SCOPE in the title line */
+            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: SCOPE goes back to the panorama");
+            tapxy(rx[0] + rw[0] / 2, 70); ST.now_ms += 1100; ui_draw();
+            CHECK(RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME], "CHART: shown again");
+            holdxy(AISCX + 60, AISCY + 200);
+            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: a long press on the chart goes back");
+            S.qth[0] = 0;
+            tapxy(rx[0] + rw[0] / 2, 70); ST.now_ms += 1100; ui_draw();
+            int amb = 0;
+            for (int x = AISCX + 40; x < AISCX + 216; ++x) for (int y = AISCY + 100; y < AISCY + 156; ++y) amb += RVPX(x, y) == (uint32_t)THEMES[S.theme].amber;
+            CHECK(amb > 20 && RVPX(sx, sy) == mc[WMC_SEA], "CHART: no locator, no marks and a note to set one (%d px)", amb);
+            ppm("ais_chart_noqth");
+            tapxy(420, 14);
+            for (uint32_t k = 0; k < AC_MAX; ++k) { m.mmsi = 200000000u + k; ac_update(&m, ST.now_ms + 1000u + k); }
+            CHECK(ac_count() == AC_MAX && !ac_find(503000241) && ac_find(5030280) == NULL && ac_find(200000000u + AC_MAX - 1),
+                  "AIS chart: a full table gives the oldest senders' places to new ones");
+            tapxy(rx[0] + rw[0] / 2, 70); ST.now_ms += 1100; ui_draw();
+            CHECK(RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME], "CHART: shown before AIS stops");
+            ac_close(); ui_draw(); ac_open(); ui_draw();
+            CHECK(RVPX(AISCX + 128, AISCY + 128) != mc[WMC_HOME], "CHART: AIS stopped and started again: the panorama first");
+            S.decoder = DEC_OFF; ui_full_redraw(); ui_draw();
+            int nr2 = 0;
+            for (int x = 48; x < 428; ++x) if (RVPX(x, 66) == abg && RVPX(x - 1, 66) != abg) nr2++;
+            CHECK(nr2 == nr - 1, "no AIS: no CHART switch (%d, was %d)", nr2, nr);
+            ac_close();
+            memcpy(S.qth, aq0, sizeof aq0);
+            S.freq_hz = af0; S.mode = am0; S.decoder = ad0;
             ui_full_redraw(); ui_draw();
         }
         S.freq_hz = 7107300; S.decoder = DEC_FT8;

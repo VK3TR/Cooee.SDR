@@ -53,6 +53,7 @@
 #include "sstv_rx.h"
 #include "aprs_rx.h"
 #include "ais_rx.h"
+#include "ais_chart.h"
 #include "wide_iq.h"
 #include "mesh_rx.h"
 #include "horus_rx.h"
@@ -218,10 +219,6 @@ static wide_iq_sample_t *s_wiq_ring;
 static mesh_rx_t *s_mesh;
 #define WIQ_RING WIDE_IQ_RING_DEFAULT
 #define AIS_SPLIT_HZ 25000                   /* dial 162.000: A 161.975, B 162.025 */
-#define AIS_NAMES 48
-typedef struct { uint32_t mmsi; char name[35]; } ais_name_t;   /* as ais_msg_t.name */
-static ais_name_t *s_ais_names;               /* heap, with the decoder */
-static unsigned s_ais_next;
 
 static rs41_rx_t *s_rs41;
 static imet_rx_t *s_imet;                    /* SONDE, type iMet-4 */
@@ -1564,7 +1561,7 @@ static void sonde_stop(void)
     m17_voice_stop();                                /* after the receiver: it calls the voice */
     ism_rx_destroy(s_ism); s_ism = NULL;
     for (int i = 0; i < 2; ++i) { ais_rx_destroy(s_ais[i]); s_ais[i] = NULL; }
-    free(s_ais_names); s_ais_names = NULL;
+    ac_close();
     free(s_wwv); s_wwv = NULL;
     /* the tap goes even while a narrow view shows: the next decoder takes its memory first (FT8
      * needs ~328 KB in one piece), and siq_spec_update opens the view's ring again after it */
@@ -1795,28 +1792,16 @@ static bool aprs_start(void)
     return s_aprs != NULL;
 }
 
-/* ---- AIS: ship names arrive in static reports (5, 19, 24), positions in others;
- * a small table puts names on position lines */
-
-static const char *ais_name(uint32_t mmsi, const char *nm)
-{
-    if (!s_ais_names) return "";
-    for (int i = 0; i < AIS_NAMES; ++i)
-        if (s_ais_names[i].mmsi == mmsi) {
-            if (nm && nm[0]) snprintf(s_ais_names[i].name, sizeof s_ais_names[i].name, "%s", nm);
-            return s_ais_names[i].name;
-        }
-    if (!nm || !nm[0]) return "";
-    ais_name_t *e = &s_ais_names[s_ais_next++ % AIS_NAMES];
-    e->mmsi = mmsi; snprintf(e->name, sizeof e->name, "%s", nm);
-    return e->name;
-}
+/* ---- AIS: ship names arrive in static reports (5, 19, 21, 24), positions in others; the
+ * senders' table (ui/ais_chart.c, heap while AIS runs) puts names on position lines and
+ * feeds the chart view */
 
 static void on_ais(const ais_msg_t *m, void *u)
 {
     (void)u;
     for (int i = 0; i < m->n_nmea; ++i) rtt_printf("%s\n", m->nmea[i]);
-    const char *nm = ais_name(m->mmsi, m->name);
+    const ac_ship_t *sh = ac_update(m, board_millis());
+    const char *nm = sh ? sh->name : m->name;
     char line[96], where[24] = "";
     if (m->have_pos) {
         double hl, ho;
@@ -1840,10 +1825,10 @@ DFR_STRUCT(ais, ais_msg_t)
 static bool ais_start(void)
 {
     sonde_stop();
-    s_ais_names = calloc(AIS_NAMES, sizeof *s_ais_names);
+    const bool table = ac_open();
     s_ais[0] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'A', dfr_ais, NULL);
     s_ais[1] = ais_rx_create((float)SONDE_IQ_FS_OUT, 'B', dfr_ais, NULL);
-    if (!s_ais_names || !s_ais[0] || !s_ais[1] || !siq_start(true)) { sonde_stop(); return false; }
+    if (!table || !s_ais[0] || !s_ais[1] || !siq_start(true)) { sonde_stop(); return false; }
     rtt_printf("ais: 2 x %lu bytes of heap; dial 162.000 MHz, channels A 161.975 / B 162.025\n",
                (unsigned long)ais_rx_state_size());
     return true;
