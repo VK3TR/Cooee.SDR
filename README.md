@@ -223,7 +223,7 @@ positions appear on the screen and in the USB log.
 | SONDE | Radiosondes on weather balloons; choose the type (or HORUS) on the SONDE screen. With a position fix, a QR code of it (`geo:lat,lon`, for a phone's map) shows in place of the spectrum and waterfall, and follows each new fix. Vaisala RS41 (400–406 MHz): serial, position, altitude, climb rate, burst-kill state. InterMet iMet-4 (AFSK 1200 Bd): position, altitude, climb, temperature, humidity, pressure. Meteolabor SRS-C50 (AFSK 2400 Bd): serial, position, altitude, climb, temperature, humidity | Host-tested |
 | HORUS | Amateur high-altitude balloons: Horus Binary v1/v2 (4FSK) and UKHAS RTTY. On the SONDE screen; position QR code as SONDE | Host-tested |
 | APRS | AFSK 1200 packet (145.175 MHz in Australia): positions (plain, compressed, Mic-E), objects, messages, status | Decodes on air |
-| AIS | Ship positions and names on both marine AIS channels (161.975 and 162.025 MHz) at once; NMEA `!AIVDM` in the log | Decodes on air |
+| AIS | Ship positions and names on both marine AIS channels (161.975 and 162.025 MHz) at once; NMEA `!AIVDM` in the log | Host-tested. Up to v1.0.3 the ships shown were wrong and names never came; fixed, not yet retested on air |
 | POCSAG | Pagers at 512, 1200 and 2400 Bd (found automatically): numeric, alphanumeric and tone-only | Decodes on air |
 | SSTV | Slow-scan TV pictures: Robot 36/72, Martin, Scottie, PD 50–290 (ISS); picture on screen, tap for full size | Decodes on air |
 | MESH | Meshtastic LoRa, receive only: LongFast (919.875 MHz AU), default channel key; text, positions, node names, telemetry | Decodes on air |

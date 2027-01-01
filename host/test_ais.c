@@ -5,13 +5,14 @@
  * decodes of public !AIVDM sentences (types 1, 3, 4, 5, 18, 19, 21, 24 A/B,
  * 27); NMEA checksums; armour round trip and fragment split.
  * Transmitter (written independently of the decoder): message bits -> octets
- * (bit-reversed, LSB first on air) + FCS (bit-serial CRC) -> ramp (8 bits),
- * training 0101... (24), flag, bit-stuffed data + FCS, flag, 4 buffer bits ->
- * NRZI -> GMSK BT 0.4, h 0.5, 9600 Bd (+-ppm), generated at 160 kHz. Channel A
- * at -25 kHz, B at +25 kHz from the LO (dial 162.000 MHz), each packet with
- * its own frequency offset and timing; complex white noise; peaks ~ -20 dBFS;
- * int16 SAI L/R slots (L = Q, R = I) in 2048-frame blocks -> two sonde_iq taps
- * (shift -25 / +25 kHz, 32 kHz out) -> two ais_rx.
+ * (each sent LSB first, so each 8-bit group is reversed on air) + FCS
+ * (bit-serial CRC) -> ramp (8 bits), training 0101... (24), flag, bit-stuffed
+ * data + FCS, flag, 4 buffer bits -> NRZI -> GMSK BT 0.4, h 0.5, 9600 Bd
+ * (+-ppm), generated at 160 kHz. Channel A at -25 kHz, B at +25 kHz from the
+ * LO (dial 162.000 MHz), each packet with its own frequency offset and timing;
+ * complex white noise; peaks ~ -20 dBFS; int16 SAI L/R slots (L = Q, R = I)
+ * in 2048-frame blocks -> two sonde_iq taps (shift -25 / +25 kHz, 32 kHz out)
+ * -> two ais_rx.
  * Checks: the public sentences over the air give the same NMEA; frequency
  * offset sweep; Eb/N0 sweep (decode rate, false decodes, crosstalk); noise
  * only for many minutes (no CRC-passing frames reported); host timing.
@@ -250,11 +251,11 @@ static void build_pkt(pkt_t *p, const uint8_t *bits, int nb)
 {
     uint8_t oct[AIS_MAX_BYTES + 2];
     int no = nb / 8;
-    for (int i = 0; i < no; ++i) {
-        uint8_t v = bits[i], r = 0;
-        for (int k = 0; k < 8; ++k) r = (uint8_t)((r << 1) | ((v >> k) & 1));
-        oct[i] = r;
-    }
+    /* Octet i holds message bits 8i..8i+7 MSB first and goes out LSB first, so
+     * on air each 8-bit group of the message is reversed (ITU-R M.1371 Annex 2,
+     * 3.2.2.1). An earlier version reversed the octet first as well, which sent
+     * the message in plain order and hid the same mistake in the decoder. */
+    memcpy(oct, bits, (size_t)no);
     uint16_t fcs = tx_crc(oct, no);
     oct[no] = (uint8_t)fcs; oct[no + 1] = (uint8_t)(fcs >> 8);
     static uint8_t raw[MAXSYM];

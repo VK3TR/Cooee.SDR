@@ -11,6 +11,14 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Since 1.0.3 (not released)
+- 🔶 AIS byte order fixed. Up to 1.0.3 the decoder reversed the bits of every payload byte a
+  second time, so ships showed wrong MMSIs, types and positions (in the NMEA too), and names
+  never came (types 5, 19 and 21 were dropped). The host test's transmitter had the same
+  mistake, so the test passed. Found in an 8 h log on the owner's radio (2026-12-31): 11,791
+  frames passed the CRC, and undone by hand they gave 48 real senders around Port Phillip, up to
+  76 km. Host-tested (the corrected test fails on the old decoder); not yet tested on the radio.
+
 ## Release 1.0.3 (2026-12-31)
 - Tagged `v1.0.3`; the image in `firmware/` is built from the tag.
 - ✅ RDS view on WFM (see M4): the RDS data and a constellation in place of the panorama; a new
@@ -173,8 +181,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   host-tested; 🔶 on air
 - ✅ WSPR-2 (wsprd port, 100 % to −29 dB on the host, 143 KB static RAM); decodes on air
 - ✅ Balloon tracking: SONDE (Vaisala RS41, InterMet iMet-4 and Meteolabor SRS-C50 weather balloons, own 32 kHz I/Q tap) and HORUS (Horus Binary v1/v2 + UKHAS RTTY, horusdemodlib port), range/bearing/elevation from `qth`; 🔶 on air
-- ✅ APRS (AFSK 1200, Mic-E/compressed/objects/messages), AIS (both channels, NMEA out) and
-  SSTV (Robot/Martin/Scottie/PD, picture view): decode on air
+- ✅ APRS (AFSK 1200, Mic-E/compressed/objects/messages) and SSTV (Robot/Martin/Scottie/PD,
+  picture view): decode on air. AIS (both channels, NMEA out): 🔶 the byte order is fixed since
+  1.0.3 (see above), to be tested on air again
 - ✅ M17 phase 1 (receive): LSF callsigns/type/CAN, late join from the LICH, META text,
   SMS packets; host-tested (spec transmitter, AWGN, +-1 kHz, +-100 ppm). Not yet heard on air
 - ✅ M17 phase 2: Codec 2 voice (3200 and 1600) on the speaker, in its own task with a

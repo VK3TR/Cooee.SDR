@@ -84,7 +84,7 @@ struct ais_rx {
      * its noise floor (minimum of 256-sample means, rising 1 dB/s) */
     float pwr, cpwr, floor, facc, frise; int fcnt;
 
-    uint8_t buf[BUF_BYTES];           /* de-stuffed frame, octets LSB first */
+    uint8_t buf[BUF_BYTES];           /* de-stuffed frame, first bit received in bit 0 */
 
     /* duplicate suppression */
     uint16_t last_crc, last_nbits; uint32_t last_t; int have_last;
@@ -437,13 +437,14 @@ static int try_frame(ais_rx_t *rx, const frm_t *L, int li, int nb, int fixed)
     if (rx->have_last && crc == rx->last_crc && nb == rx->last_nbits &&
         rx->nsamp - rx->last_t < (uint32_t)(4.0f * rx->sps)) { rx->st.duplicates++; return 1; }
 
+    /* Each octet went out LSB first and destuff() put the first bit received in
+     * bit 0, so buf[] read MSB first is already the message bit order. (Reversing
+     * the octets here too made v1.0.3 report type 1/3/4 as 8/12/2 with wrong
+     * fields, and drop types 5, 19 and 21 as implausible: seen on the radio in an
+     * 8 h log on 2026-12-31, where undoing the reversal gave real ships.) */
     uint8_t bits[AIS_MAX_BYTES];
     const int pb = nb - 16;
-    for (int i = 0; i < nbytes - 2; ++i) {           /* octets went out LSB first */
-        uint8_t v = buf[i], r = 0;
-        for (int k = 0; k < 8; ++k) r = (uint8_t)((r << 1) | ((v >> k) & 1));
-        bits[i] = r;
-    }
+    memcpy(bits, buf, (size_t)(nbytes - 2));
     int type = bits[0] >> 2;
     if (!plausible(type, pb)) { rx->st.rejected++; return 1; }
     rx->have_last = 1; rx->last_crc = crc; rx->last_nbits = (uint16_t)nb; rx->last_t = rx->nsamp;
