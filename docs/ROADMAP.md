@@ -159,6 +159,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   theme colours; a moving needle redraws only the pixels near it. On the radio 2026-12-29, also
   after a power-on with the battery disconnected. UI CPU on an NFM signal at -83 dBm, 40 s each:
   dial 19.5 %, bar 19.5 %; a 30 dB swing of the needle adds about 1 % for a second
+- ✅ S-meter peak hold (by DL8LDN): the highest level stays for 1.2 s, then falls one bar
+  segment every 60 ms (counted from the time, not the screen frames); the bar marks that
+  segment, the dial a tick on the arc. Host-tested; on the radio by DL8LDN (issue #42)
 
 ## M4 — receiver feature parity
 - 🔶 VLF (2026-12-29, issue #26): the dial goes down to 10 kHz (was 50 kHz), by the knob,

@@ -113,6 +113,9 @@ on air. `docs/ROADMAP.md` has the full status.
   ellipse with a needle and hub, symmetrical about the middle) is under them, down into the
   right of the chip row: chips that would reach under it are not shown while it is on. The
   dial shows no SNR. Dial after a patch by PR2RG.
+- S-meter peak hold (by DL8LDN): the highest level stays for 1.2 s, then falls one bar
+  segment (114 dB / 22) every 60 ms. The bar marks that segment in a bright colour, the
+  dial a short tick on the arc above the needle.
 - MENU and DSP: categories on the left, their settings on the right. A tap on a switch or
   a choice changes it; a tap on a number selects it for the volume knob, and a second tap
   opens the keypad to type the value. On wide settings such as Freq correction a fast knob

@@ -1419,6 +1419,61 @@ int main(void)
         tapxy(340, 20); CHECK(S.smeter_dial == 0 && !ui_in_menu(), "S-meter tap again: the bar (%d)", S.smeter_dial);
         CHECK(COUNT(344, 427, 46, 61, SPX(x, y) != th->bg) > 20, "bar again: the SNR is back");
         ppm("smeter_bar");
+        /* peak hold: the highest level stays 1.2 s, then falls a segment (114 dB / 22) every 60 ms;
+         * the bar marks that segment, the dial a short tick on the arc */
+        {
+            const uint32_t pkc = th->smeter == th->fg ? th->amber : th->fg;
+            ST.smeter_dbm = -60; ST.snr_db = 12;
+            for (int k = 0; k < 12; ++k) { ST.now_ms += 50; ui_draw(); }
+            ST.smeter_dbm = -100; ST.now_ms += 50; ui_draw();                  /* lit 5, peak 13: marker at segment 12 */
+            int n = COUNT(266, 419, 22, 27, SPX(x, y) == pkc);
+            CHECK(n == 36, "bar peak hold: the marker sits at the held peak (-60 dBm; %d pixels)", n);
+            ppm("smeter_bar_peak");
+            for (int k = 0; k < 19; ++k) { ST.now_ms += 50; ui_draw(); }      /* 1.0 s after the drop */
+            n = COUNT(266, 419, 22, 27, SPX(x, y) == pkc);
+            CHECK(n == 36, "bar peak hold: still held after 1.0 s (%d pixels)", n);
+            for (int k = 0; k < 5; ++k) { ST.now_ms += 50; ui_draw(); }       /* 1.25 s: one step down */
+            n = COUNT(266, 419, 22, 27, SPX(x, y) == pkc);
+            CHECK(n == 36 && SPX(266 + 11 * 7 + 3, 24) == pkc && SPX(266 + 12 * 7 + 3, 24) != pkc,
+                  "bar peak hold: after 1.2 s it falls one segment (%d pixels)", n);
+            for (int k = 0; k < 30; ++k) { ST.now_ms += 50; ui_draw(); }      /* back at the signal */
+            n = COUNT(266, 419, 22, 27, SPX(x, y) == pkc);
+            CHECK(n == 0, "bar peak hold: no marker once the peak has fallen to the signal (%d pixels)", n);
+            /* the fall follows the time, not the frames: 0.6 s after the hold, 10 steps of 5.2 dB
+             * (-60 to -111.8 dBm: segment 2); one step a 50 ms frame gave 6 (-91.1: segment 6) */
+            ST.smeter_dbm = -60;
+            for (int k = 0; k < 12; ++k) { ST.now_ms += 50; ui_draw(); }
+            ST.smeter_dbm = -125;
+            for (int k = 0; k < 36; ++k) { ST.now_ms += 50; ui_draw(); }      /* 1.8 s after the peak */
+            CHECK(SPX(266 + 2 * 7 + 3, 24) == pkc && SPX(266 + 6 * 7 + 3, 24) != pkc,
+                  "bar peak hold: falls 60 ms a step whatever the frame rate");
+            for (int k = 0; k < 30; ++k) { ST.now_ms += 50; ui_draw(); }
+
+            ST.smeter_dbm = -90; ST.now_ms += 50; ui_draw();
+            tapxy(340, 20); CHECK(S.smeter_dial == 1, "peak hold: the dial again (%d)", S.smeter_dial);
+            ST.smeter_dbm = -47;
+            for (int k = 0; k < 20; ++k) { ST.now_ms += 50; ui_draw(); }      /* needle and peak at -47 dBm */
+            ST.smeter_dbm = -110; ST.now_ms += 50; ui_draw();
+            /* the middle of the marker at -47 dBm, from the dial's geometry */
+            const float pos = 0.47f + (-47.0f + 73.0f) / 60.0f * (1.0f - 0.47f);
+            const float a = -1.414f + pos * 2.828f, ex = 82.0f * sinf(a), ey = -36.0f * cosf(a);
+            const float l = sqrtf(ex * ex + ey * ey), sn = ex / l, cn = -ey / l, t = l - 2.0f - 5.5f;
+            const int mx = 346 + (int)lroundf(t * sn), my = 56 + (int)lroundf(-t * cn);
+            CHECK(SPX(mx, my) == pkc, "dial peak hold: the marker at the held peak (-47 dBm, %d,%d)", mx, my);
+            ppm("smeter_dial_peak");
+            for (int k = 0; k < 19; ++k) { ST.now_ms += 50; ui_draw(); }      /* 1.0 s after the drop */
+            CHECK(SPX(mx, my) == pkc, "dial peak hold: still held after 1.0 s");
+            static uint8_t psnap[42][164][3];
+            for (int y = 0; y < 42; ++y) memcpy(psnap[y], fb[20 + y][264], sizeof psnap[y]);
+            ui_full_redraw(); ui_draw();
+            int pdiff = 0;
+            for (int y = 0; y < 42; ++y) pdiff += memcmp(psnap[y], fb[20 + y][264], sizeof psnap[y]) != 0;
+            CHECK(pdiff == 0, "dial peak hold: partial redraws with the marker match a full one (%d rows differ)", pdiff);
+            for (int k = 0; k < 60; ++k) { ST.now_ms += 50; ui_draw(); }      /* fallen to the signal */
+            CHECK(SPX(mx, my) != pkc, "dial peak hold: the marker is gone once the peak has fallen");
+            tapxy(340, 20); CHECK(S.smeter_dial == 0, "peak hold: back to the bar (%d)", S.smeter_dial);
+            ST.smeter_dbm = -90; ST.now_ms += 50; ui_draw();
+        }
         ST.smeter_dbm = -90; ST.snr_db = 12;
     }
     NAV(5); CHECK(ui_in_menu(), "MENU on the rail"); NAV(5);

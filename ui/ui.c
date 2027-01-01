@@ -2514,6 +2514,32 @@ static float sm_frac(float dbm)                  /* S-meter scale: S0 = -127 dBm
     return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+/* Peak hold: the highest level stays for 1.2 s, then falls one bar segment (114 dB / 22) every
+ * 60 ms, as in DL8LDN's old S-meter peak hold. The bar marks the highest segment, the dial a
+ * short tick on the arc above the needle. The steps are counted from the time, not the frames:
+ * the screen updates about every 50 ms, and one step a frame fell at half the rate. */
+#define SM_PEAK_HOLD_MS 1200u
+#define SM_PEAK_STEP_MS 60u
+#define SM_PEAK_DROP_DB ((127.0f - 13.0f) / (float)SM_SEGS)
+static float s_pk_dbm = -127.0f;                /* the held level after s_pk_n steps */
+static uint32_t s_pk_t, s_pk_n;                  /* when it was reached; steps fallen since */
+static bool s_pk_ok;
+
+static void smeter_peak(float dbm)
+{
+    if (dbm < -127.0f) dbm = -127.0f;
+    if (dbm > -13.0f) dbm = -13.0f;
+    if (!s_pk_ok || dbm >= s_pk_dbm) { s_pk_ok = true; s_pk_dbm = dbm; s_pk_t = (uint32_t)ST->now_ms; s_pk_n = 0; return; }
+    const uint32_t held = (uint32_t)ST->now_ms - s_pk_t;
+    if (held <= SM_PEAK_HOLD_MS) return;
+    const uint32_t due = 1u + (held - SM_PEAK_HOLD_MS - 1u) / SM_PEAK_STEP_MS;   /* steps by now: the first as the hold ends */
+    if (due > s_pk_n) {
+        s_pk_dbm -= (float)(due - s_pk_n) * SM_PEAK_DROP_DB;
+        s_pk_n = due;
+        if (s_pk_dbm < dbm) s_pk_dbm = dbm;
+    }
+}
+
 /* ---- analogue S-meter: a needle dial in the bar's place, swapped with it by a tap on the
  * S-meter (S->smeter_dial). After a patch by PR2RG (issue #25).
  * Layout (VK3TR's mock-up, 2026-12-29): the S reading and the dBm where the bar has them
@@ -2546,6 +2572,9 @@ static float sm_frac(float dbm)                  /* S-meter scale: S0 = -127 dBm
 #define DL_NLB    8                              /* numbers: S1 3 5 7 9, then 20 40 60 dB over S9 */
 #define DL_NT     8                              /* long ticks, at the numbers */
 #define DL_NM     7                              /* short ticks: S2 S4 S6 S8, +10 +30 +50 */
+#define DL_PK_LEN 9.0f                           /* peak marker: this long along the arc ... */
+#define DL_PK_GAP 2.0f                           /* ... ending this far inside the outer edge */
+#define DL_PK_HW  1.4f                           /* its half width */
 static const float DL_TICK[DL_NT]  = { -121, -109, -97, -85, -73, -53, -33, -13 };
 static const float DL_MINOR[DL_NM] = { -115, -103, -91, -79, -63, -43, -23 };
 static const char *const DL_LBL[DL_NLB] = { "1", "3", "5", "7", "9", "20", "40", "60" };
@@ -2554,9 +2583,11 @@ typedef struct {
     int x0, y0;                                  /* the strip's first column and row, in the window
                                                   * (gfx_rows counts rows from the strip's top) */
     float sn, cn, len;                           /* needle direction (a unit vector) and length */
+    bool pk_on;                                  /* peak-hold marker above the needle */
+    float psn, pcn, plen;                        /* peak marker direction and length */
     float s9a, tick[DL_NT], minor[DL_NM];        /* angles, once per redraw and not per pixel */
     struct { float x, y, nx, ny; } tk[DL_NT + DL_NM];   /* ticks: the edge point and outward normal */
-    gfx_color_t bg, fg, dim, lo, hi;             /* the theme's, read once */
+    gfx_color_t bg, fg, dim, lo, hi, pk_c;       /* the theme's, read once */
     struct { int x, y, w; const char *t; gfx_color_t c; } lb[DL_NLB];
     const gfx_font_t *f;
 } dial_ctx;
@@ -2625,6 +2656,11 @@ static void dial_row(int srow, uint8_t *p, int w, void *vctx)
         const float t = rx * d->sn - ry * d->cn, pe = fabsf(rx * d->cn + ry * d->sn);   /* along, across */
         if (t >= DL_N0 && t <= d->len && pe < DL_HW)                              /* the needle */
             c = dl_mix(c, d->fg, pe < DL_HW - 1.0f ? 255 : (int)((DL_HW - pe) * 255.0f));
+        if (d->pk_on) {                                                           /* peak-hold marker */
+            const float pt = rx * d->psn - ry * d->pcn, ppe = fabsf(rx * d->pcn + ry * d->psn);
+            if (pt >= d->plen - DL_PK_LEN && pt <= d->plen - DL_PK_GAP && ppe < DL_PK_HW)
+                c = dl_mix(c, d->pk_c, ppe < DL_PK_HW - 0.8f ? 255 : (int)((DL_PK_HW - ppe) * (255.0f / 0.8f)));
+        }
         const float hr = sqrtf(rx * rx + ry * ry);                                 /* the hub */
         if (hr < DL_HUB + 0.5f) c = dl_mix(c, d->fg, hr < DL_HUB - 0.5f ? 255 : (int)((DL_HUB + 0.5f - hr) * 255.0f));
         gfx_put(p + i * 3, c);
@@ -2656,6 +2692,29 @@ static bool dl_span(float a, int y0, int y1, int *xa, int *xb)
     return true;
 }
 
+/* The columns of a radial segment along angle a at distances ta..tb (along the needle direction),
+ * half width hw, in rows y0..y1 (window): false if none. */
+static bool dl_range_span(float a, float ta, float tb, float hw, int y0, int y1, int *xa, int *xb)
+{
+    float sn, cn, len; dl_needle(a, &sn, &cn, &len);
+    if (tb > len) tb = len;
+    float t0 = ((float)DL_PY - (float)y1 - 1.0f - hw) / cn, t1 = ((float)DL_PY - (float)y0 + 1.0f + hw) / cn;
+    if (t0 < ta) t0 = ta;
+    if (t1 > tb) t1 = tb;
+    if (t0 > t1) return false;
+    const float u = (float)DL_PX + t0 * sn, v = (float)DL_PX + t1 * sn;
+    *xa = (int)floorf((u < v ? u : v) - hw - 1.0f);
+    *xb = (int)ceilf((u < v ? v : u) + hw + 1.0f);
+    return true;
+}
+
+/* the columns of the peak-hold marker at angle a in rows y0..y1 (window) */
+static bool dl_mark_span(float a, int y0, int y1, int *xa, int *xb)
+{
+    float sn, cn, len; dl_needle(a, &sn, &cn, &len);
+    return dl_range_span(a, len - DL_PK_LEN, len - DL_PK_GAP, DL_PK_HW, y0, y1, xa, xb);
+}
+
 /* the S reading (over S9 in amber) at the left and the dBm at the right, rows 2..19: the bar's
  * and the dial's */
 static void sm_reading(const char *s, const char *over, const char *db)
@@ -2668,6 +2727,8 @@ static void sm_reading(const char *s, const char *over, const char *db)
 
 static float s_needle_dbm;                       /* the needle's own position (a little inertia) */
 static float s_dial_drawn = 99.0f;               /* the needle angle on the screen; 99: none */
+static float s_pk_drawn = 99.0f;                 /* the peak marker angle on the screen; 99: none */
+static bool s_pk_drawn_on;
 static uint32_t s_needle_ms;
 
 static void draw_dial(bool full)
@@ -2685,16 +2746,23 @@ static void draw_dial(bool full)
         if (fabsf(target - s_needle_dbm) < 0.4f) s_needle_dbm = target;
     }
     const float ang = dl_angle(s_needle_dbm);
+    const bool pk_on = s_pk_dbm > target + 0.05f;
+    const float pk_ang = dl_angle(s_pk_dbm);
     /* a move of under half a pixel at the tip is not drawn, unless the needle has come to rest
      * there: at rest it is always where a full redraw would put it */
     const bool whole = full || s_dial_drawn > 9.0f;
-    if (whole || fabsf(ang - s_dial_drawn) >= 0.5f / DL_RX || (s_needle_dbm == target && ang != s_dial_drawn)) {
+    const bool needle_moved = fabsf(ang - s_dial_drawn) >= 0.5f / DL_RX || (s_needle_dbm == target && ang != s_dial_drawn);
+    const bool pk_moved = pk_on != s_pk_drawn_on || (pk_on && fabsf(pk_ang - s_pk_drawn) >= 0.5f / DL_RX);
+    if (whole || needle_moved || pk_moved) {
         dial_ctx d;
         dl_needle(ang, &d.sn, &d.cn, &d.len);
+        d.pk_on = pk_on;
+        if (pk_on) dl_needle(pk_ang, &d.psn, &d.pcn, &d.plen);
         d.s9a = dl_angle(-73.0f);
         for (int k = 0; k < DL_NT; ++k) d.tick[k] = dl_angle(DL_TICK[k]);
         for (int k = 0; k < DL_NM; ++k) d.minor[k] = dl_angle(DL_MINOR[k]);
         d.bg = BG; d.fg = FG; d.dim = DIM; d.lo = SMETER_C; d.hi = AMBER;
+        d.pk_c = (SMETER_C == FG) ? AMBER : FG;
         d.f = gfx_font(&font_tiny);
         for (int k = 0; k < DL_NT + DL_NM; ++k) {
             const float a = k < DL_NT ? d.tick[k] : d.minor[k - DL_NT];
@@ -2710,12 +2778,14 @@ static void draw_dial(bool full)
         if (whole) {
             d.x0 = d.y0 = 0; gfx_rows(DL_X, DL_Y, DL_W, DL_H, dial_row, &d);
         } else
-            for (int y0 = 0; y0 < DL_H; y0 += DL_BAND) {                    /* only near the needle */
+            for (int y0 = 0; y0 < DL_H; y0 += DL_BAND) {                    /* near the needle and the peak marker */
                 const int y1 = y0 + DL_BAND - 1 < DL_H - 1 ? y0 + DL_BAND - 1 : DL_H - 1;
-                int a0, b0, a1, b1;
-                const bool o = dl_span(s_dial_drawn, y0, y1, &a0, &b0), n = dl_span(ang, y0, y1, &a1, &b1);
-                if (!o && !n) continue;
-                int xa = o && n ? (a0 < a1 ? a0 : a1) : o ? a0 : a1, xb = o && n ? (b0 > b1 ? b0 : b1) : o ? b0 : b1;
+                int a0, b0, xa = 0, xb = -1;
+                if (dl_span(s_dial_drawn, y0, y1, &a0, &b0)) { xa = a0; xb = b0; }
+                if (dl_span(ang, y0, y1, &a0, &b0)) { if (xb < xa) { xa = a0; xb = b0; } else { if (a0 < xa) xa = a0; if (b0 > xb) xb = b0; } }
+                if (s_pk_drawn_on && dl_mark_span(s_pk_drawn, y0, y1, &a0, &b0)) { if (xb < xa) { xa = a0; xb = b0; } else { if (a0 < xa) xa = a0; if (b0 > xb) xb = b0; } }
+                if (pk_on && dl_mark_span(pk_ang, y0, y1, &a0, &b0)) { if (xb < xa) { xa = a0; xb = b0; } else { if (a0 < xa) xa = a0; if (b0 > xb) xb = b0; } }
+                if (xb < xa) continue;
                 if (xa < 0) xa = 0;
                 if (xb > DL_W - 1) xb = DL_W - 1;
                 if (xa > xb) continue;
@@ -2723,6 +2793,8 @@ static void draw_dial(bool full)
                 gfx_rows(DL_X + xa, DL_Y + y0, xb - xa + 1, y1 - y0 + 1, dial_row, &d);
             }
         s_dial_drawn = ang;
+        s_pk_drawn_on = pk_on;
+        s_pk_drawn = pk_on ? pk_ang : 99.0f;
     }
     /* the readings where the bar has them: the dial is all below row 20 */
     const float dbm = ST->smeter_dbm;
@@ -2743,11 +2815,14 @@ static void draw_smeter(void)
 {
     char b[48];
     const bool redo = s_sm_redo;
+    smeter_peak(ST->smeter_dbm);
     if (redo) {
         s_sm_redo = false;
         gfx_fill(SM_X - 2, 0, CX1 - SM_X + 2, CHIP_Y + CHIP_H, BG); /* the S-meter's space, to the chip row's foot */
         s_cache[E_SLAB][0] = s_cache[E_SMETER][0] = s_cache[E_SNR][0] = s_cache[E_CHIPS][0] = 0;
         s_dial_drawn = 99.0f;
+        s_pk_drawn = 99.0f;
+        s_pk_drawn_on = false;
     }
     if (S->smeter_dial) { draw_dial(s_full || redo); return; }
     if (s_full || redo) {
@@ -2769,11 +2844,16 @@ static void draw_smeter(void)
     snprintf(b, sizeof b, "%s%s|%s", s, over, db);
     if (changed(E_SLAB, b)) sm_reading(s, over, db);
     int lit = (int)(sm_frac(dbm) * SM_SEGS + 0.5f), s9 = (int)(sm_frac(-73) * SM_SEGS + 0.5f);
-    snprintf(b, sizeof b, "%d", lit);
+    int pk = (int)(sm_frac(s_pk_dbm) * SM_SEGS + 0.5f);
+    if (pk < lit) pk = lit;
+    snprintf(b, sizeof b, "%d.%d", lit, pk);
     if (changed(E_SMETER, b)) {
         int sw = SM_W / SM_SEGS;
+        const gfx_color_t pkc = (SMETER_C == FG) ? AMBER : FG;
         for (int i = 0; i < SM_SEGS; ++i)
-            gfx_fill(SM_X + i * sw, 22, sw - 1, 6, i < lit ? (i < s9 ? SMETER_C : AMBER) : LINE);
+            gfx_fill(SM_X + i * sw, 22, sw - 1, 6,
+                     i < lit ? (i < s9 ? SMETER_C : AMBER)
+                             : (i == pk - 1 && pk > lit) ? pkc : LINE);
     }
     /* "SNR" and "dB" at fixed places, the number right-aligned between them (room for "-99") */
     snprintf(b, sizeof b, "%d", (int)(ST->snr_db + 0.5f));
