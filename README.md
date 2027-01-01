@@ -20,6 +20,11 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.6** (2027-01-01): **S-meter peak hold** (by DL8LDN): the highest level stays
+for 1.2 s, then falls one segment every 60 ms, marked on the bar and on the dial. The **ISM**
+decoder reads two more 433.92 MHz sensors, inFactory and Acurite 606TX (by DL8LDN, tested on
+air with his sensors). Settings are as in 1.0.1.
+
 **Release 1.0.5** (2027-01-01): a long press on the **azimuth map** switches it between the
 linear view and a log scale (issue #43), so spots near home spread out and can be picked. The
 log view draws the whole world's land from the coastline file. A long press on the **AIS chart**

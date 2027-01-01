@@ -11,6 +11,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Release 1.0.6 (2027-01-01)
+- Tagged `v1.0.6`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
+- ✅ S-meter peak hold (DL8LDN, issue #42), bar and dial; on the radio. Details under M3.
+- ✅ ISM: inFactory and Acurite 606TX (DL8LDN, issue #42); on air with his sensors, host-tested
+  here. Details under M5.
+
 ## Release 1.0.5 (2027-01-01)
 - Tagged `v1.0.5`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ FT8 after AIS: the AIS chart's land bitmap (8.4 KB) was freed only at the next screen
