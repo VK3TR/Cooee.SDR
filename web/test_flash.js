@@ -1,6 +1,8 @@
 /* test_flash.js — the DfuSe code of web/flash.html (its <script id="dfuse"> block) against a simulated
  * STM32H7 ROM bootloader: install, verify, backup reads, error recovery, and that the radio's own
- * sector at 0x080E0000 is never erased or written.
+ * sector at 0x080E0000 is never erased or written. Then the coastline file (the AIS chart's land): its checks
+ * against a file made by tools/coast.py (host/coast_py_fixture.inc), and the upload to a simulated radio console
+ * that answers as app/coast_load.c does.
  *   node web/test_flash.js [image.bin]   (without an image, a synthetic one is used) */
 'use strict';
 const fs = require('fs');
@@ -19,6 +21,45 @@ const check = (ok, what) => { if (!ok) { console.log('FAIL: ' + what); fails++; 
 
 const LAYOUT = '@Internal Flash  /0x08000000/16*128Kg';
 const SEC = 128 * 1024, SIZE = 16 * SEC, BASE = 0x08000000;
+
+/* the radio's console during "coast load" (app/coast_load.c): its lines, with log lines and prompts between them */
+class SimCoastRadio {
+  constructor(opts) {
+    this.o = opts || {}; this.lines = []; this.cmd = ''; this.rx = null; this.total = 0; this.writes = 0; this.got = [];
+  }
+  async write(b) {
+    this.writes++;
+    if (this.rx === null) {
+      for (const c of b) this.cmd += String.fromCharCode(c);
+      const m = /coast load (\d+)\r/.exec(this.cmd);
+      if (!m) return;
+      this.lines.push('coast load ' + m[1], 'AIS: !AIVDM,1,1,,A,13u?etPv2;0n:dDPwUM1U1Cb069D,0*24');
+      if (this.o.silent) return;
+      this.total = +m[1]; this.rx = []; this.lines.push('coast: send ' + this.total + ' bytes, 4096 at a time');
+      return;
+    }
+    if (b.length > 4096) throw new Error('a write larger than a block');
+    this.got.push(...b); this.rx.push(...b);
+    if (this.rx.length < 4096 && this.got.length < this.total) return;      /* a block is collected whole */
+    this.rx = [];
+    if (this.o.failAt !== undefined && this.got.length > this.o.failAt) { this.lines.push('coast: error: writing at ' + this.o.failAt + ' (-5)', '> '); return; }
+    if (this.got.length < this.total) { this.lines.push('> RDS: PS "3AW"', 'coast: ok ' + this.got.length); return; }
+    const i = F.coastInfo(Uint8Array.from(this.got));
+    this.lines.push(i.err ? 'coast: error: the file does not check (CRC or header)' : '> coast: loaded, ' + i.rings + ' rings, ' + i.points + ' points (' + i.source + ')', '> ');
+  }
+  async readLine() { await null; return this.lines.length ? this.lines.shift() : null; }   /* nothing queued: nothing coming */
+}
+/* a coastline file of n body bytes (the body is not decoded by the upload) */
+function coastFile(n, rings) {
+  const b = new Uint8Array(64 + n);
+  b.set([...'COOEECST'].map((c) => c.charCodeAt(0)));
+  const put = (o, v) => { b[o] = v & 255; b[o + 1] = (v >>> 8) & 255; b[o + 2] = (v >>> 16) & 255; b[o + 3] = (v >>> 24) & 255; };
+  for (let i = 64; i < b.length; ++i) b[i] = (i * 31 + (i >> 7)) & 255;
+  put(8, 1); put(12, b.length); put(20, rings); put(24, rings * 5); put(28, 1000);
+  b.set([...'test land'].map((c) => c.charCodeAt(0)), 32);
+  put(16, F.crc32(b, 64, b.length));
+  return b;
+}
 
 /* the bootloader: DFU states, DfuSe commands on block 0, data on block >= 2, erase before program */
 class SimDfu {
@@ -173,6 +214,48 @@ function synthImage(n) {
     let err = '';
     try { await d.write(lay, 0x080D0000, new Uint8Array(0x20000), null); } catch (e) { err = e.message; }
     check(/own data/.test(err) && dev.erased.length === 0, 'write into 0x080E0000 refused, nothing erased');
+  }
+
+  /* ---- the coastline file */
+  {
+    const nine = Uint8Array.from('123456789', (c) => c.charCodeAt(0));
+    check(F.crc32(nine, 0, 9) === 0xcbf43926, 'crc32: the IEEE check value');
+    const inc = fs.readFileSync(path.join(__dirname, '..', 'host', 'coast_py_fixture.inc'), 'utf8');
+    const py = Uint8Array.from(inc.match(/0x[0-9a-f]{2}/g).map((h) => parseInt(h, 16)));
+    const i = F.coastInfo(py);
+    check(!i.err && i.len === py.length && i.rings === 1 && i.points === 5 && i.source === 'py', 'coastInfo reads a file made by tools/coast.py: ' + JSON.stringify(i));
+    const bad = py.slice(); bad[bad.length - 1] ^= 1;
+    check(/CRC/.test(F.coastInfo(bad).err), 'coastInfo: a flipped byte fails the CRC');
+    check(/length/.test(F.coastInfo(py.subarray(0, py.length - 4)).err), 'coastInfo: a file cut short');
+    check(/not a coastline/.test(F.coastInfo(new Uint8Array(4096).fill(0xff)).err), 'coastInfo: an erased bank, or a firmware image, is no coastline file');
+    const big = coastFile(F.COAST_MAX, 1);
+    check(/1 MB/.test(F.coastInfo(big).err), 'coastInfo: larger than flash bank 2');
+
+    check(JSON.stringify(F.parseCoastStatus('coast\r\ncoast: 842909 bytes in flash bank 2, 6501 rings, 330002 points (Natural Earth 1:10m land 5.1.1)\n> ')) ===
+      JSON.stringify({ len: 842909, rings: 6501, points: 330002, source: 'Natural Earth 1:10m land 5.1.1' }), 'parseCoastStatus: a file');
+    check(F.parseCoastStatus('coast: no coastline file in flash bank 2 (tools/coast.py makes and loads one)') === null, 'parseCoastStatus: none');
+    check(F.parseCoastStatus('unknown command, type help') === undefined, 'parseCoastStatus: older firmware');
+    check(F.sameCoast(F.coastInfo(py), F.parseCoastStatus('coast: 100 bytes in flash bank 2, 1 rings, 5 points (py)')), 'sameCoast: the file already on the radio');
+    check(!F.sameCoast(F.coastInfo(py), null), 'sameCoast: nothing on the radio');
+
+    /* the upload: 10 064 bytes, three blocks, log lines between the answers */
+    const f = coastFile(10000, 3), r = new SimCoastRadio();
+    let last = 0;
+    const l = await F.sendCoast(r, f, (x) => { last = x; });
+    check(r.cmd === 'coast load 10064\r', 'upload: the command: ' + JSON.stringify(r.cmd));
+    check(r.got.length === f.length && r.got.every((v, k) => v === f[k]), 'upload: the radio got the file byte for byte');
+    check(r.writes === 4 && last === 1, 'upload: the command and three blocks, progress to 1 (' + r.writes + ', ' + last + ')');
+    check(l === 'coast: loaded, 3 rings, 15 points (test land)', 'upload: the radio\'s answer: ' + l);
+
+    let err = '', r2 = new SimCoastRadio();
+    try { await F.sendCoast(r2, bad); } catch (e) { err = e.message; }
+    check(/CRC/.test(err) && r2.writes === 0, 'upload: a damaged file is refused before anything is sent');
+    r2 = new SimCoastRadio({ failAt: 4096 }); err = '';
+    try { await F.sendCoast(r2, f); } catch (e) { err = e.message; }
+    check(/the radio says coast: error: writing at 4096/.test(err) && r2.got.length === 8192, 'upload: the radio\'s error stops it (' + err + ', ' + r2.got.length + ')');
+    r2 = new SimCoastRadio({ silent: true }); err = '';
+    try { await F.sendCoast(r2, f, null, { start: 50 }); } catch (e) { err = e.message; }
+    check(/no "coast: send"/.test(err) && r2.writes === 1, 'upload: an older firmware (no answer) stops it after the command: ' + err);
   }
 
   console.log(fails ? fails + ' FAILED' : 'test_flash: ALL PASSED');

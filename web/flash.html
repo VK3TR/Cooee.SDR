@@ -94,6 +94,27 @@
       Keep the cable connected until it says <b>Done</b>.</div>
   </section>
 
+  <section id="s5">
+    <h2><span class="n">5</span>Coastline for the AIS chart (optional)</h2>
+    <div class="help">The AIS chart draws land from a coastline file: Natural Earth 1:10m land, the whole world, about
+      0.85 MB, accurate to about 1 km. It goes in flash bank 2, which the firmware image does not use, so it stays
+      through updates: load it once. It needs firmware newer than v1.0.3 (install that first), and takes about
+      1.5 minutes.</div>
+    <div class="row" style="margin-top:8px">
+      <button id="coastget">Download it from GitHub</button>
+      <button id="coastpick">Use a file on this computer…</button>
+      <input id="coastfile" type="file" accept=".bin" hidden>
+    </div>
+    <div id="coastmsg" class="msg">No coastline file chosen yet. To make one yourself: <code>python3 tools/coast.py build ne_10m_land.zip coast.bin</code>.</div>
+    <div class="row" style="margin-top:10px">
+      <button id="coastcon">Connect to the radio</button>
+      <button id="coastgo" class="primary" disabled>Load into the radio</button>
+    </div>
+    <progress id="coastbar" max="1" value="0" style="margin-top:10px"></progress>
+    <div id="coastradio" class="msg">Choose the <b>Cooee SDR log and console</b> port, as in step 2. Close other programs that use it.
+      The radio's screen stops for about a second now and then while it writes.</div>
+  </section>
+
   <section>
     <h2>Log</h2>
     <pre id="log"></pre>
@@ -102,8 +123,8 @@
 
 <script id="dfuse">
 'use strict';
-/* DfuSe: the STM32's ROM USB bootloader (ST AN3156), over a WebUSB device. The page and web/test_flash.js
- * both run this block. Every DNLOAD is followed by GETSTATUS until the bootloader is idle again. */
+/* DfuSe: the STM32's ROM USB bootloader (ST AN3156), over a WebUSB device; and the coastline file, at the end.
+ * The page and web/test_flash.js both run this block. Every DNLOAD is followed by GETSTATUS until the bootloader is idle again. */
 const DFU = { DETACH: 0, DNLOAD: 1, UPLOAD: 2, GETSTATUS: 3, CLRSTATUS: 4, GETSTATE: 5, ABORT: 6 };
 const ST = { IDLE: 2, DNLOAD_SYNC: 3, DNBUSY: 4, DNLOAD_IDLE: 5, MANIFEST_SYNC: 6, MANIFEST: 7, MANIFEST_WAIT_RESET: 8, UPLOAD_IDLE: 9, ERROR: 10 };
 const FLASH_BASE = 0x08000000;
@@ -284,14 +305,76 @@ class DfuSe {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { DfuSe, DFU, ST, parseLayout, parseTransferSize, parseDfuAlts, checkImage, findDfu, FLASH_BASE, KEEP_LO, KEEP_HI, IMAGE_MAX };
+/* ---- the coastline file for the AIS chart (ui/coast.h, made by tools/coast.py), sent over the console. The
+ * radio writes it to flash bank 2 itself (app/coast_load.c): the ROM bootloader cannot write that bank. */
+const COAST_HDR = 64, COAST_BLOCK = 4096, COAST_MAX = 0x100000;   /* app/coast_load.h; bank 2 is 1 MB */
+let CRC_T = null;
+function crc32(b, from, to) {                              /* IEEE, as zlib.crc32 and coast_crc32() */
+  if (!CRC_T) {
+    CRC_T = new Int32Array(256);
+    for (let n = 0; n < 256; ++n) { let c = n; for (let k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c; }
+  }
+  let c = -1;
+  for (let i = from; i < to; ++i) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+/* { len, rings, points, source } of a coastline file, or { err } (the checks of coast_check()) */
+function coastInfo(b) {
+  const w = (o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  if (!b || b.length < COAST_HDR || String.fromCharCode(...b.subarray(0, 8)) !== 'COOEECST') return { err: 'it is not a coastline file (tools/coast.py makes one)' };
+  if (w(8) !== 1) return { err: 'it is coastline file version ' + w(8) + ', this page knows version 1' };
+  if (b.length > COAST_MAX) return { err: 'it is larger than flash bank 2 (1 MB)' };
+  if (w(12) !== b.length) return { err: 'its length does not match its header (cut short?)' };
+  if (crc32(b, COAST_HDR, b.length) !== w(16)) return { err: 'its CRC does not match: the file is damaged' };
+  let source = '';
+  for (let i = 32; i < COAST_HDR && b[i]; ++i) source += String.fromCharCode(b[i]);
+  return { len: b.length, rings: w(20), points: w(24), source };
+}
+/* the radio's answer to "coast": { len, rings, points, source }, null for none, undefined when it has no such command */
+function parseCoastStatus(t) {
+  const m = /coast: (\d+) bytes in flash bank 2, (\d+) rings, (\d+) points \(([^\n]*)\)/.exec(t);
+  if (m) return { len: +m[1], rings: +m[2], points: +m[3], source: m[4] };
+  return /coast: no coastline file/.test(t) ? null : undefined;
+}
+const sameCoast = (a, b) => !!a && !!b && a.len === b.len && a.rings === b.rings && a.points === b.points && a.source === b.source;
+const ascii = (t) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+/* "coast load N", then the file in 4 KB blocks, each after the radio's "coast: ok <bytes so far>" (the last one:
+ * "coast: loaded"). io: { write(Uint8Array), readLine(ms) -> a line, or null after ms }. Other lines (the log) are
+ * skipped; "coast: error ..." stops it. The answer: the radio's "coast: loaded" line. */
+async function sendCoast(io, b, progress, t) {
+  t = Object.assign({ start: 5000, block: 10000, end: 20000 }, t || {});   /* a block that starts a sector: ~1 s erase first */
+  const info = coastInfo(b);
+  if (info.err) throw new Error(info.err);
+  const until = async (want, ms) => {
+    for (const end = Date.now() + ms; ;) {
+      const left = end - Date.now();
+      const ln = left > 0 ? await io.readLine(left) : null;
+      if (ln === null) throw new Error('no "' + want + '" from the radio in ' + Math.round(ms / 1000) + ' s');
+      const l = ln.replace(/^[>\s]+/, '').trim();           /* the console's prompt may come first */
+      if (l.startsWith('coast: error')) throw new Error('the radio says ' + l);
+      if (l === want || (want.endsWith(',') && l.startsWith(want)) || (want === 'coast: send' && l.startsWith(want + ' '))) return l;
+    }
+  };
+  await io.write(ascii('coast load ' + b.length + '\r'));
+  await until('coast: send', t.start);
+  for (let o = 0; o < b.length; o += COAST_BLOCK) {
+    const e = Math.min(o + COAST_BLOCK, b.length);
+    await io.write(b.subarray(o, e));
+    if (e < b.length) await until('coast: ok ' + e, t.block);
+    progress && progress(e / b.length);
+  }
+  return until('coast: loaded,', t.end);
+}
+
+if (typeof module !== 'undefined') module.exports = { DfuSe, DFU, ST, parseLayout, parseTransferSize, parseDfuAlts, checkImage, findDfu, FLASH_BASE, KEEP_LO, KEEP_HI, IMAGE_MAX,
+  crc32, coastInfo, parseCoastStatus, sameCoast, sendCoast, COAST_BLOCK, COAST_MAX };
 </script>
 
 <script>
 'use strict';
 const RAW = 'https://raw.githubusercontent.com/VK3TR/Cooee.SDR/main/firmware/';
 const $ = (id) => document.getElementById(id);
-const S = { fw: null, fwName: '', port: null, dev: null, dfu: null, busy: false };
+const S = { fw: null, fwName: '', port: null, dev: null, dfu: null, busy: false, coast: null, coastName: '', coastOn: undefined };
 
 function log(t) { const l = $('log'); l.textContent += new Date().toLocaleTimeString() + '  ' + t + '\n'; l.scrollTop = l.scrollHeight; }
 function msg(id, html, cls) { const e = $(id); e.innerHTML = html; e.className = 'msg' + (cls ? ' ' + cls : ''); }
@@ -304,6 +387,8 @@ function refresh() {
   $('todfu').disabled = S.busy || !S.port;
   $('serial').disabled = S.busy;
   $('latest').disabled = $('pick').disabled = S.busy;
+  $('coastget').disabled = $('coastpick').disabled = $('coastcon').disabled = S.busy;
+  $('coastgo').disabled = S.busy || !S.coast || !S.port || S.coastOn === undefined;
 }
 
 /* ---- 1. firmware ---- */
@@ -359,27 +444,33 @@ async function talk(port, line, want, ms) {
   clearTimeout(timer); r.releaseLock();
   return text;
 }
-async function closePort() { if (S.port) { try { await S.port.close(); } catch (e) { } S.port = null; } }
-$('serial').onclick = async () => {
+async function closePort() { if (S.port) { try { await S.port.close(); } catch (e) { } S.port = null; S.coastOn = undefined; } }
+/* choose and open the console port; the firmware's version, or null (the message in box `where`) */
+async function openConsole(where) {
   let p;
   try { p = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1209, usbProductId: 0x0001 }] }); }
-  catch (e) { return; }                                    /* the chooser was closed */
+  catch (e) { return null; }                               /* the chooser was closed */
   await closePort();
   try { await p.open({ baudRate: 115200 }); }
-  catch (e) { msg('radiomsg', 'Could not open that port (' + esc(e.message) + '). Is another program using it?', 'bad'); return; }
+  catch (e) { msg(where, 'Could not open that port (' + esc(e.message) + '). Is another program using it?', 'bad'); return null; }
   try { await p.setSignals({ dataTerminalReady: true }); } catch (e) { /* some platforms set DTR on open */ }
   await sleep(500);                                        /* the radio drops what comes in the first 250 ms after the port opens */
   let t = '', m = null;
   for (let i = 0; i < 2 && !m; ++i) { t = await talk(p, '\rver\r', /Cooee SDR (\S+), built/, 1500); m = /Cooee SDR (\S+), built/.exec(t); }
   if (!m) {
     try { await p.close(); } catch (e) { }
-    msg('radiomsg', 'That port did not answer. Press <b>Connect to the radio</b> again and choose <b>Cooee SDR log and console</b>.', 'bad');
-    log('no answer to ver'); return;
+    msg(where, 'That port did not answer. Press <b>Connect to the radio</b> again and choose <b>Cooee SDR log and console</b>.', 'bad');
+    log('no answer to ver'); return null;
   }
-  S.port = p;
-  const fwRev = (/cooee-sdr-([\w.-]+)\.bin/.exec(S.fwName) || [])[1];
-  msg('radiomsg', 'The radio runs Cooee SDR <b>' + esc(m[1]) + '</b>.' + (fwRev && fwRev === m[1] ? ' That is already the image above.' : '') + ' Press <b>Restart it into DFU</b>.', 'ok');
+  S.port = p; S.coastOn = undefined;
   log('radio: Cooee SDR ' + m[1]);
+  return m[1];
+}
+$('serial').onclick = async () => {
+  const ver = await openConsole('radiomsg');
+  if (!ver) { refresh(); return; }
+  const fwRev = (/cooee-sdr-([\w.-]+)\.bin/.exec(S.fwName) || [])[1];
+  msg('radiomsg', 'The radio runs Cooee SDR <b>' + esc(ver) + '</b>.' + (fwRev && fwRev === ver ? ' That is already the image above.' : '') + ' Press <b>Restart it into DFU</b>.', 'ok');
   refresh();
 };
 $('todfu').onclick = async () => {
@@ -492,6 +583,96 @@ $('go').onclick = async () => {
     msg('gomsg', esc(e.message) + '. The ROM bootloader cannot be damaged: put the radio in DFU mode and try again.', 'bad');
     log('error: ' + e.message); phase('Stopped');
   }
+  S.busy = false; refresh();
+};
+
+/* ---- 5. the coastline file ---- */
+function coastText(i) { return i.rings.toLocaleString() + ' rings, ' + i.points.toLocaleString() + ' points (' + esc(i.source) + ')'; }
+function coastShow() {
+  if (S.coastOn === undefined || !S.port) return;
+  if (S.coastOn === null) msg('coastradio', 'The radio has no coastline file yet.' + (S.coast ? ' Press <b>Load into the radio</b>.' : ''), 'warn');
+  else msg('coastradio', 'The radio has ' + S.coastOn.len.toLocaleString() + ' bytes: ' + coastText(S.coastOn) + '.' +
+    (S.coast && sameCoast(S.coastOn, coastInfo(S.coast)) ? ' That is the file above: nothing to do.' : (S.coast ? ' Press <b>Load into the radio</b> to replace it.' : '')), 'ok');
+}
+function useCoast(b, name) {
+  const i = coastInfo(b);
+  if (i.err) { S.coast = null; msg('coastmsg', esc(name) + ': ' + esc(i.err) + '.', 'bad'); log(name + ': ' + i.err); done('s5', false); refresh(); return; }
+  S.coast = b; S.coastName = name;
+  msg('coastmsg', '<b>' + esc(name) + '</b>, ' + b.length.toLocaleString() + ' bytes: ' + coastText(i) + '. CRC checked.', 'ok');
+  log('coastline ' + name + ', ' + b.length + ' bytes, ' + i.rings + ' rings');
+  coastShow(); refresh();
+}
+$('coastget').onclick = async () => {
+  msg('coastmsg', 'Getting coast.bin from GitHub…');
+  try {
+    const r = await fetch(RAW + 'coast.bin', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'it is not published there yet: make it with tools/coast.py' : 'HTTP ' + r.status);
+    useCoast(new Uint8Array(await r.arrayBuffer()), 'coast.bin');
+  } catch (e) {
+    msg('coastmsg', 'Could not get the coastline file (' + esc(e.message) + '). Use a file on this computer.', 'bad');
+    log('coastline download: ' + e.message);
+  }
+};
+$('coastpick').onclick = () => $('coastfile').click();
+$('coastfile').onchange = async () => {
+  const f = $('coastfile').files[0]; if (!f) return;
+  useCoast(new Uint8Array(await f.arrayBuffer()), f.name);
+  $('coastfile').value = '';
+};
+$('coastcon').onclick = async () => {
+  if (!S.port && !(await openConsole('coastradio'))) { refresh(); return; }
+  const t = await talk(S.port, 'coast\r', /coast: (no coastline|\d+ bytes)|unknown command/, 1500);
+  S.coastOn = parseCoastStatus(t);
+  if (S.coastOn === undefined) msg('coastradio', 'This firmware has no coastline support: install a newer one first (steps 1 to 4), then connect again.', 'bad');
+  else coastShow();
+  log('radio coastline: ' + (S.coastOn ? S.coastOn.len + ' bytes' : S.coastOn === null ? 'none' : 'not supported'));
+  refresh();
+};
+/* the console as lines while the file goes out: one reader for the whole load */
+function lineIo(port) {
+  const r = port.readable.getReader(), lines = [], dec = new TextDecoder();
+  let part = '', wake = null, closed = false;
+  (async () => {
+    try {
+      for (;;) {
+        const { value, done: end } = await r.read();
+        if (end) break;
+        part += dec.decode(value, { stream: true });
+        const ls = part.split(/\r?\n/); part = ls.pop();
+        for (const l of ls) { lines.push(l); if (/^[>\s]*coast:/.test(l)) log(l.replace(/^[>\s]+/, '')); }
+        if (wake) wake();
+      }
+    } catch (e) { /* cancelled at the end */ }
+    closed = true; if (wake) wake();
+  })();
+  return {
+    async write(b) { const w = port.writable.getWriter(); try { await w.write(b); } finally { w.releaseLock(); } },
+    async readLine(ms) {
+      const end = Date.now() + ms;
+      while (!lines.length && !closed && Date.now() < end) {
+        await new Promise((res) => { wake = res; setTimeout(res, Math.min(200, end - Date.now())); });
+        wake = null;
+      }
+      return lines.length ? lines.shift() : null;
+    },
+    async close() { try { await r.cancel(); } catch (e) { } r.releaseLock(); },
+  };
+}
+$('coastgo').onclick = async () => {
+  if (!S.coast || !S.port) return;
+  S.busy = true; refresh();
+  const io = lineIo(S.port), t0 = Date.now();
+  log('coastline: sending ' + S.coastName + ', ' + S.coast.length + ' bytes');
+  try {
+    const l = await sendCoast(io, S.coast, (f) => { $('coastbar').value = f; });
+    msg('coastradio', '<b>Done.</b> ' + esc(l) + ', in ' + Math.round((Date.now() - t0) / 1000) + ' s. Open the AIS chart to see the land.', 'ok');
+    S.coastOn = coastInfo(S.coast);
+    done('s5', true);
+  } catch (e) {
+    msg('coastradio', esc(e.message) + '. The chart has no land until a file loads; nothing else on the radio was changed. Wait 15 s, then load it again.', 'bad');
+    log('coastline: ' + e.message);
+  }
+  await io.close();
   S.busy = false; refresh();
 };
 
