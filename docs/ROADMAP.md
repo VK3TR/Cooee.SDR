@@ -20,7 +20,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
     the text went only to the first CR. A CR on its own still ends the text (EN 50067).
   - PI 0000 (misconfigured encoders) shows as 0000; the view said "searching" whenever such a
     station lost lock.
-  Host-tested (`test_rds`, `test_ui`); not yet on the radio or on air.
+  - The constellation is redrawn every 50 ms, not 250 ms: it holds the last 64 symbols (54 ms),
+    so most were never drawn. UI load with the view open on 105.1 MHz: 29.0 % at 50 ms, 29.8 %
+    at 250 ms (the same within the noise).
+  Host-tested (`test_rds`, `test_ui`); on the radio on a Melbourne station (a partial RadioText
+  shown dim, then the complete text); CR LF and PI 0000 not yet seen on air.
 
 ## Release 1.0.6 (2027-01-01)
 - Tagged `v1.0.6`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.

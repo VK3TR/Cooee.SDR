@@ -2283,7 +2283,9 @@ static void draw_rds_view(bool all)
     static char shown[NL + NS][40];
     static gfx_color_t shown_c[NL + NS];             /* a line's colour too: a partial RT turns from dim to FG as it completes */
     if (all) { gfx_fill(CX, MAP_Y, CW, MAP_H, BG); memset(shown, 0xff, sizeof shown); cst_at = ST->now_ms - 1000u; }
-    if (ST->now_ms - cst_at >= 250u) { cst_at = ST->now_ms; draw_rds_cst(); }
+    /* the constellation every 50 ms: it holds the last 64 symbols (54 ms at 1187.5 bit/s), and at
+     * 250 ms four fifths of them were never drawn (vladisslav2011, issue #41) */
+    if (ST->now_ms - cst_at >= 50u) { cst_at = ST->now_ms; draw_rds_cst(); }
 
     const rds_t *r = s_rds;
     const bool sync = rds_synced(r) != 0;
