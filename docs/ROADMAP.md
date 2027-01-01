@@ -21,7 +21,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   gain 12): 189 sentences, 22 senders, names from types 5, 21 and 24, two-part type 5 sentences,
   up to 71 km; power-on and battery disconnect tested.
 
-- 🔶 AIS chart: CHART in the info strip (AIS) puts a round chart in place of the panorama,
+- ✅ AIS chart: CHART in the info strip (AIS) puts a round chart in place of the panorama,
   north up, centred on the home locator, log range scale (radius = log10(1 + km) / log10(101):
   10 km at 0.52, 1 km at 0.15 of the radius, 100 km and beyond on the rim), a ring at 10 km,
   N E S W. Marks: a vessel under way a triangle along its heading, one at rest a dot, a base
@@ -30,8 +30,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   right (name, MMSI, class, ship type, distance and bearing, status, speed, course, heading,
   call sign, destination, size, draught, when heard). SCOPE, or a long press on the chart, goes
   back. The senders' table (ui/ais_chart.c, 64 senders, ~7.7 KB of heap while AIS runs) replaces
-  the 48-entry names table. Host-tested (host/test_ui.c, ui_ais_chart.ppm).
-- 🔶 AIS chart land: a coastline file in flash bank 2 (0x08100000, 1 MB, blank from stock; DFU
+  the 48-entry names table. Host-tested (host/test_ui.c, ui_ais_chart.ppm). On the radio
+  (2027-01-01): 29 of 30 senders heard on the chart, after a power cycle as well.
+- ✅ AIS chart land: a coastline file in flash bank 2 (0x08100000, 1 MB, blank from stock; DFU
   cannot write it). tools/coast.py builds it from Natural Earth 1:10m land (public domain):
   lines simplified to 200 m, points at 1/1000 degree as varint steps, 6501 rings, 330 002
   points, 842 909 bytes, CRC-32; and loads it ("coast load N": 4 KB blocks, each acknowledged;
@@ -41,8 +42,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   that they bend with the scale): 0.8 ms on the host for QF22lb. Without a file: "no land".
   Host-tested (host/test_coast.c: island, continent with lakes, far rings, file checks, a file
   from the Python tool; test_ui: land drawn, a bad CRC draws none). On the radio (2027-01-01): the
-  843 KB file loaded in 89 s (0.43 s a 4 KB block) and checked; the chart's land for QF21ms matches
-  the host render (99 % of pixels), shore base stations on the coast, ships in the bay.
+  843 KB file loaded in 89 s (0.43 s a 4 KB block) and checked; the chart's land matches the host
+  render (99 % of pixels), shore base stations on the coast, ships in the bay; the file and the
+  land still there after a power cycle. Natural Earth 1:10m is ~1 km out in places, which the log
+  scale shows near the centre (one test locator's centre, on land, drawn in the water): accepted,
+  a finer world coastline does not fit in 1 MB.
 
 ## Release 1.0.3 (2026-12-31)
 - Tagged `v1.0.3`; the image in `firmware/` is built from the tag.
