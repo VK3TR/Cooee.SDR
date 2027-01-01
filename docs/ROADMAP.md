@@ -161,7 +161,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   dial 19.5 %, bar 19.5 %; a 30 dB swing of the needle adds about 1 % for a second
 - ✅ S-meter peak hold (by DL8LDN): the highest level stays for 1.2 s, then falls one bar
   segment every 60 ms (counted from the time, not the screen frames); the bar marks that
-  segment, the dial a tick on the arc. Host-tested; on the radio by DL8LDN (issue #42)
+  segment, the dial a tick on the arc. Host-tested; on the radio by DL8LDN (issue #42) and by
+  VK3TR (2027-01-01, bar and dial, from a power-on)
 
 ## M4 — receiver feature parity
 - 🔶 VLF (2026-12-29, issue #26): the dial goes down to 10 kHz (was 50 kHz), by the knob,
