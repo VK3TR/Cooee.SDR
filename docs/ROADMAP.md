@@ -11,8 +11,15 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## Since 1.0.4 (not released)
-- 🔶 Log scale on the azimuth map (issue #43: spots near home could not be picked). A long
+## Release 1.0.5 (2027-01-01)
+- Tagged `v1.0.5`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
+- ✅ FT8 after AIS: the AIS chart's land bitmap (8.4 KB) was freed only at the next screen
+  redraw, after the new decoder had asked for memory, and after a failed start the map's spot
+  store (17 KB) opened low in the heap, so every retry failed too. With USB audio on, FT8 found
+  324,140 B in one piece against its ~328 KB. The land now goes with the AIS table and the
+  store is closed before a decoder starts. On the radio (AIS chart, then FT8, four times; from
+  a power-on); the retry after a failed start is host-tested only.
+- ✅ Log scale on the azimuth map (issue #43: spots near home could not be picked). A long
   press on the map switches linear <-> log: radius log10(1 + km / 100) / log10(1 + 20 015 / 100)
   (100 km at 0.13 R, 1000 km at 0.45, 10 000 km at 0.87), rings at 100, 1000 and 10 000 km,
   bearings as before. Its land: the coastline file (ui/coast.c, the whole Earth in slices of
@@ -20,10 +27,11 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   around the antipode but not home flips every row (even-odd would fill its outside); checked
   against a 0.1 degree raster of Natural Earth for Melbourne, England, New Zealand and Spain
   (antipode on land): 0.6-2.1 % of pixels differ, all along coasts. The header's SCOPE / MAP
-  goes back to the scope (a long press did). Host-tested (test_coast, test_ui); not yet on the radio.
-- 🔶 AIS chart: a long press switches log <-> linear (radius km / 100, a ring at 50 km), both
+  goes back to the scope (a long press did). Host-tested (test_coast, test_ui); on the radio
+  (Melbourne, log view land from the coastline file).
+- ✅ AIS chart: a long press switches log <-> linear (radius km / 100, a ring at 50 km), both
   to 100 km; the land drawn for each. SCOPE in the title line goes back (a long press did).
-  Host-tested (test_ui); not yet on the radio.
+  Host-tested (test_ui); on the radio.
 - 🔶 A tap again on the selected spot (azimuth map) or mark (AIS chart) selects the next one within
   reach (10 px, 14 px), in turn, so spots in one place can all be read. Host-tested.
 

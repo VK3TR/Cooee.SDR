@@ -20,6 +20,13 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.5** (2027-01-01): a long press on the **azimuth map** switches it between the
+linear view and a log scale (issue #43), so spots near home spread out and can be picked. The
+log view draws the whole world's land from the coastline file. A long press on the **AIS chart**
+switches log and linear, both to 100 km. A second tap on a selected spot or ship selects the
+next one close by. FT8 starts again after AIS with the chart shown (in 1.0.4 it could say "not
+enough memory"). Settings are as in 1.0.1.
+
 **Release 1.0.4** (2027-01-01): **AIS** decodes correctly again. Up to 1.0.3 the ships shown
 were wrong and names never came. **CHART** on the AIS info line shows the ships on a round
 chart around your locator (log scale to 100 km); tap a ship for its data. The chart draws land
