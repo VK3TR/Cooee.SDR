@@ -11,8 +11,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## Since 1.0.6 (not released)
-- 🔶 RDS view, from vladisslav2011's tests on European stations (issue #41):
+## Release 1.0.7 (2027-01-01)
+- Tagged `v1.0.7`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
+- ✅ RDS view, from vladisslav2011's tests on European stations (issue #41):
   - RadioText still coming is shown dim, with '.' for the characters not yet received. On a
     poor or over-deviated signal the A/B flag could change before the last segment came, and
     the RT line stayed empty. A complete text is shown as before.
@@ -25,6 +26,7 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
     at 250 ms (the same within the noise).
   Host-tested (`test_rds`, `test_ui`); on the radio on a Melbourne station (a partial RadioText
   shown dim, then the complete text); CR LF and PI 0000 not yet seen on air.
+  Started normally from a power-on with the battery disconnected.
 
 ## Release 1.0.6 (2027-01-01)
 - Tagged `v1.0.6`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.

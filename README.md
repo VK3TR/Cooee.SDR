@@ -20,6 +20,12 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.7** (2027-01-01): the **RDS view** shows RadioText while it is still coming in,
+dim with a dot for each character not yet received, so a weak station's text can be read.
+CR LF inside the text is shown as a space, not the end of the text, and PI 0000 is shown.
+The constellation redraws every 50 ms (issue #41, from vladisslav2011's tests). Settings are
+as in 1.0.1.
+
 **Release 1.0.6** (2027-01-01): **S-meter peak hold** (by DL8LDN): the highest level stays
 for 1.2 s, then falls one segment every 60 ms, marked on the bar and on the dial. The **ISM**
 decoder reads two more 433.92 MHz sensors, inFactory and Acurite 606TX (by DL8LDN, tested on
