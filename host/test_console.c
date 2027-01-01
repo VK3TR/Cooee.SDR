@@ -103,6 +103,13 @@ int main(void)
     CHECK(feed(&c, "mon x\r") == CMD_BADARG, "mon: bad word");
     CHECK(feed(&c, "scan\r") == CMD_SCAN && c.arg == 0, "scan: state");
     CHECK(feed(&c, "heap\r") == CMD_HEAP, "heap");
+    CHECK(feed(&c, "coast\r") == CMD_COAST && c.arg == 0, "coast: status");
+    CHECK(feed(&c, "coast erase\r") == CMD_COAST && c.arg == 1, "coast erase");
+    CHECK(feed(&c, "coast load 842909\r") == CMD_COAST && c.arg == 842909, "coast load N");
+    CHECK(feed(&c, "coast load 1048576\r") == CMD_COAST && c.arg == 1048576, "coast load: 1 MB, the whole bank");
+    CHECK(feed(&c, "coast load 1048577\r") == CMD_BADARG, "coast load: past flash bank 2");
+    CHECK(feed(&c, "coast load 10\r") == CMD_BADARG, "coast load: shorter than a header");
+    CHECK(feed(&c, "coast wipe\r") == CMD_BADARG, "coast: an unknown word");
     CHECK(feed(&c, "scan off\r") == CMD_SCAN && c.arg == 1, "scan off");
     CHECK(feed(&c, "scan listen\r") == CMD_SCAN && c.arg == 2, "scan listen");
     CHECK(feed(&c, "scan resume\r") == CMD_SCAN && c.arg == 3, "scan resume");

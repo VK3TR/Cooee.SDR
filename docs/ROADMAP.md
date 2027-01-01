@@ -31,6 +31,16 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   call sign, destination, size, draught, when heard). SCOPE, or a long press on the chart, goes
   back. The senders' table (ui/ais_chart.c, 64 senders, ~7.7 KB of heap while AIS runs) replaces
   the 48-entry names table. Host-tested (host/test_ui.c, ui_ais_chart.ppm).
+- 🔶 AIS chart land: a coastline file in flash bank 2 (0x08100000, 1 MB, blank from stock; DFU
+  cannot write it). tools/coast.py builds it from Natural Earth 1:10m land (public domain):
+  lines simplified to 200 m, points at 1/1000 degree as varint steps, 6501 rings, 330 002
+  points, 842 909 bytes, CRC-32; and loads it ("coast load N": 4 KB blocks, each acknowledged;
+  the USB task collects, the main loop erases a 128 KB sector when a block starts one and
+  programs 256-bit words, hal/flash2.c; bank 1 is never addressed). ui/coast.c fills the chart's
+  log projection by the edge-flag method (rings near the chart only; edges near home split so
+  that they bend with the scale): 0.8 ms on the host for QF22lb. Without a file: "no land".
+  Host-tested (host/test_coast.c: island, continent with lakes, far rings, file checks, a file
+  from the Python tool; test_ui: land drawn, a bad CRC draws none); not yet on the radio.
 
 ## Release 1.0.3 (2026-12-31)
 - Tagged `v1.0.3`; the image in `firmware/` is built from the tag.

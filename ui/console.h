@@ -47,6 +47,7 @@ typedef enum {
     CMD_MON,                                    /* signal monitor: arg 0 list, then UI_MON_ON / _OFF / _CLEAR / _SPUR / _UNSPUR (1..5), 6 the spurs */
     CMD_SCAN,                                   /* monitor scan: arg 0 state, 1 off, 2 listen, 3 resume; >= 10: from kHz, arg2 to kHz */
     CMD_HEAP,                                   /* the heap's blocks, in address order (FT8 needs ~328 KB in one piece) */
+    CMD_COAST,                                  /* coastline file in flash bank 2: arg 0 status, 1 erase, >= 64 load N bytes */
 } cmd_t;
 
 typedef struct {

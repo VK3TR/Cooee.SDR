@@ -223,7 +223,7 @@ positions appear on the screen and in the USB log.
 | SONDE | Radiosondes on weather balloons; choose the type (or HORUS) on the SONDE screen. With a position fix, a QR code of it (`geo:lat,lon`, for a phone's map) shows in place of the spectrum and waterfall, and follows each new fix. Vaisala RS41 (400–406 MHz): serial, position, altitude, climb rate, burst-kill state. InterMet iMet-4 (AFSK 1200 Bd): position, altitude, climb, temperature, humidity, pressure. Meteolabor SRS-C50 (AFSK 2400 Bd): serial, position, altitude, climb, temperature, humidity | Host-tested |
 | HORUS | Amateur high-altitude balloons: Horus Binary v1/v2 (4FSK) and UKHAS RTTY. On the SONDE screen; position QR code as SONDE | Host-tested |
 | APRS | AFSK 1200 packet (145.175 MHz in Australia): positions (plain, compressed, Mic-E), objects, messages, status | Decodes on air |
-| AIS | Ship positions and names on both marine AIS channels (161.975 and 162.025 MHz) at once; NMEA `!AIVDM` in the log. CHART shows the ships on a round chart around your locator (log scale, 100 km at the edge, a ring at 10 km); tap a ship for its data | Decodes on air (up to v1.0.3 the ships shown were wrong and names never came); the chart host-tested |
+| AIS | Ship positions and names on both marine AIS channels (161.975 and 162.025 MHz) at once; NMEA `!AIVDM` in the log. CHART shows the ships on a round chart around your locator (log scale, 100 km at the edge, a ring at 10 km), with land once a coastline file is loaded (see below); tap a ship for its data | Decodes on air (up to v1.0.3 the ships shown were wrong and names never came); the chart host-tested |
 | POCSAG | Pagers at 512, 1200 and 2400 Bd (found automatically): numeric, alphanumeric and tone-only | Decodes on air |
 | SSTV | Slow-scan TV pictures: Robot 36/72, Martin, Scottie, PD 50–290 (ISS); picture on screen, tap for full size | Decodes on air |
 | MESH | Meshtastic LoRa, receive only: LongFast (919.875 MHz AU), default channel key; text, positions, node names, telemetry | Decodes on air |
@@ -508,6 +508,18 @@ make flash-dfu    # write build/malahit.bin over USB DFU, then set the clock (ma
 make settime      # set the radio's clock and date from the PC
 ```
 
+**Coastline for the AIS chart (optional):** the chart draws land from a file in flash bank
+2, which DFU cannot write, so the firmware writes it. Download Natural Earth 1:10m land
+([ne_10m_land.zip](https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip), public
+domain, 3 MB), then, with no other program on the radio's serial port:
+
+```bash
+python3 tools/coast.py build ne_10m_land.zip coast.bin   # the whole world, ~0.85 MB
+python3 tools/coast.py load coast.bin                     # ~20 s; needs pyserial
+```
+
+The file stays through firmware updates. Console `coast` reports it, `coast erase` removes it.
+
 **First flash from stock:** switch the radio off. Hold the volume-knob button, connect
 USB, press the power button, then release the knob. Then run `make flash-dfu`.
 **Back up your stock flash first:** `docs/BENCH-BRINGUP.md` gives the steps. If the
@@ -581,6 +593,7 @@ GPL v3 (see `LICENSE`).
   - DeepSDR 101 open firmware (by gmtii): the ideas for tap-to-snap, the NCDXF beacon mode,
     the time-signal decoder and the station names. No code from it is used
   - DejaVu fonts (Bitstream Vera licence, `ui/FONTS-LICENSE.txt`)
-  - Natural Earth map data (public domain)
+  - Natural Earth map data (public domain): the 1:110m countries in the firmware, and 1:10m land
+    for the AIS chart's coastline file (`tools/coast.py`)
 
 Versions and sources: `third_party/VERSIONS.txt`.

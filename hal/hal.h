@@ -25,6 +25,12 @@ void     board_init(void);           /* GPIO for every confirmed pin */
 void     board_delay_us(uint32_t us);/* DWT cycle counter */
 void     board_delay_ms(uint32_t ms);
 uint32_t board_millis(void);
+/* flash bank 2 (hal/flash2.c, the coastline file): erase a sector 0..7, program 32-byte words
+ * at an offset from 0x08100000; 0 = done, < 0 = error. Main loop only. */
+int      flash2_erase_sector(int sector);
+int      flash2_write(uint32_t off, const void *src, uint32_t n);
+const uint8_t *flash2_base(void);
+uint32_t flash2_size(void);
 void     board_speaker(bool on);     /* PE1 Vspk_ON */
 void     mpu_cache_init(void);       /* I/D cache on, D2 SRAM DMA region non-cacheable */
 

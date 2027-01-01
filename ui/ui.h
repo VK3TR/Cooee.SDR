@@ -148,6 +148,9 @@ void ui_sstv_text(int line, const char *t);            /* text panel line 0..8 (
  * the decoder's lines beside it; redrawn when the text changes. Cleared by
  * ui_geo_clear() and by a change of decoder. */
 void ui_geo_set(double lat, double lon);
+/* the coastline file (ui/coast.h) for the AIS chart's land, or NULL (none, or being loaded); it is
+ * checked (CRC) the first time the chart needs it */
+void ui_coast_attach(const uint8_t *file);
 void ui_geo_clear(void);
 /* step table shared with the application */
 #define UI_NSTEPS 10

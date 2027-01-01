@@ -385,6 +385,26 @@ int main(void)
             if (nr >= 2) tapxy(rx[0] + rw[0] / 2, 70);
             ST.now_ms += 1100; ui_draw();
             CHECK(RVPX(AISCX + 128, AISCY + 128) == mc[WMC_HOME], "CHART: a tap shows the chart, home at its centre");
+            {   /* land from a coastline file (ui/coast.c): a square 0.2 degree at 38S 145E made by tools/coast.py,
+                 * ~7.8 km south-south-east of QF22lb; none without a file, and "no land" in the corner */
+                static const uint8_t sq[] = {
+                #include "coast_py_fixture.inc"
+                };
+                const double e = (145.0 - ho) * cos(hl * M_PI / 180.0) * 111.195, n = (-38.0 - hl) * 111.195, dd = sqrt(e * e + n * n);
+                const double rp = 127.0 * log10(1.0 + dd) / log10(101.0) / dd;
+                const int lx = AISCX + (int)floor(128.5 + e * rp), ly = AISCY + (int)floor(128.5 - n * rp);
+                int dim = 0;
+                for (int x = AISCX; x < AISCX + 50; ++x) for (int y = AISCY + 242; y < AISCY + 256; ++y) dim += RVPX(x, y) == (uint32_t)THEMES[S.theme].dim;
+                CHECK(RVPX(lx, ly) == mc[WMC_SEA] && dim > 10, "CHART: no coastline file, no land and a note (%d px)", dim);
+                ui_coast_attach(sq); ST.now_ms += 11000; ui_draw();
+                CHECK(RVPX(lx, ly) == mc[WMC_LAND], "CHART: with a coastline file, land where it says (%d, %d)", lx, ly);
+                CHECK(RVPX(AISCX + 128, AISCY + 20) == mc[WMC_SEA], "CHART: sea elsewhere (north)");
+                ppm("ais_chart_land");
+                static uint8_t bad[sizeof sq]; memcpy(bad, sq, sizeof sq); bad[sizeof sq - 1] ^= 1;
+                ui_coast_attach(bad); ST.now_ms += 11000; ui_draw();
+                CHECK(RVPX(lx, ly) == mc[WMC_SEA], "CHART: a coastline file that fails its CRC draws no land");
+                ui_coast_attach(NULL); ST.now_ms += 11000; ui_draw();
+            }
             geo_look_t g = geo_look(hl, ho, 0, m.lat, m.lon, 0);
             const float R = 127.0f, rr = R * ac_range((float)g.dist_km), ang = (float)(g.bearing_deg * M_PI / 180.0);
             const int sx = AISCX + (int)floorf(128.5f + rr * sinf(ang)), sy = AISCY + (int)floorf(128.5f - rr * cosf(ang));

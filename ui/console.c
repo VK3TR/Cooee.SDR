@@ -54,6 +54,9 @@ const char CONSOLE_HELP[] =
     "  save          save the settings to FRAM now\r\n"
     "  fram ADDR     hex dump of 32 FRAM bytes (read only)\r\n"
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
+    "  coast         the coastline file in flash bank 2 (land on the AIS chart)\r\n"
+    "  coast load N  the next N bytes are a new file (tools/coast.py load sends it)\r\n"
+    "  coast erase   blank flash bank 2\r\n"
     "  heap          the heap's blocks in address order, used or free (FT8 needs\r\n"
     "                ~328 KB in one piece)\r\n"
     "  mon [on|off|clear|spur|unspur|spurs]  signal monitor (DECODE > MONITOR):\r\n"
@@ -219,6 +222,15 @@ static cmd_t parse(cline_t *c)
         else if (eq(argp, "unspur")) c->arg = 5; else if (eq(argp, "spurs")) c->arg = 6; else return CMD_BADARG;
         return CMD_MON;
     }
+    if (argp && eq(w, "coast")) {         /* arg 1 erase; load N: N bytes (>= 64) */
+        if (eq(argp, "erase")) { c->arg = 1; return CMD_COAST; }
+        if (!strncmp(argp, "load ", 5) || !strncmp(argp, "LOAD ", 5)) {
+            int32_t n;
+            if (!number(argp + 5, &n) || n < 64 || n > 0x100000) return CMD_BADARG;
+            c->arg = n; return CMD_COAST;
+        }
+        return CMD_BADARG;
+    }
     if (argp && eq(w, "scan")) {          /* arg: 1 off, 2 listen, 3 resume (ui.h UI_SCAN_* + 1); or A B kHz in arg, arg2 */
         if (eq(argp, "off")) { c->arg = 1; return CMD_SCAN; }
         if (eq(argp, "listen")) { c->arg = 2; return CMD_SCAN; }
@@ -256,6 +268,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "mon")) { c->arg = 0; return CMD_MON; }
         if (eq(w, "scan")) { c->arg = 0; return CMD_SCAN; }
         if (eq(w, "heap")) return CMD_HEAP;
+        if (eq(w, "coast")) { c->arg = 0; return CMD_COAST; }
         if (eq(w, "usbaudio")) return CMD_USBAUDIO;
     }
     static const struct { const char *name; cmd_t cmd; int32_t lo, hi; bool onoff; } T[] = {

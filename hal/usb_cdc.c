@@ -16,6 +16,7 @@
  * Third port: the screen mirror (ui/mirror.c) for web/index.html. The OTG interrupt
  * also pends the pump, so a finished USB transfer is followed at once by the next
  * one rather than at the next 1 ms tick (the mirror needs the bandwidth). */
+#include "coast_load.h"
 #include "hal.h"
 #include "rtt.h"
 #include "tusb.h"
@@ -192,7 +193,7 @@ static void do_command(cmd_t c)
     case CMD_BADARG:  reply("missing or out-of-range value, type help\n"); break;
     case CMD_GAIN: case CMD_ATT: case CMD_LNA: case CMD_MIXER: case CMD_PGABOOST: case CMD_TUNE:
     case CMD_TONE: case CMD_SPK: case CMD_CODEC: case CMD_OUT: case CMD_PREAMP: case CMD_MODE: case CMD_UTC: case CMD_PRESEL:
-    case CMD_STATUS: case CMD_SAVE: case CMD_FRAM: case CMD_FRAMSCAN: case CMD_DEC: case CMD_MYCALL: case CMD_QTH: case CMD_MEM: case CMD_FLASHINFO: case CMD_NNBENCH: case CMD_NRBENCH: case CMD_HOPTEST: case CMD_IQSHAPE: case CMD_AR: case CMD_EMI: case CMD_HANGTEST: case CMD_DCCAL: case CMD_MON: case CMD_SCAN: case CMD_HEAP:
+    case CMD_STATUS: case CMD_SAVE: case CMD_FRAM: case CMD_FRAMSCAN: case CMD_DEC: case CMD_MYCALL: case CMD_QTH: case CMD_MEM: case CMD_FLASHINFO: case CMD_NNBENCH: case CMD_NRBENCH: case CMD_HOPTEST: case CMD_IQSHAPE: case CMD_AR: case CMD_EMI: case CMD_HANGTEST: case CMD_DCCAL: case CMD_MON: case CMD_SCAN: case CMD_HEAP: case CMD_COAST:
         if (!enqueue(c, s_cmd.arg, s_cmd.arg2)) { reply("busy, try again\n"); break; }
         return;                                    /* the main loop applies it; prompt follows its log line */
     default: break;
@@ -260,6 +261,13 @@ static void pump(void)
     }
 
     while (tud_cdc_available()) {
+        if (coast_rx_active()) {                           /* "coast load": the bytes are the file, no echo */
+            const uint32_t room = coast_rx_room();
+            if (!room) break;                              /* the main loop is writing a block: leave them queued */
+            const uint32_t n = tud_cdc_read(tmp, room < sizeof tmp ? room : sizeof tmp);
+            coast_rx_put((const uint8_t *)tmp, n);
+            continue;
+        }
         uint32_t n = tud_cdc_read(tmp, sizeof tmp);
         for (uint32_t i = 0; i < n; ++i) {
             char e[2] = { tmp[i], 0 };

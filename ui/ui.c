@@ -12,6 +12,7 @@
 #include "ncdxf.h"
 #include "geo.h"
 #include "ais_chart.h"
+#include "coast.h"
 #include "theme.h"
 #include <math.h>
 #include <stdarg.h>
@@ -1996,9 +1997,10 @@ static uint32_t s_ac_sel;                        /* MMSI of the selected sender,
 static int  s_acs_x, s_acs_w;                    /* the info strip's CHART switch */
 static int  s_ach_x, s_ach_w;                    /* the title line's SCOPE switch */
 static bool ac_avail(void) { return s_view == V_MAIN && S->decoder == DEC_AIS && ac_is_open(); }
+static void ac_land_free(void);
 static bool ais_layout(void)
 {
-    if (s_ac_view && !ac_is_open()) s_ac_view = false;  /* AIS stopped: the next start shows the panorama */
+    if (!ac_is_open()) { s_ac_view = false; ac_land_free(); }   /* AIS stopped: the next start shows the panorama */
     return s_ac_view && ac_avail();
 }
 static void draw_ais_view(bool all);
@@ -3080,11 +3082,36 @@ typedef struct {
 } ac_mark_t;
 typedef struct {
     float cx, cy, R, r_ring;
-    gfx_color_t bg, sea, ring, home, sel;
+    const uint8_t *land;             /* AC_LAND_STRIDE bytes a row, or NULL */
+    gfx_color_t bg, sea, land_c, ring, home, sel;
     int n; ac_mark_t m[AC_MK_MAX];   /* drawn in order: stale, fresh, the selection last */
 } ac_draw_t;
 
 static bool ac_home(double *lat, double *lon) { return S->qth[0] && geo_locator_to_latlon(S->qth, lat, lon); }
+
+/* the land (ui/coast.c from the file in flash bank 2): one bit a pixel, made once for a home and
+ * a file (~0.1 s), on the heap while AIS runs */
+#define AC_LAND_STRIDE ((AC_D + 8) / 8)
+static const uint8_t *s_coast;                   /* the file, or NULL */
+static int8_t s_coast_ok = -1;                   /* it checks: -1 not yet looked */
+static uint8_t *s_land;
+static char s_land_for[8];                       /* the locator it was made for */
+void ui_coast_attach(const uint8_t *file) { s_coast = file; s_coast_ok = -1; s_land_for[0] = 0; }
+static void ac_land_free(void) { free(s_land); s_land = NULL; s_land_for[0] = 0; }
+static bool ac_coast(void)
+{
+    if (s_coast && s_coast_ok < 0) s_coast_ok = coast_check(s_coast, 0x100000u, NULL) ? 1 : 0;
+    return s_coast && s_coast_ok == 1;
+}
+static const uint8_t *ac_land(double hl, double ho)
+{
+    if (!ac_coast()) return NULL;
+    if (s_land && !strncmp(s_land_for, S->qth, sizeof s_land_for)) return s_land;
+    if (!s_land && !(s_land = malloc((size_t)AC_D * AC_LAND_STRIDE))) return NULL;
+    coast_render(s_coast, hl, ho, AC_D, AC_D / 2.0f - 1.0f, AC_EDGE_KM, s_land, AC_LAND_STRIDE);
+    snprintf(s_land_for, sizeof s_land_for, "%.7s", S->qth);
+    return s_land;
+}
 
 /* a sender's place on the chart (pixels from the chart's top-left); false if not shown */
 static bool ac_xy(const ac_ship_t *sh, double hl, double ho, float *x, float *y)
@@ -3110,7 +3137,7 @@ static void ac_row(int row, uint8_t *p, int w, void *ctx)
         const float px = (float)x + 0.5f, dx = px - d->cx, r2 = dx * dx + dy * dy;
         gfx_color_t c = d->bg;
         if (r2 <= rim1) {
-            c = d->sea;
+            c = d->land && (d->land[row * AC_LAND_STRIDE + (x >> 3)] >> (x & 7) & 1) ? d->land_c : d->sea;
             if (r2 > rim0 || (r2 > rg0 && r2 < rg1)) c = d->ring;         /* rim, the 10 km ring */
             else if ((x == AC_D / 2 && (row & 2)) || (row == AC_D / 2 && (x & 2))) c = d->ring;   /* N-S, E-W, dotted */
             if (fabsf(dx) <= 3.0f && fabsf(dy) <= 3.0f && (fabsf(dx) < 1.0f || fabsf(dy) < 1.0f)) c = d->home;   /* home: a cross */
@@ -3141,8 +3168,10 @@ static void draw_ac_chart(void)
     d.cx = d.cy = AC_D / 2 + 0.5f; d.R = AC_D / 2.0f - 1.0f; d.r_ring = d.R * ac_range(AC_RING_KM);
     d.bg = BG; d.sea = (gfx_color_t)mc[WMC_SEA]; d.ring = (gfx_color_t)mc[WMC_RING];
     d.home = (gfx_color_t)mc[WMC_HOME]; d.sel = (gfx_color_t)mc[WMC_SEL]; d.n = 0;
+    d.land_c = (gfx_color_t)mc[WMC_LAND];
     double hl, ho;
     const bool home = ac_home(&hl, &ho);
+    d.land = home ? ac_land(hl, ho) : NULL;
     for (int pass = 0; home && pass < 3; ++pass)                           /* stale, fresh, selected */
         for (int i = 0; i < ac_count(); ++i) {
             const ac_ship_t *sh = ac_at(i);
@@ -3176,6 +3205,7 @@ static void draw_ac_chart(void)
     gfx_text(cx + rr + 3, cy - rr - th + 1, &font_tiny, "10 km", DIM, d.sea);
     gfx_text(AC_X + AC_D - tiny_w("100 km"), AC_Y, &font_tiny, "100 km", DIM, BG);
     gfx_text(AC_X + AC_D - tiny_w("log"), AC_Y + th, &font_tiny, "log", DIM, BG);
+    if (!d.land) gfx_text(AC_X, AC_Y + AC_D - th, &font_tiny, "no land", DIM, BG);   /* no coastline file (console coast) */
     if (!home) {
         gfx_text(cx - tiny_w("Set My locator") / 2, cy - th - 8, &font_tiny, "Set My locator", AMBER, d.sea);
         gfx_text(cx - tiny_w("(MENU > Decoders)") / 2, cy + 8, &font_tiny, "(MENU > Decoders)", AMBER, d.sea);

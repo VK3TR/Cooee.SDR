@@ -54,6 +54,7 @@
 #include "aprs_rx.h"
 #include "ais_rx.h"
 #include "ais_chart.h"
+#include "coast_load.h"
 #include "wide_iq.h"
 #include "mesh_rx.h"
 #include "horus_rx.h"
@@ -2985,6 +2986,7 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
                    (unsigned long)FLASH->SCAR_CUR2, (unsigned long)FLASH->SR2, (unsigned long)FLASH->CR2);
         rtt_printf("> ");
         return; }
+    case CMD_COAST: coast_cmd(ra); return;     /* the coastline file (app/coast_load.c) */
     case CMD_HEAP: {                           /* the heap's blocks: why a big decoder found no room */
         __attribute__((section(".d2_ram"))) static heap_chunk_t hc[96];
         const int n = heap_chunks(hc, 96);
@@ -3489,6 +3491,7 @@ static void ui_task(void *arg)
     s_hwv.touch_ok = tid; s_hwv.touch_chip = ti.chip; s_hwv.load = -1.0f;
     ui_hw_attach(&s_hwv.hw);
     ui_rds_attach(rx_rds(&s_rx));                     /* WFM: the RDS view reads the decoder */
+    ui_coast_attach(flash2_base());                   /* the AIS chart's land: checked when first drawn */
     clock_warning(s_set.decoder);                    /* ui_init() cleared what start_decoder() put up */
 
     uint32_t last_report = 0, last_spec = 0, last_status = 0, last_touch = 0, last_input = 0, last_batt = 0;
@@ -3661,6 +3664,7 @@ static void ui_task(void *arg)
         /* console + CAT requests */
         int rc; int32_t ra, ra2;
         while (usb_take_request(&rc, &ra, &ra2)) console_request(rc, ra, ra2);
+        coast_work(now_ms);                              /* a coastline block to flash bank 2 */
 
         /* knobs (20 ms) */
         if (now_ms - last_input >= 20) {

@@ -28,12 +28,15 @@ test_display: test_display.c ../drivers/ili9488.c ../drivers/ft6x36.c ../ui/gfx.
 test_console: test_console.c ../ui/console.c
 	$(CC) $(CFLAGS) -I../ui -I../app $^ -o $@
 
-WM_SRC = ../ui/wspr_map.c ../ui/ais_chart.c ../ui/world_map_gen.c ../decoders/geo.c ../ui/spec_snap.c ../ui/stations.c ../ui/stations_gen.c ../decoders/ncdxf.c
+WM_SRC = ../ui/wspr_map.c ../ui/ais_chart.c ../ui/coast.c ../ui/world_map_gen.c ../decoders/geo.c ../ui/spec_snap.c ../ui/stations.c ../ui/stations_gen.c ../decoders/ncdxf.c
 test_ui: test_ui.c ../ui/ui.c ../ui/sigmon.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../ui/mirror.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c ../dsp/rds.c
 	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app -I../dsp $^ -lm -Wl,--wrap=malloc -o $@  # a short heap, on demand
 
 test_mirror: test_mirror.c ../ui/mirror.c ../ui/ui.c ../ui/sigmon.c $(WM_SRC) ../ui/qrcode.c ../ui/gfx.c ../ui/fonts_gen.c ../ui/fonts_cooee_gen.c ../ui/spectrum.c ../drivers/ili9488.c ../app/settings.c ../app/band_plan.c ../dsp/rds.c
 	$(CC) $(CFLAGS) -I../drivers -I../ui -I../app -I../dsp $^ -lm -o $@
+
+test_coast: test_coast.c ../ui/coast.c ../decoders/geo.c coast_py_fixture.inc
+	$(CC) $(CFLAGS) -I../ui test_coast.c ../ui/coast.c ../decoders/geo.c -lm -o $@
 
 test_cat: test_cat.c ../app/cat.c
 	$(CC) $(CFLAGS) -I../app $^ -o $@
@@ -266,7 +269,8 @@ test_mesh: test_mesh.c $(MESH_SRC) $(MESH_H)
 test_mesh_asan: test_mesh.c $(MESH_SRC) $(MESH_H)
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -std=gnu11 -Wall -Wextra \
 	  -Wno-unused-parameter -I../dsp -I../decoders -I$(FT8) test_mesh.c $(MESH_SRC) -lm -o $@
-test: test_clock_trust test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_cdc_tx test_scan_time test_spurs test_msg_ring test_msg_ring_tsan test_stations test_sigmon test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+test: test_clock_trust test_coast test_cnr test_hop_meas test_rf_agc test_band_plan test_battery test_geo test_qrcode test_ui test_mirror test_cat test_settings test_console test_input test_display test_frontend test_msi001 test_ftx_chain test_ftx_hold test_timesync test_rds test_audio_proc test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_task_name test_cdc_tx test_scan_time test_spurs test_msg_ring test_msg_ring_tsan test_stations test_sigmon test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_ftx_sens test_rs41 test_pocsag test_ism test_ism_san test_m17 test_m17_voice test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_aprs test_ais test_ais_san test_mesh test_mesh_asan
+	./test_coast
 	./test_band_plan
 	./test_battery
 	./test_cat
@@ -394,6 +398,6 @@ m7bench: m7bench/bench.elf test_ftx_sens
 	$(PYTHON) m7bench/m7bench.py m7bench/bench.elf m7bench/bench.bin m7bench/ft4_crowd.f32 ft4
 clean:
 	rm -f m7bench/bench.elf m7bench/bench.bin m7bench/*.f32 test_ftx_sens
-	rm -f test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_m17_voice libc2_host.a test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
+	rm -f test_coast test_hop_meas test_rf_agc test_geo test_soak test_ui ui_*.ppm test_mirror mirror_stream.bin mirror_expect.rgb565 test_cat test_settings test_console test_input test_display bench_screen.ppm test_frontend test_ftx_chain test_ftx_hold test_timesync test_rds test_msi001 test_audio_proc test_cnr test_cw_rx test_rtty_rx test_rtty_auto test_navtex test_ncdxf test_wwv test_rtc_drift test_rtc_calc test_dec_scratch test_stations test_spec_narrow test_cw_beep test_wefax test_horus test_horus_asan test_rx_modes test_wspr test_rs41 test_rs41_san test_m17_voice libc2_host.a test_sonde_afsk test_deepcw test_rttynn test_sstv test_sstv_asan test_ais test_ais_san test_mesh test_mesh_asan
 	rm -rf c2_obj wspr_m7/out horus_m7/out sstv_m7/out pocsag_m7/out ais_m7/out mesh_m7/out
 .PHONY: all test clean wspr_m7 horus_m7 sstv_m7 soak m7bench rs41_san pocsag_san pocsag_m7 ais_m7 mesh_m7 deepcw_m7 rttynn_m7 hn_m7
