@@ -49,7 +49,8 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   scale shows near the centre (one test locator's centre, on land, drawn in the water): accepted,
   a finer world coastline does not fit in 1 MB.
 - 🔶 The firmware update page loads the coastline file (web/flash.html step 5): coast.bin from
-  firmware/ on GitHub (when published there; the page checks its header and CRC-32), or a file
+  firmware/ on GitHub (published 2027-01-01, the file loaded on the owner's radio; the page checks
+  its header and CRC-32), or a file
   chosen; it reads "coast" first and says when the radio already has that file, then sends it
   as tools/coast.py does. Host-tested (web/test_flash.js: the checks against a file made by
   tools/coast.py, the upload to a simulated console, the radio's error, older firmware); not

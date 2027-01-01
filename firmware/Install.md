@@ -49,6 +49,7 @@ example `v1.0.4`.
 | `cooee-sdr-<version>.hex` | Intel HEX of the same image, with its addresses. Use it with STM32CubeProgrammer or an ST-Link. |
 | `cooee-sdr-<version>.elf` | Releases only. With debug symbols, for an ST-Link debugger. You do not need it to install. |
 | `SHA256SUMS` | Checksums of the `.bin` and `.hex` images. |
+| `coast.bin` | `firmware/` only, optional: the AIS chart's land (Natural Earth 1:10m land 5.1.1, public domain). Step 5 of the update page loads it. |
 
 The image is approximately 840 KB. It uses only the first sectors of flash bank 1,
 from `0x08000000`. Flash outside those sectors is not erased. The radio shows the

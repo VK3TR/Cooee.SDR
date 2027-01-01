@@ -517,7 +517,8 @@ make settime      # set the radio's clock and date from the PC
 **Coastline for the AIS chart (optional):** the chart draws land from a file in flash bank
 2, which DFU cannot write, so the firmware writes it. The firmware update page
 (`web/flash.html`, step 5) loads it from Chrome or Edge: it downloads `coast.bin` from
-`firmware/` when that is published there, or takes a file you choose. From the command line,
+`firmware/` (Natural Earth 1:10m land 5.1.1, built by `tools/coast.py`), or takes a file you
+choose. From the command line,
 download Natural Earth 1:10m land
 ([ne_10m_land.zip](https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip), public
 domain, 3 MB), then, with no other program on the radio's serial port:
