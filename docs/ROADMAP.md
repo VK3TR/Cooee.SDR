@@ -40,7 +40,9 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   log projection by the edge-flag method (rings near the chart only; edges near home split so
   that they bend with the scale): 0.8 ms on the host for QF22lb. Without a file: "no land".
   Host-tested (host/test_coast.c: island, continent with lakes, far rings, file checks, a file
-  from the Python tool; test_ui: land drawn, a bad CRC draws none); not yet on the radio.
+  from the Python tool; test_ui: land drawn, a bad CRC draws none). On the radio (2027-01-01): the
+  843 KB file loaded in 89 s (0.43 s a 4 KB block) and checked; the chart's land for QF21ms matches
+  the host render (99 % of pixels), shore base stations on the coast, ships in the bay.
 
 ## Release 1.0.3 (2026-12-31)
 - Tagged `v1.0.3`; the image in `firmware/` is built from the tag.

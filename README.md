@@ -515,7 +515,7 @@ domain, 3 MB), then, with no other program on the radio's serial port:
 
 ```bash
 python3 tools/coast.py build ne_10m_land.zip coast.bin   # the whole world, ~0.85 MB
-python3 tools/coast.py load coast.bin                     # ~20 s; needs pyserial
+python3 tools/coast.py load coast.bin                     # ~1.5 min; needs pyserial
 ```
 
 The file stays through firmware updates. Console `coast` reports it, `coast erase` removes it.

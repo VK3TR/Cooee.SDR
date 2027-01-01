@@ -13,8 +13,8 @@ and writes the file in the radio's format: every ring, simplified to within 200 
 
 load: sends it to the radio's console port (the Cooee SDR "-if00" port; give PORT, e.g.
 /dev/ttyACM0 or COM5, if it is not found) with "coast load N", one 4096-byte block at a
-time, each after the radio's "coast: ok". The radio writes it to flash bank 2 (~10-20 s)
-and checks it. Close other programs that use the port first. Needs pyserial.
+time, each after the radio's "coast: ok". The radio writes it to flash bank 2 and checks
+it: 89 s for the 843 KB world file on the owner's radio (2027-01-01). Close other programs that use the port first. Needs pyserial.
 
 No third-party code; GPLv3 (Cooee SDR).
 """
