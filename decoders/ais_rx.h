@@ -30,8 +30,9 @@
  *      turn (single-symbol soft correction, ~+1 dB).
  *   -> checks: whole number of octets, type 1..27 with a length in that type's
  *      range, duplicate (other lane) suppression.
- *   -> message bits (each octet bit-reversed: the air sends LSB first, the ITU
- *      fields are MSB first) -> ais_parse() -> NMEA !AIVDM sentence(s).
+ *   -> message bits (each octet goes out LSB first and is stored first bit in
+ *      bit 0, so read MSB first it is in ITU field order) -> ais_parse() -> NMEA
+ *      !AIVDM sentence(s).
  *
  * Host test (host/test_ais.c, two channels through two sonde_iq taps, random
  * +-1 kHz offsets, +-50 ppm): 50 % of packets at Eb/N0 11 dB, 90 % at 13 dB,
@@ -41,8 +42,8 @@
  * Sources: ITU-R M.1371 (GMSK BT 0.4, 9600 Bd, NRZI, HDLC, CRC-16), field
  * layouts from Eric S. Raymond's "AIVDM/AIVDO protocol decoding" (gpsd, v1.58),
  * parser tests against pyais' published decodes. Written fresh, no code copied.
- * On-air bit order (octets LSB first, message bits MSB first after reversal)
- * follows the common open decoders' convention: not yet verified on air.
+ * On-air bit order verified on the owner's radio (2027-01-01): ships named,
+ * positions in Port Phillip; up to v1.0.3 the octets were reversed once more.
  *
  * Memory: one heap block of ais_rx_state_size() bytes (5.4 KB on the M7) per
  * channel from ais_rx_create(); nothing else (no tables, no statics). The
