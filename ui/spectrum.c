@@ -161,15 +161,25 @@ static const struct { const uint8_t (*k)[3]; int n; } PALS[SPEC_NPAL_ALL] = {
 };
 
 /* the scope's colours (ui/theme.h; these are Dark teal's, the colours before the themes) */
+static gfx_color_t s_c_pass = RGB(23, 73, 74), s_c_pass_edge = RGB(34, 126, 118);   /* from the band and marker (spec_set_theme) */
 static gfx_color_t s_c_bg = RGB(12, 18, 26), s_c_grid = RGB(24, 33, 43), s_c_band = RGB(16, 38, 44),
                    s_c_trace = RGB(64, 224, 96), s_c_marker = RGB(53, 214, 192),
                    s_c_lab = RGB(242, 179, 61), s_c_lab_dim = RGB(150, 160, 172);
 static int s_force_pal = -1;
+static gfx_color_t mix(uint32_t a, uint32_t b, int f)          /* a towards b by f/256 */
+{
+    const int ar = a >> 16 & 255, ag = a >> 8 & 255, ab = a & 255;
+    return RGB(ar + ((int)(b >> 16 & 255) - ar) * f / 256, ag + ((int)(b >> 8 & 255) - ag) * f / 256, ab + ((int)(b & 255) - ab) * f / 256);
+}
+
 void spec_set_theme(uint32_t bg, uint32_t grid, uint32_t band, uint32_t trace, uint32_t marker,
                     uint32_t lab, uint32_t lab_dim, int force_pal)
 {
     s_c_bg = bg; s_c_grid = grid; s_c_band = band; s_c_trace = trace; s_c_marker = marker;
     s_c_lab = lab; s_c_lab_dim = lab_dim;
+    /* the passband: lifted towards the marker, and its edges more, so the filter's width reads at a glance
+     * in every theme (ulcaf, issue #46: Dark teal's band was close to the ground and the grid) */
+    s_c_pass = mix(band, marker, 52); s_c_pass_edge = mix(band, marker, 128);
     s_force_pal = force_pal >= 0 && force_pal < SPEC_NPAL_ALL ? force_pal : -1;
 }
 
@@ -249,7 +259,7 @@ static void row_trace(int row, uint8_t *p, int w, void *vctx)
     for (int x = 0; x < w; ++x, p += 3) {
         gfx_color_t c = s_c_bg;                                    /* the theme's (ui/theme.h) */
         if (grid || x % 76 == 0) c = s_c_grid;
-        if (x >= t->s->band_x0 && x <= t->s->band_x1) c = s_c_band;
+        if (x >= t->s->band_x0 && x <= t->s->band_x1) c = x == t->s->band_x0 || x == t->s->band_x1 ? s_c_pass_edge : s_c_pass;
         if ((row & 4) == 0) {                                      /* dashed, under the trace: the tones stay visible */
             if (x == t->s->guide_x[0]) c = SPEC_GUIDE_MARK;
             else if (x == t->s->guide_x[1]) c = SPEC_GUIDE_SPACE;

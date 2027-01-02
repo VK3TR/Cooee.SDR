@@ -254,6 +254,27 @@ int main(void)
                 ppm(sh ? "spectrum_sharp" : "spectrum_soft");
             }
         }
+        {   /* the passband (issue #46): lifted from the band colour towards the marker, its edges more; in
+             * each theme's colours (Red night's red) */
+            #define SETTH(k) spec_set_theme(THEMES[k].sp_bg, THEMES[k].sp_grid, THEMES[k].sp_band, THEMES[k].sp_trace, THEMES[k].sp_marker, \
+                                            THEMES[k].sp_lab, THEMES[k].sp_lab_dim, THEMES[k].wf_pal)
+            #define PXRGB(y, x) ((uint32_t)fb[y][x][0] << 16 | fb[y][x][1] << 8 | fb[y][x][2])
+            #define LUMA32(c) ((77 * (int)((c) >> 16 & 255) + 150 * (int)((c) >> 8 & 255) + 29 * (int)((c) & 255)) >> 8)
+            static spec_t P;
+            spec_init(&P); P.marker_x = -1;
+            for (int k = 0; k < UI_NTHEMES; k += 4) {
+                SETTH(k);
+                P.auto_on = false; P.ref_db = -20.0f; P.range_db = 100.0f; P.band_x0 = 100; P.band_x1 = 130;
+                for (int i = 0; i < SPEC_W; ++i) P.avg_db[i] = -200.0f;
+                spec_draw(&P, 0, 0, 60, 0);
+                const uint32_t edge = PXRGB(10, 100), edge1 = PXRGB(10, 130), in = PXRGB(10, 115), out = PXRGB(10, 90);
+                CHECK(edge == edge1 && edge != in && in != out && in != THEMES[k].sp_band && out == THEMES[k].sp_bg,
+                      "%s passband: edges %06x, inside %06x (band %06x), outside %06x", THEMEN[k], (unsigned)edge, (unsigned)in, (unsigned)THEMES[k].sp_band, (unsigned)out);
+                if (k == 4) CHECK((edge >> 16) > (edge >> 8 & 255) + 40 && (edge >> 16) > (edge & 255) + 40, "Red night: the edges red (%06x)", (unsigned)edge);
+                else CHECK(LUMA32(in) > LUMA32(THEMES[k].sp_band) + 15, "Dark teal: the passband brighter than before (%06x, was %06x)", (unsigned)in, (unsigned)THEMES[k].sp_band);
+            }
+            SETTH(0);
+        }
         /* colours: noise dark, a weak signal stands out, a strong one is at the top; gain and gamma unused */
         spec_init(&A); A.auto_on = true; A.avg_k = 1.0f; A.wf_gain_db = 20.0f; spec_set_wf_gamma(&A, 0.5f);
         for (int i = 0; i < SPEC_W; ++i) c[i] = -110.0f;

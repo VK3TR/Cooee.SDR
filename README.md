@@ -114,7 +114,7 @@ on air. `docs/ROADMAP.md` has the full status.
   whatever else is on, the spectrum (a green line) with frequency scale, the waterfall and
   the decoder lines. The spectrum shades the band the demodulator takes: the filter in SSB,
   CW and AM, the channel in NFM, and in WFM the whole 160 kHz, because its discriminator has
-  no channel filter. Text is white for legibility.
+  no channel filter; a brighter line marks each edge. Text is white for legibility.
 - S-meter in dBm with S units (IARU HF scale, S9 = −73 dBm) and SNR, calibrated against a
   signal generator (tinySA) on 80, 40, 20 and 10 m; the panorama's dBm scale and the
   squelch threshold use the same calibration.
