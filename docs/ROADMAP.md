@@ -11,6 +11,20 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
+## Since 1.0.7 (not released)
+- 8 h HF run on the radio (2027-01-01 11:32-19:32 UTC, 1.0.7 code, from a power-on): 22 steps
+  through FT8, FT4, WSPR, WEFAX, CW, RTTY, NAVTEX, WWV, SSTV and NCDXF, and AM, SAM, LSB, USB
+  and CW listening, 80-20 m and 774 kHz. No reset, fault, underrun or log drop; every decoder
+  started (FT8 with 6.7 KB heap spare, after WEFAX and SSTV too); decode task stack 6832 of
+  8192 bytes. Decodes: FT8 2295 (40 m 2023, 20 m 197, 80 m 75), FT4 55, WSPR 38 spots. AM/SAM
+  on 774 kHz at -33 dBm: the overload back-off took the IF gain to 0 dB and gave it back within
+  6 s on 40 m; SAM stayed locked. RTTY, NAVTEX, SSTV and the CW decoder had nothing to decode.
+- 🔶 The CW decoder's letters go to the console without a line end, so they run into the next
+  console line ("Dtasks: ..."). Seen in that run's log; the screen not checked.
+- 🔶 The FT8 time sync corrected the RTC 5 times in that run (-838, +1344, -508, -86, +141 ms),
+  the first 1 min after the clock was set from NTP. Decode DT stayed near 0 s; the radio's clock
+  was not compared with UTC afterwards.
+
 ## Release 1.0.7 (2027-01-01)
 - Tagged `v1.0.7`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ RDS view, from vladisslav2011's tests on European stations (issue #41):
@@ -292,10 +306,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
 - ✅ NCDXF/IARU beacons (2026-12-26): the 18-beacon schedule from the clock, the four dashes
   of each 10 s slot measured (weakest heard, SNR), km/bearing; all beacons marked on the maps,
   paths and lines only for those heard.
-  Host-tested; on air the schedule runs, 🔶 no beacon heard yet
+  Host-tested; on air the schedule runs. 🔶 First beacons heard 2027-01-01 at sunrise on 20 m:
+  OH2B and ZL6B, 2 of 4 dashes at +4 dB, one slot each (marginal); nothing in the other 20 min.
 - ✅ WWV/WWVH time code (2026-12-26): 100 Hz BCD from the 32 kHz I/Q, two agreeing frames set
   the clock (step or slew) and the RTC, less the radio path. Host-tested to ~12 dB CNR in
-  ±300 Hz; on air it locks to the seconds, 🔶 no frame decoded yet (retest WWVH 10 MHz at night)
+  ±300 Hz; on air it locks to the seconds, 🔶 no frame decoded yet. WWVH 10 MHz at night
+  (2027-01-01, 02:17-02:42 local): -90 dBm, SNR 17 dB, SAM locked 71 % of the time, fading; no frame.
 - ✅ FT8/FT4 sensitivity: fine demodulation from stored baseband, a-priori (CQ, MYCALL via
   console `mycall`), signal subtraction, 2 passes. Host: 50 % point FT8 −18 → −20 dB, FT4
   −13 → −16 dB; crowded band +30 % (FT8) / +80 % (FT4); 0 false decodes in 2000 noise slots.
