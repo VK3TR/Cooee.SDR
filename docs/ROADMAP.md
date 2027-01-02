@@ -11,10 +11,12 @@ Legend: ✅ done & verified on host/emulator · 🔶 written, needs bench · ⬜
   1.0 settings record (924 bytes) and starts with its defaults.
 - Everything below that was on the freertos-port branch is in 1.0.
 
-## Since 1.0.7 (not released)
+## Release 1.0.8 (2027-01-02)
+- Tagged `v1.0.8`; the image in `firmware/` is built from the tag. Settings are as in 1.0.1.
 - ✅ The spectrum's passband shading is brighter and has a 1 px line at each edge (ulcaf, issue
   #46), both made from the theme's band and marker colours, so the filter's width reads at a
-  glance in every theme. Host-tested (`test_ui`); on the radio (Dark teal, 7074 kHz USB).
+  glance in every theme. Host-tested (`test_ui`); on the radio (Dark teal, 7074 kHz USB), and
+  from a power-on.
 - 8 h HF run on the radio (2027-01-01 11:32-19:32 UTC, 1.0.7 code, from a power-on): 22 steps
   through FT8, FT4, WSPR, WEFAX, CW, RTTY, NAVTEX, WWV, SSTV and NCDXF, and AM, SAM, LSB, USB
   and CW listening, 80-20 m and 774 kHz. No reset, fault, underrun or log drop; every decoder

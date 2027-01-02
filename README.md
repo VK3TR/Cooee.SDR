@@ -20,6 +20,10 @@ with screenshots.
 
 ## Status
 
+**Release 1.0.8** (2027-01-02): the spectrum's **passband shading** is brighter, with a line
+at each edge, in the theme's own colours, so the filter's width is easy to see (issue #46,
+from ulcaf). Settings are as in 1.0.1.
+
 **Release 1.0.7** (2027-01-01): the **RDS view** shows RadioText while it is still coming in,
 dim with a dot for each character not yet received, so a weak station's text can be read.
 CR LF inside the text is shown as a space, not the end of the text, and PI 0000 is shown.
